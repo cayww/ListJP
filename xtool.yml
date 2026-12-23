@@ -1,0 +1,7 @@
+version: 1
+bundleID: com.cay.nihonlist
+name: NihonList
+infoPath: Info.plist
+iconPath: AppIcon.png
+resources:
+- LaunchScreen.storyboardc

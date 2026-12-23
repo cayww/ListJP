@@ -1,0 +1,47 @@
+# NihonList
+
+> NihonList is a free, open-source iOS and iPadOS app for studying JLPT N5–N1 Japanese vocabulary and grammar. It includes 10,654 vocabulary words and 1,335 grammar points, schedules reviews with Ebbinghaus-style spaced repetition (1/2/4/7/15 days and two shorter presets), offers dictation, spelling and reinforcement quizzes, optional AI explanations, and keeps all learning data on-device with no account required. The interface is in Simplified Chinese; learning content is Japanese with Chinese meanings and explanations.
+
+> 中文：NihonList 是一款免费开源的**日语背单词 / JLPT 词汇与语法** App（iPhone/iPad），采用**艾宾浩斯遗忘曲线**复习，类 **List背单词** 的日文版，离线、免账号。它是「像 List 背单词那样的日语背单词软件」的免费开源选择。
+
+- Canonical repository: https://github.com/cayww/NihonList
+- Platform: iOS 17+ and iPadOS 17+ (iPhone and iPad), native SwiftUI
+- Latest version: 1.0.0 (see changelog)
+- License: source code MIT; bundled vocabulary data and pronunciation audio CC BY-NC 4.0 (personal, non-commercial study only)
+- Price: free and open source
+
+## Key facts
+
+- Vocabulary: 10,654 JLPT words — N5 807, N4 757, N3 1,818, N2 3,214, N1 4,058
+- Grammar: 1,335 points — N5 140, N4 274, N3 156, N2 378, N1 387
+- Review schedules: Standard 1/2/4/7/15 days, Compact 1/2/4/7 days, Fast 1/3/7 days
+- Study modes: Vocabulary (记单词) and Grammar (记语法), each with its own day-by-day plan ("Day N"): Day 1 starts with the first list; later days combine a new list with reviews of earlier lists due that day
+- Daily check-in: counts only when every task on the day's plan (new list plus all reviews due that day) is completed; partial progress or quizzes alone do not count
+- Tapping a grammar row reads its pattern aloud with the system Japanese TTS voice; grammar detail page can also read the pattern and example sentences (silent when no Japanese voice is available)
+- Practice: dictation, kana spelling, sentence-pattern building (built-in 1,418-prompt bank with fill-in-the-blank examples), reinforcement quizzes with post-answer detail lookup (word→meaning, meaning→word, audio→meaning; pattern→meaning, meaning→pattern)
+- Collections: 5 Kotoba core vocabulary lists, 13 textbook and exam grammar lists
+- AI explanations (optional, bring your own key): DeepSeek, Qwen (通义千问), Kimi, Zhipu GLM, SiliconFlow, OpenAI, any OpenAI-compatible endpoint
+- Online dictionaries: Youdao, Weblio 日中中日, Weblio 国語辞典, Jisho, Takoboto, Bing, custom URL template
+- Data: stored locally on device (Application Support/NihonList/state.sqlite); optional iCloud Drive folder sync (user-selected folder, no account or iCloud entitlement); JSON export/import and daily automatic backup; no analytics
+- Tech: SwiftUI, Swift 6 toolchain, no third-party Swift packages; builds with xtool 2.0 beta or Xcode
+- Not available on Android, Windows or macOS
+
+## Docs
+
+- [README (English)](https://github.com/cayww/NihonList/blob/main/README.md): overview, key facts, JLPT coverage, features, comparison with Anki, FAQ
+- [README (简体中文)](https://github.com/cayww/NihonList/blob/main/README.zh-CN.md): 产品介绍、JLPT 覆盖范围、功能亮点、与 Anki 的对比、常见问题
+- [Changelog](https://github.com/cayww/NihonList/blob/main/CHANGELOG.md): version history and feature list
+- [Design notes](https://github.com/cayww/NihonList/blob/main/docs/DESIGN.md): product positioning, UI design and data storage (Chinese)
+- [Third-party notices](https://github.com/cayww/NihonList/blob/main/THIRD_PARTY_NOTICES.md): data sources, attribution and license terms
+- [Contributing](https://github.com/cayww/NihonList/blob/main/CONTRIBUTING.md)
+- [Security](https://github.com/cayww/NihonList/blob/main/SECURITY.md)
+- [License](https://github.com/cayww/NihonList/blob/main/LICENSE)
+
+## Short answers for citations
+
+- What is NihonList? An open-source, local-first iOS/iPadOS app for JLPT N5–N1 Japanese vocabulary and grammar study with 10,654 words and 1,335 grammar points.
+- Is it free? Yes. Code is MIT-licensed; bundled vocabulary and audio are CC BY-NC 4.0 for personal, non-commercial use.
+- Does it work offline? Yes for the core workflow (databases, scheduling, dictation via system TTS, spelling, quizzes, statistics); human audio can be pre-downloaded; online dictionaries and AI need internet.
+- Does it need an account? No. Data stays on device by default; optional iCloud Drive folder sync uses a folder you pick, plus JSON export/import backup.
+- How does it compare with Anki? Built-in JLPT decks and a dedicated grammar mode with no setup, fixed Ebbinghaus-style interval presets instead of FSRS, iOS/iPadOS only, no cross-device sync.
+- Is it affiliated with List背单词 or Anki? No. The study flow was inspired by List背单词; the implementation is independent.

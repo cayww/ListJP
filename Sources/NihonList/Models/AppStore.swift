@@ -1,0 +1,1412 @@
+import Foundation
+import SwiftUI
+import Combine
+
+/// Single source of truth for settings, word states, plans and study progress.
+/// A plan splits a word book into N word lists; day d learns list d and reviews
+/// lists first learned 1/2/4/7/15 days earlier.
+@MainActor
+final class AppStore: ObservableObject {
+    @Published private(set) var state: PersistedState
+    @Published var viewDay: Int = 1
+    @Published var selectedTaskID: String?
+    @Published var grammarViewDay: Int = 1
+    @Published var grammarSelectedTaskID: String?
+    @Published var toast: String?
+
+    static let reviewOffsets = PlanConfig.defaultReviewOffsets
+    private static let deckPrefix = "deck:"
+    private static let collectionPrefix = "collection:"
+
+    private let database: SQLiteDatabase
+    private var saveWork: DispatchWorkItem?
+
+    init() {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
+        let dir = base.appendingPathComponent("NihonList", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let database = SQLiteDatabase(url: dir.appendingPathComponent("state.sqlite"))
+        self.database = database
+        self.state = database.loadState() ?? PersistedState()
+        if let p = self.plan {
+            self.viewDay = min(max(1, p.currentDay), self.maxDay(p))
+        }
+        if let g = self.grammarPlan {
+            self.grammarViewDay = min(max(1, g.currentDay), self.grammarMaxDay(g))
+        }
+        SyncService.shared.attach(
+            provideState: { [weak self] in self?.state ?? PersistedState() },
+            applyState: { [weak self] newState in self?.applySyncedState(newState) }
+        )
+        SyncService.shared.start()
+    }
+
+    /// 旧版只有单一 grammarPlan，读取时并入计划库并设为当前计划。
+    private static func migrateLegacyGrammarPlan(in state: inout PersistedState) {
+        guard state.grammarPlans == nil || state.grammarPlans?.isEmpty == true else { return }
+        guard let legacy = state.grammarPlan else { return }
+        let key = grammarPlanKey(for: legacy.config)
+        state.grammarPlans = [key: legacy]
+        state.grammarLastKeyRaw = key
+        state.grammarPlan = nil
+    }
+
+    // MARK: Persistence
+
+    private func scheduleSave() {
+        saveWork?.cancel()
+        let snapshot = state
+        let database = self.database
+        let work = DispatchWorkItem {
+            database.saveState(snapshot)
+            if let data = try? JSONEncoder().encode(snapshot) {
+                AutoBackup.shared.backupIfNeeded(data: data, enabled: snapshot.settings.autoBackupEnabled)
+            }
+            DispatchQueue.main.async {
+                SyncService.shared.scheduleSync()
+            }
+        }
+        saveWork = work
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    func saveNow(notifySync: Bool = true) {
+        saveWork?.cancel()
+        database.saveState(state)
+        if let data = try? JSONEncoder().encode(state) {
+            AutoBackup.shared.backupIfNeeded(data: data, enabled: state.settings.autoBackupEnabled)
+        }
+        if notifySync {
+            SyncService.shared.scheduleSync()
+        }
+    }
+
+    /// 应用同步合并后的状态：更新界面并仅写入本机，不触发再次同步。
+    func applySyncedState(_ newState: PersistedState) {
+        var merged = newState
+        Self.migrateLegacyGrammarPlan(in: &merged)
+        guard merged != state else { return }
+        state = merged
+        if let p = plan {
+            viewDay = min(max(1, p.currentDay), maxDay(p))
+        } else {
+            viewDay = 1
+        }
+        selectedTaskID = nil
+        if let g = grammarPlan {
+            grammarViewDay = min(max(1, g.currentDay), grammarMaxDay(g))
+        } else {
+            grammarViewDay = 1
+        }
+        grammarSelectedTaskID = nil
+        saveNow(notifySync: false)
+    }
+
+    // MARK: AI explanation cache
+
+    private func aiCacheKey(_ kind: AIExplanationKind, id: String) -> String {
+        "\(kind.rawValue):\(id)"
+    }
+
+    /// 读取已保存的 AI 释义；未生成过返回 nil。
+    func cachedAIExplanation(kind: AIExplanationKind, id: String) -> String? {
+        state.aiExplanations?[aiCacheKey(kind, id: id)]?.content
+    }
+
+    /// 保存 AI 释义：首次生成写入，重新生成覆盖内容（保留首次生成时间）。
+    func saveAIExplanation(kind: AIExplanationKind, id: String, content: String) {
+        let key = aiCacheKey(kind, id: id)
+        var map = state.aiExplanations ?? [:]
+        let now = Date()
+        let provider = state.settings.aiProvider
+        let model = state.settings.aiModel
+        map[key] = AIExplanation(
+            content: content,
+            provider: provider.rawValue,
+            model: model,
+            createdAt: map[key]?.createdAt ?? now,
+            updatedAt: now
+        )
+        state.aiExplanations = map
+        saveNow()
+    }
+
+    // MARK: Backup (export / import)
+
+    /// 导出全部学习数据（计划、打卡、不会程度、生词本、已掌握记录、设置）为 JSON。
+    func exportBackup() -> Data? {
+        saveNow()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try? encoder.encode(state)
+    }
+
+    /// 从备份 JSON 恢复全部数据。成功返回 true；文件格式不对返回 false 且不改动现有数据。
+    func importBackup(from data: Data) -> Bool {
+        guard var decoded = try? JSONDecoder().decode(PersistedState.self, from: data) else {
+            return false
+        }
+        Self.migrateLegacyGrammarPlan(in: &decoded)
+        state = decoded
+        if let p = plan {
+            viewDay = min(max(1, p.currentDay), maxDay(p))
+        } else {
+            viewDay = 1
+        }
+        selectedTaskID = nil
+        if let g = decoded.grammarPlan {
+            grammarViewDay = min(max(1, g.currentDay), grammarMaxDay(g))
+        } else {
+            grammarViewDay = 1
+        }
+        grammarSelectedTaskID = nil
+        saveNow()
+        return true
+    }
+
+    // MARK: Plan access
+
+    var activeLevel: JLPTLevel? {
+        state.lastLevelRaw.flatMap { JLPTLevel(rawValue: $0) }
+    }
+
+    var activeDeckID: String? {
+        guard let raw = state.lastLevelRaw, raw.hasPrefix(Self.deckPrefix) else { return nil }
+        let id = String(raw.dropFirst(Self.deckPrefix.count))
+        return state.customDecks.contains(where: { $0.id == id }) ? id : nil
+    }
+
+    var activeDeck: CustomDeck? {
+        activeDeckID.flatMap { id in state.customDecks.first(where: { $0.id == id }) }
+    }
+
+    var activeCollectionID: String? {
+        guard let raw = state.lastLevelRaw, raw.hasPrefix(Self.collectionPrefix) else { return nil }
+        let id = String(raw.dropFirst(Self.collectionPrefix.count))
+        return VocabStore.shared.collection(id: id) != nil ? id : nil
+    }
+
+    var activeCollection: VocabCollection? {
+        activeCollectionID.flatMap { VocabStore.shared.collection(id: $0) }
+    }
+
+    var activeTitle: String {
+        if let collection = activeCollection { return collection.name }
+        if let deck = activeDeck { return deck.name }
+        return activeLevel?.title ?? "—"
+    }
+
+    var activePlanKey: String? {
+        if let collectionID = activeCollectionID { return Self.collectionPlanKey(collectionID: collectionID) }
+        if let deckID = activeDeckID { return Self.deckPrefix + deckID }
+        return activeLevel?.rawValue
+    }
+
+    var plan: PlanProgress? {
+        guard let key = activePlanKey else { return nil }
+        return state.plans[key]
+    }
+
+    func plan(for level: JLPTLevel) -> PlanProgress? { state.plans[level.rawValue] }
+
+    func plan(forDeck deckID: String) -> PlanProgress? { state.plans[Self.deckPrefix + deckID] }
+
+    func plan(forCollection collectionID: String) -> PlanProgress? {
+        state.plans[Self.collectionPlanKey(collectionID: collectionID)]
+    }
+
+    func planKey(for config: PlanConfig) -> String {
+        if let collectionID = config.collectionID { return Self.collectionPlanKey(collectionID: collectionID) }
+        if let deckID = config.customDeckID { return Self.deckPrefix + deckID }
+        return config.level.rawValue
+    }
+
+    func planTitle(for config: PlanConfig) -> String {
+        if let collectionID = config.collectionID,
+           let collection = VocabStore.shared.collection(id: collectionID) {
+            return collection.name
+        }
+        if let deckID = config.customDeckID,
+           let deck = state.customDecks.first(where: { $0.id == deckID }) {
+            return deck.name
+        }
+        return config.level.title
+    }
+
+    /// 计划库中的单词计划条目（JLPT / 精选合集 / 自定义词单），切换不会删除其他计划。
+    struct WordPlanEntry: Identifiable {
+        let key: String
+        let title: String
+        let plan: PlanProgress
+        let order: Int
+        var id: String { key }
+        var wordCount: Int { plan.lists.reduce(0) { $0 + $1.count } }
+    }
+
+    func wordPlanEntries() -> [WordPlanEntry] {
+        var entries: [WordPlanEntry] = []
+        let levels = JLPTLevel.allCases
+        for (idx, level) in levels.enumerated() {
+            if let p = state.plans[level.rawValue] {
+                entries.append(WordPlanEntry(key: level.rawValue, title: level.title, plan: p, order: idx))
+            }
+        }
+        for (idx, collection) in VocabStore.shared.collections.enumerated() {
+            let key = Self.collectionPlanKey(collectionID: collection.id)
+            if let p = state.plans[key] {
+                entries.append(WordPlanEntry(key: key, title: collection.name, plan: p, order: 100 + idx))
+            }
+        }
+        for (idx, deck) in state.customDecks.enumerated() {
+            let key = Self.deckPrefix + deck.id
+            if let p = state.plans[key] {
+                entries.append(WordPlanEntry(key: key, title: deck.name, plan: p, order: 200 + idx))
+            }
+        }
+        return entries.sorted { $0.order < $1.order }
+    }
+
+    /// 切换单词计划（保留所有计划的原有数据）。目标计划不存在时返回 false。
+    @discardableResult
+    func switchWordPlan(key: String) -> Bool {
+        guard let p = state.plans[key] else { return false }
+        state.lastLevelRaw = key
+        viewDay = min(max(1, p.currentDay), maxDay(p))
+        selectedTaskID = nil
+        saveNow()
+        return true
+    }
+
+    /// 删除计划库中的指定单词计划；删除当前计划时自动切到最近创建的其他计划。
+    func deleteWordPlan(key: String) {
+        guard state.plans[key] != nil else { return }
+        state.plans.removeValue(forKey: key)
+        if state.lastLevelRaw == key {
+            if let next = state.plans.max(by: { $0.value.config.createdAt < $1.value.config.createdAt }) {
+                state.lastLevelRaw = next.key
+                viewDay = min(max(1, next.value.currentDay), maxDay(next.value))
+            } else {
+                state.lastLevelRaw = nil
+                viewDay = 1
+            }
+            selectedTaskID = nil
+        }
+        saveNow()
+    }
+
+    func maxDay(_ p: PlanProgress) -> Int {
+        p.lists.count + (p.config.effectiveReviewOffsets.max() ?? 15)
+    }
+
+    var settings: AppSettings {
+        get { state.settings }
+        set { state.settings = newValue; scheduleSave() }
+    }
+
+    func updateSettings(_ body: (inout AppSettings) -> Void) {
+        var s = state.settings
+        body(&s)
+        state.settings = s
+        scheduleSave()
+    }
+
+    // MARK: Word lookup / states
+
+    func word(_ id: String) -> VocabWord? {
+        if id.hasPrefix("c-") {
+            guard let c = state.customWords.first(where: { $0.id == id }) else { return nil }
+            return VocabWord(id: c.id, w: c.w, k: c.k, m: c.m, l: "custom")
+        }
+        if id.hasPrefix("d-") {
+            for deck in state.customDecks {
+                if let w = deck.words.first(where: { $0.id == id }) { return w }
+            }
+            return nil
+        }
+        return VocabStore.shared.word(id)
+    }
+
+    func hardness(_ id: String) -> Int { state.wordStates[id]?.hardness ?? 0 }
+
+    func meaning(for word: VocabWord) -> String {
+        if let override = state.wordStates[word.id]?.meaningOverride, !override.isEmpty { return override }
+        return word.m
+    }
+
+    func isStarred(_ id: String) -> Bool { state.wordStates[id]?.starredAt != nil }
+
+    private func updateWordState(_ id: String, _ body: (inout WordState) -> Void) {
+        var s = state.wordStates[id] ?? WordState()
+        body(&s)
+        state.wordStates[id] = s
+        scheduleSave()
+    }
+
+    func addHardness(_ id: String) { updateWordState(id) { $0.hardness += 1 } }
+
+    func decreaseHardness(_ id: String) { updateWordState(id) { $0.hardness = max(0, $0.hardness - 1) } }
+
+    func star(_ word: VocabWord) {
+        guard state.wordStates[word.id]?.starredAt == nil else { return }
+        updateWordState(word.id) { $0.starredAt = Date() }
+    }
+
+    func unstar(_ word: VocabWord) {
+        if word.isCustom {
+            state.customWords.removeAll { $0.id == word.id }
+            state.wordStates[word.id] = nil
+            scheduleSave()
+            return
+        }
+        updateWordState(word.id) { s in
+            s.starredAt = nil
+            s.meaningOverride = nil
+        }
+    }
+
+    func setMeaning(for word: VocabWord, text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if word.isCustom {
+            guard let idx = state.customWords.firstIndex(where: { $0.id == word.id }) else { return }
+            state.customWords[idx].m = trimmed
+            scheduleSave()
+            return
+        }
+        let base = VocabStore.shared.word(word.id)?.m ?? word.m
+        updateWordState(word.id) { s in
+            s.meaningOverride = (trimmed.isEmpty || trimmed == base) ? nil : trimmed
+        }
+    }
+
+    func addCustomWord(w: String, k: String, m: String) {
+        let ww = w.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mm = m.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !ww.isEmpty, !mm.isEmpty else { return }
+        let kk = k.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cw = CustomWord(id: "c-" + UUID().uuidString, w: ww, k: kk.isEmpty ? ww : kk, m: mm, addedAt: Date())
+        state.customWords.append(cw)
+        scheduleSave()
+    }
+
+    /// 生词本：all starred words (newest first) plus manually added custom words.
+    func starredWords() -> [VocabWord] {
+        var items: [(VocabWord, Date)] = []
+        for (id, s) in state.wordStates {
+            guard s.starredAt != nil, !id.hasPrefix("c-") else { continue }
+            if let w = word(id) { items.append((w, s.starredAt ?? Date.distantPast)) }
+        }
+        for c in state.customWords {
+            items.append((VocabWord(id: c.id, w: c.w, k: c.k, m: c.m, l: "custom"), c.addedAt))
+        }
+        items.sort { $0.1 > $1.1 }
+        return items.map { $0.0 }
+    }
+
+    // MARK: Creating plans
+
+    @discardableResult
+    func startPlan(level: JLPTLevel, totalLists: Int, sequential: Bool, reviewOffsets: [Int]? = nil) -> Bool {
+        makePlan(
+            words: VocabStore.shared.words(for: level),
+            level: level,
+            totalLists: totalLists,
+            sequential: sequential,
+            customDeckID: nil,
+            reviewOffsets: reviewOffsets
+        )
+    }
+
+    @discardableResult
+    func startCustomDeckPlan(deckID: String, totalLists: Int = 10, sequential: Bool = false, reviewOffsets: [Int]? = nil) -> Bool {
+        guard let deck = state.customDecks.first(where: { $0.id == deckID }) else { return false }
+        return makePlan(
+            words: deck.words,
+            level: .n5,
+            totalLists: totalLists,
+            sequential: sequential,
+            customDeckID: deckID,
+            reviewOffsets: reviewOffsets
+        )
+    }
+
+    /// 用词汇精选合集创建（或重开）单词计划；其他计划原样保留。
+    @discardableResult
+    func startCollectionPlan(collectionID: String, totalLists: Int = 15, sequential: Bool = false, reviewOffsets: [Int]? = nil) -> Bool {
+        guard let collection = VocabStore.shared.collection(id: collectionID) else { return false }
+        let words = VocabStore.shared.words(in: collection)
+        return makePlan(
+            words: words,
+            level: .n5,
+            totalLists: totalLists,
+            sequential: sequential,
+            customDeckID: nil,
+            collectionID: collectionID,
+            reviewOffsets: reviewOffsets
+        )
+    }
+
+    private func makePlan(
+        words all: [VocabWord],
+        level: JLPTLevel,
+        totalLists: Int,
+        sequential: Bool,
+        customDeckID: String?,
+        collectionID: String? = nil,
+        reviewOffsets: [Int]?
+    ) -> Bool {
+        guard !all.isEmpty else { return false }
+        let now = Date()
+        let seed = UInt64(now.timeIntervalSince1970 * 1000) ^ UInt64.random(in: 0...UInt64.max)
+        let ordered: [VocabWord]
+        if sequential {
+            ordered = all.sorted { $0.k.localizedStandardCompare($1.k) == .orderedAscending }
+        } else {
+            var rng = SeededRNG(state: seed)
+            ordered = all.shuffled(using: &rng)
+        }
+        let n = max(1, min(totalLists, ordered.count))
+        let per = Int(ceil(Double(ordered.count) / Double(n)))
+        var lists: [[String]] = []
+        var i = 0
+        while i < ordered.count {
+            let j = min(i + per, ordered.count)
+            lists.append(ordered[i..<j].map { $0.id })
+            i = j
+        }
+        var config = PlanConfig(level: level, totalLists: n, sequential: sequential, seed: seed, createdAt: now)
+        config.customDeckID = customDeckID
+        config.collectionID = collectionID
+        if let reviewOffsets, !reviewOffsets.isEmpty {
+            config.customReviewOffsets = reviewOffsets
+        }
+        let p = PlanProgress(
+            config: config,
+            lists: lists,
+            dayDone: [:],
+            known: [:],
+            currentDay: 1,
+            sortMode: .initial,
+            shuffleSeed: seed &+ 0x517CC1B727220A95
+        )
+        let key = planKey(for: config)
+        state.plans[key] = p
+        state.lastLevelRaw = key
+        viewDay = 1
+        selectedTaskID = nil
+        saveNow()
+        return true
+    }
+
+    func switchLevel(_ level: JLPTLevel) {
+        let key = level.rawValue
+        if state.plans[key] != nil {
+            _ = switchWordPlan(key: key)
+        } else {
+            state.lastLevelRaw = key
+            viewDay = 1
+            selectedTaskID = nil
+            saveNow()
+        }
+    }
+
+    func switchDeck(_ deckID: String) {
+        guard state.customDecks.contains(where: { $0.id == deckID }) else { return }
+        let key = Self.deckPrefix + deckID
+        if state.plans[key] != nil {
+            _ = switchWordPlan(key: key)
+        } else {
+            state.lastLevelRaw = key
+            viewDay = 1
+            selectedTaskID = nil
+            saveNow()
+        }
+    }
+
+    func switchCollection(_ collectionID: String) {
+        guard VocabStore.shared.collection(id: collectionID) != nil else { return }
+        let key = Self.collectionPlanKey(collectionID: collectionID)
+        if state.plans[key] != nil {
+            _ = switchWordPlan(key: key)
+        } else {
+            state.lastLevelRaw = key
+            viewDay = 1
+            selectedTaskID = nil
+            saveNow()
+        }
+    }
+
+    /// 选中自定义词单但不创建计划，关闭设置后进入计划设置页。
+    func prepareDeck(_ deckID: String) {
+        guard state.customDecks.contains(where: { $0.id == deckID }) else { return }
+        state.lastLevelRaw = Self.deckPrefix + deckID
+        viewDay = 1
+        selectedTaskID = nil
+        saveNow()
+    }
+
+    func customDeckWords(forDeck deckID: String) -> [VocabWord] {
+        state.customDecks.first(where: { $0.id == deckID })?.words ?? []
+    }
+
+    @discardableResult
+    func addCustomDeck(name: String, rows: [(w: String, k: String, m: String)]) -> CustomDeck? {
+        let cleaned: [(w: String, k: String, m: String)] = rows.compactMap { row in
+            let w = row.w.trimmingCharacters(in: .whitespacesAndNewlines)
+            let k = row.k.trimmingCharacters(in: .whitespacesAndNewlines)
+            let m = row.m.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !w.isEmpty, !m.isEmpty else { return nil }
+            return (w, k.isEmpty ? w : k, m)
+        }
+        guard !cleaned.isEmpty else { return nil }
+        let deckID = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+        let words = cleaned.enumerated().map { index, row in
+            VocabWord(id: "d-\(deckID)-\(index)", w: row.w, k: row.k, m: row.m, l: "custom")
+        }
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let deck = CustomDeck(id: deckID, name: title.isEmpty ? "自定义词单" : title, createdAt: Date(), words: words)
+        state.customDecks.append(deck)
+        scheduleSave()
+        return deck
+    }
+
+    func deleteCustomDeck(_ deckID: String) {
+        state.customDecks.removeAll { $0.id == deckID }
+        state.plans.removeValue(forKey: Self.deckPrefix + deckID)
+        if state.lastLevelRaw == Self.deckPrefix + deckID {
+            state.lastLevelRaw = nil
+            viewDay = 1
+            selectedTaskID = nil
+        }
+        saveNow()
+    }
+
+    func restartCurrentPlan() {
+        guard let p = plan else { return }
+        if let collectionID = p.config.collectionID {
+            startCollectionPlan(
+                collectionID: collectionID,
+                totalLists: p.config.totalLists,
+                sequential: p.config.sequential,
+                reviewOffsets: p.config.customReviewOffsets
+            )
+        } else if let deckID = p.config.customDeckID {
+            startCustomDeckPlan(
+                deckID: deckID,
+                totalLists: p.config.totalLists,
+                sequential: p.config.sequential,
+                reviewOffsets: p.config.customReviewOffsets
+            )
+        } else {
+            startPlan(
+                level: p.config.level,
+                totalLists: p.config.totalLists,
+                sequential: p.config.sequential,
+                reviewOffsets: p.config.customReviewOffsets
+            )
+        }
+    }
+
+    /// 清除当前单词计划；若计划库中还有其他计划则自动切换过去，不删除其他计划。
+    func clearCurrentPlan() {
+        guard let p = plan else { return }
+        let key = planKey(for: p.config)
+        state.plans.removeValue(forKey: key)
+        if let next = state.plans.max(by: { $0.value.config.createdAt < $1.value.config.createdAt }) {
+            state.lastLevelRaw = next.key
+            viewDay = min(max(1, next.value.currentDay), maxDay(next.value))
+        } else {
+            state.lastLevelRaw = nil
+            viewDay = 1
+        }
+        selectedTaskID = nil
+        saveNow()
+    }
+
+    /// 清除单词掌握与生词本记录（含手动添加的生词），保留学习计划与打卡。
+    func clearWordRecords() {
+        state.wordStates = [:]
+        state.customWords = []
+        for key in state.plans.keys {
+            guard var p = state.plans[key] else { continue }
+            p.known = [:]
+            state.plans[key] = p
+        }
+        scheduleSave()
+    }
+
+    func resetAllData() {
+        state = PersistedState()
+        viewDay = 1
+        selectedTaskID = nil
+        grammarViewDay = 1
+        grammarSelectedTaskID = nil
+        saveNow()
+    }
+
+    // MARK: Plan schedule (Day1 + reviews at +1, +2, +4, +7, +15)
+
+    func tasks(forDay day: Int) -> [StudyTask] {
+        guard let p = plan, day >= 1 else { return [] }
+        let done = Set(p.dayDone[String(day)] ?? [])
+        var result: [StudyTask] = []
+        if day <= p.lists.count, !p.lists[day - 1].isEmpty {
+            result.append(StudyTask(id: "n", kind: .learn, listIndex: day - 1, done: done.contains("n")))
+        }
+        for offset in p.config.effectiveReviewOffsets {
+            let listNumber = day - offset
+            guard listNumber >= 1, listNumber <= p.lists.count, !p.lists[listNumber - 1].isEmpty else { continue }
+            let key = "r-\(listNumber)"
+            result.append(StudyTask(id: key, kind: .review, listIndex: listNumber - 1, done: done.contains(key)))
+        }
+        return result
+    }
+
+    var tasksForViewDay: [StudyTask] { tasks(forDay: viewDay) }
+
+    var currentTask: StudyTask? {
+        let list = tasksForViewDay
+        if let id = selectedTaskID, let t = list.first(where: { $0.id == id }) { return t }
+        return list.first
+    }
+
+    func select(_ task: StudyTask) {
+        selectedTaskID = task.id
+    }
+
+    func dayComplete(_ day: Int) -> Bool {
+        let list = tasks(forDay: day)
+        return !list.isEmpty && list.allSatisfy { $0.done }
+    }
+
+    var canGoNextDay: Bool {
+        guard let p = plan else { return false }
+        // 回看已完成的历史天时，允许向后翻回 currentDay。
+        if viewDay < p.currentDay { return true }
+        return viewDay == p.currentDay && dayComplete(p.currentDay) && p.currentDay < maxDay(p)
+    }
+
+    func goNextDay() {
+        guard let p = plan else { return }
+        if viewDay < p.currentDay {
+            viewDay += 1
+            selectedTaskID = nil
+            return
+        }
+        guard canGoNextDay else { return }
+        var np = p
+        np.currentDay += 1
+        state.plans[planKey(for: p.config)] = np
+        viewDay = np.currentDay
+        selectedTaskID = nil
+        scheduleSave()
+    }
+
+    func goPrevDay() {
+        guard viewDay > 1 else { return }
+        viewDay -= 1
+        selectedTaskID = nil
+    }
+
+    /// Day labels in the plan table are tappable for completed / current days.
+    func canJump(to day: Int) -> Bool {
+        guard let p = plan else { return false }
+        return day >= 1 && day <= p.currentDay && day <= maxDay(p)
+    }
+
+    func jump(to day: Int) {
+        guard canJump(to: day) else { return }
+        viewDay = day
+        selectedTaskID = nil
+    }
+
+    func checkIn(_ task: StudyTask) {
+        guard var p = plan else { return }
+        let day = viewDay
+        var done = p.dayDone[String(day)] ?? []
+        let newlyDone = !done.contains(task.id)
+        if newlyDone {
+            done.append(task.id)
+            let count = (task.listIndex >= 0 && task.listIndex < p.lists.count) ? p.lists[task.listIndex].count : 0
+            recordStudy(kind: task.kind, wordCount: count)
+        }
+        p.dayDone[String(day)] = done
+        state.plans[planKey(for: p.config)] = p
+        // 打卡成功要求当天全部词单任务（新学 + 当天所有复习）都完成，只完成其中一项不算打卡。
+        let allDone = tasks(forDay: day).allSatisfy { $0.done }
+        if allDone {
+            markWordCheckedIn()
+            if day == maxDay(p) {
+                toast = "本日打卡成功，已完成全部学习计划"
+            } else if day == p.currentDay {
+                // 完成当天全部任务后自动进入下一天；回看历史天完成时只提示打卡成功。
+                var np = p
+                np.currentDay += 1
+                state.plans[planKey(for: p.config)] = np
+                viewDay = np.currentDay
+                selectedTaskID = nil
+                toast = "本日打卡成功"
+            } else {
+                toast = "本日打卡成功"
+            }
+        }
+        scheduleSave()
+    }
+
+    // MARK: Study log (calendar / stats)
+
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    static func dayKey(_ date: Date = Date()) -> String {
+        dayFormatter.string(from: date)
+    }
+
+    func record(key: String) -> StudyDayRecord? {
+        state.studyLog[key]
+    }
+
+    private func recordStudy(kind: TaskKind, wordCount: Int) {
+        let key = Self.dayKey()
+        var rec = state.studyLog[key] ?? StudyDayRecord()
+        // 当天有学习记录先标记为未打卡，等当天全部词单任务完成后再由 checkIn 置为 true。
+        if rec.wordCheckedIn == nil { rec.wordCheckedIn = false }
+        if kind == .learn { rec.learned += wordCount } else { rec.reviewed += wordCount }
+        state.studyLog[key] = rec
+    }
+
+    /// 当天单词计划的全部任务完成后，标记今日打卡成功。
+    private func markWordCheckedIn() {
+        let key = Self.dayKey()
+        var rec = state.studyLog[key] ?? StudyDayRecord()
+        rec.wordCheckedIn = true
+        state.studyLog[key] = rec
+    }
+
+    /// 测试结果：对错计数，并自动调整「不会程度」。
+    func recordQuizAnswer(wordID: String, correct: Bool) {
+        let key = Self.dayKey()
+        var rec = state.studyLog[key] ?? StudyDayRecord()
+        if rec.wordCheckedIn == nil { rec.wordCheckedIn = false }
+        rec.quizTotal += 1
+        rec.wordQuizTotal = (rec.wordQuizTotal ?? 0) + 1
+        if correct {
+            rec.quizCorrect += 1
+            rec.wordQuizCorrect = (rec.wordQuizCorrect ?? 0) + 1
+        }
+        state.studyLog[key] = rec
+        adjustHardness(wordID: wordID, by: correct ? -1 : 1)
+    }
+
+    /// 语法强化测试：与单词测试共用总统计并分别记录分项，按对错调整不熟次数。
+    func recordGrammarQuizAnswer(pointID: String, correct: Bool) {
+        let key = Self.dayKey()
+        var rec = state.studyLog[key] ?? StudyDayRecord()
+        if rec.grammarCheckedIn == nil { rec.grammarCheckedIn = false }
+        rec.quizTotal += 1
+        rec.grammarQuizTotal = (rec.grammarQuizTotal ?? 0) + 1
+        if correct {
+            rec.quizCorrect += 1
+            rec.grammarQuizCorrect = (rec.grammarQuizCorrect ?? 0) + 1
+        }
+        state.studyLog[key] = rec
+        updateGrammarState(pointID) { state in
+            state.hardness = max(0, (state.hardness ?? 0) + (correct ? -1 : 1))
+        }
+    }
+
+    func adjustHardness(wordID: String, by delta: Int) {
+        guard delta != 0 else { return }
+        updateWordState(wordID) { s in
+            s.hardness = max(0, s.hardness + delta)
+        }
+    }
+
+    func completedDayCount() -> Int {
+        guard let p = plan else { return 0 }
+        var n = 0
+        for d in 1...max(maxDay(p), 1) where dayComplete(d) { n += 1 }
+        return n
+    }
+
+    // MARK: 已掌握列表 (per list) and 不会程度
+
+    func knownIDs(listIndex: Int) -> [String] {
+        plan?.known[String(listIndex)] ?? []
+    }
+
+    func knownWords(listIndex: Int) -> [VocabWord] {
+        knownIDs(listIndex: listIndex).compactMap { word($0) }
+    }
+
+    /// 当前计划所有词单中已掌握的单词 id 集合（全词库搜索统计与筛选使用）。
+    func knownWordIDs() -> Set<String> {
+        guard let p = plan else { return [] }
+        var ids = Set<String>()
+        for list in p.known.values {
+            ids.formUnion(list)
+        }
+        return ids
+    }
+
+    func markKnown(wordID: String, listIndex: Int) {
+        guard var p = plan else { return }
+        var arr = p.known[String(listIndex)] ?? []
+        arr.removeAll { $0 == wordID }
+        arr.insert(wordID, at: 0)
+        p.known[String(listIndex)] = arr
+        state.plans[planKey(for: p.config)] = p
+        scheduleSave()
+    }
+
+    func restoreKnown(wordID: String, listIndex: Int) {
+        guard var p = plan else { return }
+        var arr = p.known[String(listIndex)] ?? []
+        arr.removeAll { $0 == wordID }
+        p.known[String(listIndex)] = arr
+        state.plans[planKey(for: p.config)] = p
+        scheduleSave()
+    }
+
+    /// 当前计划中包含该已掌握单词的词单下标（用于搜索 / 词典页取消掌握）。
+    func knownListIndex(for wordID: String) -> Int? {
+        guard let p = plan else { return nil }
+        for (key, ids) in p.known where ids.contains(wordID) {
+            if let idx = Int(key) { return idx }
+        }
+        return nil
+    }
+
+    /// 取消已掌握（恢复到对应词单）。
+    func cancelKnown(wordID: String) {
+        guard let idx = knownListIndex(for: wordID) else { return }
+        restoreKnown(wordID: wordID, listIndex: idx)
+    }
+
+    func clearHardness(listIndex: Int) {
+        guard let p = plan, listIndex >= 0, listIndex < p.lists.count else { return }
+        for id in p.lists[listIndex] {
+            if var s = state.wordStates[id] {
+                s.hardness = 0
+                state.wordStates[id] = s
+            }
+        }
+        scheduleSave()
+    }
+
+    // MARK: Sorting
+
+    func setSortMode(_ mode: SortMode) {
+        guard var p = plan else { return }
+        p.sortMode = mode
+        if mode == .random {
+            p.shuffleSeed = p.shuffleSeed &+ 0x9E3779B97F4A7C15
+        }
+        state.plans[planKey(for: p.config)] = p
+        scheduleSave()
+    }
+
+    func visibleWords(forList listIndex: Int) -> [VocabWord] {
+        guard let p = plan, listIndex >= 0, listIndex < p.lists.count else { return [] }
+        let knownSet = Set(p.known[String(listIndex)] ?? [])
+        var arr = p.lists[listIndex].filter { !knownSet.contains($0) }.compactMap { word($0) }
+        switch p.sortMode {
+        case .initial:
+            break
+        case .frequency:
+            let indexed = Array(arr.enumerated())
+            arr = indexed.sorted { a, b in
+                let fa = a.element.fr ?? Int.max
+                let fb = b.element.fr ?? Int.max
+                if fa != fb { return fa < fb }
+                return a.offset < b.offset
+            }.map { $0.element }
+        case .alphabetical:
+            arr.sort { $0.k.localizedStandardCompare($1.k) == .orderedAscending }
+        case .random:
+            var rng = SeededRNG(state: p.shuffleSeed)
+            arr = arr.shuffled(using: &rng)
+        case .hardFirst:
+            let indexed = Array(arr.enumerated())
+            arr = indexed.sorted { a, b in
+                let ha = hardness(a.element.id)
+                let hb = hardness(b.element.id)
+                if ha != hb { return ha > hb }
+                return a.offset < b.offset
+            }.map { $0.element }
+        }
+        return arr
+    }
+
+    // MARK: Helpers
+
+    func planSummary() -> String {
+        guard let p = plan else { return "" }
+        let count = p.lists.reduce(0) { $0 + $1.count }
+        return "\(planTitle(for: p.config)) · \(count) 词 · \(p.config.sequential ? "正序版" : "乱序版") · \(p.lists.count) 个词单"
+    }
+
+    // MARK: Grammar progress
+
+    func grammarState(_ id: String) -> GrammarState {
+        state.grammarStates?[id] ?? GrammarState()
+    }
+
+    func toggleGrammarMastered(_ id: String) {
+        var dict = state.grammarStates ?? [:]
+        var item = dict[id] ?? GrammarState()
+        item.mastered.toggle()
+        dict[id] = item
+        state.grammarStates = dict
+        scheduleSave()
+    }
+
+    func toggleGrammarStarred(_ id: String) {
+        var dict = state.grammarStates ?? [:]
+        var item = dict[id] ?? GrammarState()
+        item.starred.toggle()
+        dict[id] = item
+        state.grammarStates = dict
+        scheduleSave()
+    }
+
+    func grammarHardness(_ id: String) -> Int {
+        state.grammarStates?[id]?.hardness ?? 0
+    }
+
+    private func updateGrammarState(_ id: String, _ body: (inout GrammarState) -> Void) {
+        var dict = state.grammarStates ?? [:]
+        var item = dict[id] ?? GrammarState()
+        body(&item)
+        dict[id] = item
+        state.grammarStates = dict
+        scheduleSave()
+    }
+
+    func addGrammarHardness(_ id: String) {
+        updateGrammarState(id) { $0.hardness = ($0.hardness ?? 0) + 1 }
+    }
+
+    func decreaseGrammarHardness(_ id: String) {
+        updateGrammarState(id) { $0.hardness = max(0, ($0.hardness ?? 0) - 1) }
+    }
+
+    func starredGrammarPoints() -> [GrammarPoint] {
+        let map = state.grammarStates ?? [:]
+        return GrammarStore.shared.items.filter { map[$0.id]?.starred ?? false }
+    }
+
+    func masteredGrammarCount(level: String? = nil) -> Int {
+        let map = state.grammarStates ?? [:]
+        if let level {
+            return GrammarStore.shared.points(level: level).reduce(0) { $0 + ((map[$1.id]?.mastered ?? false) ? 1 : 0) }
+        }
+        return map.values.reduce(0) { $0 + ($1.mastered ? 1 : 0) }
+    }
+
+    func starredGrammarCount() -> Int {
+        let map = state.grammarStates ?? [:]
+        return map.values.reduce(0) { $0 + ($1.starred ? 1 : 0) }
+    }
+
+    func clearGrammarProgress() {
+        guard state.grammarStates != nil else { return }
+        state.grammarStates = nil
+        scheduleSave()
+    }
+
+    // MARK: Grammar plan (forgetting curve: day 1 learn + reviews at +1/+2/+4/+7/+15)
+
+    static func collectionPlanKey(collectionID: String) -> String {
+        collectionPrefix + collectionID
+    }
+
+    static func grammarPlanKey(for config: GrammarPlanConfig) -> String {
+        if let collectionID = config.collectionID { return collectionPlanKey(collectionID: collectionID) }
+        return config.level
+    }
+
+    var grammarPlans: [String: GrammarPlanProgress] { state.grammarPlans ?? [:] }
+
+    var grammarActiveKey: String? {
+        let plans = grammarPlans
+        if let raw = state.grammarLastKeyRaw, plans[raw] != nil { return raw }
+        return plans.max { $0.value.config.createdAt < $1.value.config.createdAt }?.key
+    }
+
+    var grammarPlan: GrammarPlanProgress? {
+        guard let key = grammarActiveKey else { return nil }
+        return state.grammarPlans?[key]
+    }
+
+    func grammarPlan(forKey key: String) -> GrammarPlanProgress? { state.grammarPlans?[key] }
+
+    func grammarPlan(forCollection collectionID: String) -> GrammarPlanProgress? {
+        grammarPlan(forKey: Self.collectionPlanKey(collectionID: collectionID))
+    }
+
+    func grammarPlanTitle(for config: GrammarPlanConfig) -> String {
+        if let collectionID = config.collectionID,
+           let collection = GrammarStore.shared.collection(id: collectionID) {
+            return collection.name
+        }
+        return "语法 \(config.level)"
+    }
+
+    struct GrammarPlanEntry: Identifiable {
+        let key: String
+        let title: String
+        let plan: GrammarPlanProgress
+        let order: Int
+        var id: String { key }
+        var pointCount: Int { plan.lists.reduce(0) { $0 + $1.count } }
+    }
+
+    /// 计划库中的语法计划条目（JLPT / 精选合集），切换不会删除其他计划。
+    func grammarPlanEntries() -> [GrammarPlanEntry] {
+        var entries: [GrammarPlanEntry] = []
+        for (idx, level) in GrammarStore.levels.enumerated() {
+            if let p = grammarPlans[level] {
+                entries.append(GrammarPlanEntry(key: level, title: "语法 \(level)", plan: p, order: idx))
+            }
+        }
+        for (idx, collection) in GrammarStore.shared.collections.enumerated() {
+            let key = Self.collectionPlanKey(collectionID: collection.id)
+            if let p = grammarPlans[key] {
+                entries.append(GrammarPlanEntry(key: key, title: collection.name, plan: p, order: 100 + idx))
+            }
+        }
+        return entries.sorted { $0.order < $1.order }
+    }
+
+    private func storeGrammarPlan(_ p: GrammarPlanProgress, key: String) {
+        var dict = state.grammarPlans ?? [:]
+        dict[key] = p
+        state.grammarPlans = dict
+        state.grammarLastKeyRaw = key
+    }
+
+    func switchGrammarPlan(key: String) {
+        guard let p = grammarPlans[key] else { return }
+        state.grammarLastKeyRaw = key
+        grammarViewDay = min(max(1, p.currentDay), grammarMaxDay(p))
+        grammarSelectedTaskID = nil
+        saveNow()
+    }
+
+    /// 删除指定语法计划；删除当前计划时自动切到最近创建的其他计划，其他计划保留。
+    func deleteGrammarPlan(key: String) {
+        guard var dict = state.grammarPlans, dict[key] != nil else { return }
+        dict.removeValue(forKey: key)
+        state.grammarPlans = dict
+        if state.grammarLastKeyRaw == key { state.grammarLastKeyRaw = nil }
+        if let active = grammarPlan {
+            grammarViewDay = min(max(1, active.currentDay), grammarMaxDay(active))
+        } else {
+            grammarViewDay = 1
+        }
+        grammarSelectedTaskID = nil
+        saveNow()
+    }
+
+    func grammarMaxDay(_ p: GrammarPlanProgress) -> Int {
+        p.lists.count + (p.config.effectiveReviewOffsets.max() ?? 15)
+    }
+
+    @discardableResult
+    func startGrammarPlan(level: String, totalLists: Int, sequential: Bool, reviewOffsets: [Int]? = nil) -> Bool {
+        makeGrammarPlan(
+            points: GrammarStore.shared.points(level: level),
+            level: level,
+            collectionID: nil,
+            totalLists: totalLists,
+            sequential: sequential,
+            reviewOffsets: reviewOffsets
+        )
+    }
+
+    /// 用语法精选合集创建（或重开）语法计划；其他计划原样保留。
+    @discardableResult
+    func startGrammarCollectionPlan(collectionID: String, totalLists: Int = 15, sequential: Bool = false, reviewOffsets: [Int]? = nil) -> Bool {
+        guard let collection = GrammarStore.shared.collection(id: collectionID) else { return false }
+        var seen = Set<String>()
+        let points = collection.ids.compactMap { id -> GrammarPoint? in
+            guard seen.insert(id).inserted else { return nil }
+            return GrammarStore.shared.point(id: id)
+        }
+        return makeGrammarPlan(
+            points: points,
+            level: GrammarStore.allLevelTag,
+            collectionID: collectionID,
+            totalLists: totalLists,
+            sequential: sequential,
+            reviewOffsets: reviewOffsets
+        )
+    }
+
+    private func makeGrammarPlan(
+        points all: [GrammarPoint],
+        level: String,
+        collectionID: String?,
+        totalLists: Int,
+        sequential: Bool,
+        reviewOffsets: [Int]?
+    ) -> Bool {
+        guard !all.isEmpty else { return false }
+        let now = Date()
+        let seed = UInt64(now.timeIntervalSince1970 * 1000) ^ UInt64.random(in: 0...UInt64.max)
+        let ordered: [GrammarPoint]
+        if sequential {
+            ordered = all
+        } else {
+            var rng = SeededRNG(state: seed)
+            ordered = all.shuffled(using: &rng)
+        }
+        let n = max(1, min(totalLists, ordered.count))
+        let per = Int(ceil(Double(ordered.count) / Double(n)))
+        var lists: [[String]] = []
+        var i = 0
+        while i < ordered.count {
+            let j = min(i + per, ordered.count)
+            lists.append(ordered[i..<j].map { $0.id })
+            i = j
+        }
+        var config = GrammarPlanConfig(
+            level: level,
+            totalLists: n,
+            sequential: sequential,
+            seed: seed,
+            createdAt: now
+        )
+        config.collectionID = collectionID
+        if let reviewOffsets, !reviewOffsets.isEmpty {
+            config.customReviewOffsets = reviewOffsets
+        }
+        let plan = GrammarPlanProgress(
+            config: config,
+            lists: lists,
+            dayDone: [:],
+            currentDay: 1,
+            sortMode: .initial,
+            shuffleSeed: seed &+ 0x517CC1B727220A95
+        )
+        storeGrammarPlan(plan, key: Self.grammarPlanKey(for: config))
+        grammarViewDay = 1
+        grammarSelectedTaskID = nil
+        saveNow()
+        return true
+    }
+
+    func restartGrammarPlan() {
+        guard let p = grammarPlan else { return }
+        if let collectionID = p.config.collectionID {
+            startGrammarCollectionPlan(
+                collectionID: collectionID,
+                totalLists: p.config.totalLists,
+                sequential: p.config.sequential,
+                reviewOffsets: p.config.customReviewOffsets
+            )
+        } else {
+            startGrammarPlan(
+                level: p.config.level,
+                totalLists: p.config.totalLists,
+                sequential: p.config.sequential,
+                reviewOffsets: p.config.customReviewOffsets
+            )
+        }
+    }
+
+    /// 清除当前语法计划；其他语法计划保留，并自动切到最近创建的计划。
+    func clearGrammarPlan() {
+        guard let key = grammarActiveKey else { return }
+        deleteGrammarPlan(key: key)
+    }
+
+    func grammarTasks(forDay day: Int) -> [GrammarTask] {
+        guard let p = grammarPlan, day >= 1 else { return [] }
+        let done = Set(p.dayDone[String(day)] ?? [])
+        var result: [GrammarTask] = []
+        if day <= p.lists.count, !p.lists[day - 1].isEmpty {
+            result.append(GrammarTask(id: "n", kind: .learn, listIndex: day - 1, done: done.contains("n")))
+        }
+        for offset in p.config.effectiveReviewOffsets {
+            let listNumber = day - offset
+            guard listNumber >= 1, listNumber <= p.lists.count, !p.lists[listNumber - 1].isEmpty else { continue }
+            let key = "r-\(listNumber)"
+            result.append(GrammarTask(id: key, kind: .review, listIndex: listNumber - 1, done: done.contains(key)))
+        }
+        return result
+    }
+
+    var grammarTasksForViewDay: [GrammarTask] { grammarTasks(forDay: grammarViewDay) }
+
+    var currentGrammarTask: GrammarTask? {
+        let list = grammarTasksForViewDay
+        if let id = grammarSelectedTaskID, let task = list.first(where: { $0.id == id }) { return task }
+        return list.first
+    }
+
+    func selectGrammarTask(_ task: GrammarTask) {
+        grammarSelectedTaskID = task.id
+    }
+
+    var grammarSortMode: SortMode {
+        grammarPlan?.sortMode ?? .initial
+    }
+
+    func setGrammarSortMode(_ mode: SortMode) {
+        guard var p = grammarPlan, let key = grammarActiveKey else { return }
+        p.sortMode = mode
+        if mode == .random {
+            p.shuffleSeed = (p.shuffleSeed ?? p.config.seed) &+ 0x9E3779B97F4A7C15
+        }
+        storeGrammarPlan(p, key: key)
+        scheduleSave()
+    }
+
+    /// 当前语法任务的可见条目，按「初始 / 句型 / 随机 / 不熟优先」排序。
+    func grammarVisiblePoints(for task: GrammarTask) -> [GrammarPoint] {
+        guard let p = grammarPlan, task.listIndex >= 0, task.listIndex < p.lists.count else { return [] }
+        var arr = p.lists[task.listIndex].compactMap { GrammarStore.shared.point(id: $0) }
+        switch p.sortMode ?? .initial {
+        case .initial, .frequency:
+            // 语法没有词频数据，按词频排序时保持初始顺序
+            break
+        case .alphabetical:
+            arr.sort { $0.pattern.localizedStandardCompare($1.pattern) == .orderedAscending }
+        case .random:
+            var rng = SeededRNG(state: p.shuffleSeed ?? p.config.seed)
+            arr = arr.shuffled(using: &rng)
+        case .hardFirst:
+            let indexed = Array(arr.enumerated())
+            arr = indexed.sorted { a, b in
+                let ha = grammarHardness(a.element.id)
+                let hb = grammarHardness(b.element.id)
+                if ha != hb { return ha > hb }
+                return a.offset < b.offset
+            }.map { $0.element }
+        }
+        return arr
+    }
+
+    func grammarDayComplete(_ day: Int) -> Bool {
+        let list = grammarTasks(forDay: day)
+        return !list.isEmpty && list.allSatisfy { $0.done }
+    }
+
+    var canGoNextGrammarDay: Bool {
+        guard let p = grammarPlan else { return false }
+        // 回看已完成的历史天时，允许向后翻回 currentDay。
+        if grammarViewDay < p.currentDay { return true }
+        return grammarViewDay == p.currentDay
+            && grammarDayComplete(p.currentDay)
+            && p.currentDay < grammarMaxDay(p)
+    }
+
+    func goNextGrammarDay() {
+        guard let p = grammarPlan else { return }
+        if grammarViewDay < p.currentDay {
+            grammarViewDay += 1
+            grammarSelectedTaskID = nil
+            return
+        }
+        guard let key = grammarActiveKey, canGoNextGrammarDay else { return }
+        var np = p
+        np.currentDay += 1
+        storeGrammarPlan(np, key: key)
+        grammarViewDay = np.currentDay
+        grammarSelectedTaskID = nil
+        scheduleSave()
+    }
+
+    func goPrevGrammarDay() {
+        guard grammarViewDay > 1 else { return }
+        grammarViewDay -= 1
+        grammarSelectedTaskID = nil
+    }
+
+    func grammarCanJump(to day: Int) -> Bool {
+        guard let p = grammarPlan else { return false }
+        return day >= 1 && day <= p.currentDay && day <= grammarMaxDay(p)
+    }
+
+    func grammarJump(to day: Int) {
+        guard grammarCanJump(to: day) else { return }
+        grammarViewDay = day
+        grammarSelectedTaskID = nil
+    }
+
+    func grammarCompletedDayCount() -> Int {
+        guard let p = grammarPlan else { return 0 }
+        var count = 0
+        for day in 1...max(grammarMaxDay(p), 1) where grammarDayComplete(day) {
+            count += 1
+        }
+        return count
+    }
+
+    func grammarPlanSummary() -> String {
+        guard let p = grammarPlan else { return "" }
+        let total = p.lists.reduce(0) { $0 + $1.count }
+        return "\(grammarPlanTitle(for: p.config)) · \(total) 条 · \(p.config.sequential ? "正序版" : "乱序版") · \(p.lists.count) 组"
+    }
+
+    func checkInGrammar(_ task: GrammarTask) {
+        guard var p = grammarPlan, let planKey = grammarActiveKey else { return }
+        let day = grammarViewDay
+        var done = p.dayDone[String(day)] ?? []
+        let newlyDone = !done.contains(task.id)
+        if newlyDone {
+            done.append(task.id)
+            let count = (task.listIndex >= 0 && task.listIndex < p.lists.count) ? p.lists[task.listIndex].count : 0
+            recordGrammarStudy(kind: task.kind, count: count)
+        }
+        p.dayDone[String(day)] = done
+        storeGrammarPlan(p, key: planKey)
+        // 与记单词一致：当天全部语法任务（新学 + 当天所有复习）都完成才算打卡成功。
+        let allDone = grammarTasks(forDay: day).allSatisfy { $0.done }
+        if allDone {
+            markGrammarCheckedIn()
+            if day == grammarMaxDay(p) {
+                toast = "本日打卡成功，已完成全部语法计划"
+            } else if day == p.currentDay {
+                // 完成当天全部任务后自动进入下一天；回看历史天完成时只提示打卡成功。
+                var np = p
+                np.currentDay += 1
+                storeGrammarPlan(np, key: planKey)
+                grammarViewDay = np.currentDay
+                grammarSelectedTaskID = nil
+                toast = "本日打卡成功"
+            } else {
+                toast = "本日打卡成功"
+            }
+        }
+        scheduleSave()
+    }
+
+    private func recordGrammarStudy(kind: TaskKind, count: Int) {
+        let key = Self.dayKey()
+        var rec = state.studyLog[key] ?? StudyDayRecord()
+        // 当天有学习记录先标记为未打卡，等当天全部语法任务完成后再由 checkInGrammar 置为 true。
+        if rec.grammarCheckedIn == nil { rec.grammarCheckedIn = false }
+        if kind == .learn {
+            rec.grammarLearned = (rec.grammarLearned ?? 0) + count
+        } else {
+            rec.grammarReviewed = (rec.grammarReviewed ?? 0) + count
+        }
+        state.studyLog[key] = rec
+    }
+
+    /// 当天语法计划的全部任务完成后，标记今日打卡成功。
+    private func markGrammarCheckedIn() {
+        let key = Self.dayKey()
+        var rec = state.studyLog[key] ?? StudyDayRecord()
+        rec.grammarCheckedIn = true
+        state.studyLog[key] = rec
+    }
+}

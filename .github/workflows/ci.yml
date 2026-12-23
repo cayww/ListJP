@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate vocabulary JSON
+        run: |
+          python3 - <<'PY'
+          import json
+          data = json.load(open("Sources/NihonList/Resources/vocab.json", encoding="utf-8"))
+          words = data["words"]
+          assert data["count"] == len(words) == 10654, data["count"]
+          assert len({w["id"] for w in words}) == len(words), "duplicate ids"
+          for w in words:
+              assert w.get("id") and w.get("w") and w.get("k") and w.get("m"), w
+          print("vocab ok:", len(words), "words")
+          PY
+
+      - name: Validate grammar JSON
+        run: |
+          python3 - <<'PY'
+          import json
+          data = json.load(open("Sources/NihonList/Resources/grammar.json", encoding="utf-8"))
+          items = data["items"]
+          assert data["count"] == len(items) == 1335, data["count"]
+          assert len({i["id"] for i in items}) == len(items), "duplicate ids"
+          ids = {i["id"] for i in items}
+          for i in items:
+              assert i["id"] and i["pattern"] and i["level"] in ("N1", "N2", "N3", "N4", "N5") and i["senses"], i
+          assert all(set(c["ids"]) <= ids for c in data["collections"]), "invalid collection ids"
+          print("grammar ok:", len(items), "points,", len(data["collections"]), "collections")
+          PY
+
+      - name: Validate grammar spelling bank JSON
+        run: |
+          python3 - <<'PY'
+          import json
+          data = json.load(open("Sources/NihonList/Resources/grammar_spelling_bank.json", encoding="utf-8"))
+          items = data["items"]
+          grammar = json.load(open("Sources/NihonList/Resources/grammar.json", encoding="utf-8"))
+          ids = {i["id"] for i in grammar["items"]}
+          assert data["count"] == len(items) == 1418, data["count"]
+          # 多形式语法会按形式拆成多道题（共享同一个语法 id），因此按 (id, 读音) 判重
+          assert len({(i["id"], i["answerKana"]) for i in items}) == len(items), "duplicate (id, answerKana)"
+          counts = {}
+          for i in items:
+              counts[i["id"]] = counts.get(i["id"], 0) + 1
+          for i in items:
+              assert i.get("id") in ids, i.get("id")
+              assert i.get("question") and i.get("answer") and i.get("answerKana") and i.get("level"), i
+              assert all("\u3040" <= ch <= "\u30ff" for ch in i["answerKana"]), i["answerKana"]
+              if counts[i["id"]] > 1:
+                  assert i.get("patternPrompt") and "＿＿＿" in i["patternPrompt"], i
+          print("spelling bank ok:", len(items), "items")
+          PY
+
+      - name: Validate vocabulary collections JSON
+        run: |
+          python3 - <<'PY'
+          import json
+          vocab = json.load(open("Sources/NihonList/Resources/vocab.json", encoding="utf-8"))
+          cols = json.load(open("Sources/NihonList/Resources/vocab_collections.json", encoding="utf-8"))
+          ids = {w["id"] for w in vocab["words"]}
+          for c in cols["collections"]:
+              assert c["id"] and c["name"] and c["ids"], c
+              assert set(c["ids"]) <= ids, c["id"]
+          print("collections ok:", len(cols["collections"]), "collections")
+          PY
+
+      - name: Validate xtool manifest
+        run: |
+          python3 - <<'PY'
+          text = open("xtool.yml", encoding="utf-8").read()
+          assert "bundleID: com.cay.nihonlist" in text
+          assert "infoPath: Info.plist" in text
+          assert "iconPath: AppIcon.png" in text
+          print("xtool.yml ok")
+          PY

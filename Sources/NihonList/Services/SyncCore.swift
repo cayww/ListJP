@@ -1,0 +1,545 @@
+import Foundation
+import CryptoKit
+
+// MARK: - Logical revisions
+
+/// 逻辑版本：计数器 + 设备 ID，不依赖各设备系统时钟。
+struct SyncRevision: Codable, Comparable, Hashable {
+    let counter: UInt64
+    let deviceID: UUID
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        lhs.counter == rhs.counter
+            ? lhs.deviceID.uuidString < rhs.deviceID.uuidString
+            : lhs.counter < rhs.counter
+    }
+}
+
+/// 每台设备自己的领域文件信封；每台设备只写自己的目录，不直接改其它设备的文件。
+struct SyncRecord<Payload: Codable>: Codable, Identifiable {
+    let schemaVersion: Int
+    let revision: SyncRevision
+    let deviceName: String
+    let updatedAt: Date
+    let payload: Payload?
+
+    var id: UUID { revision.deviceID }
+
+    init(revision: SyncRevision, deviceName: String, updatedAt: Date = Date(), payload: Payload?) {
+        schemaVersion = 1
+        self.revision = revision
+        self.deviceName = deviceName
+        self.updatedAt = updatedAt
+        self.payload = payload
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, revision, deviceName, updatedAt, payload
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        guard schemaVersion <= 1 else {
+            throw SyncFileError.corrupt("同步文件版本较新，请先更新 App。")
+        }
+        revision = try c.decode(SyncRevision.self, forKey: .revision)
+        deviceName = try c.decode(String.self, forKey: .deviceName)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        payload = try c.decodeIfPresent(Payload.self, forKey: .payload)
+    }
+}
+
+enum SyncFileError: LocalizedError {
+    case unavailable
+    case corrupt(String)
+    case io(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: return "同步文件夹不可用，请重新选择文件夹。"
+        case .corrupt(let message): return message
+        case .io(let message): return "读写同步文件失败：\(message)"
+        }
+    }
+}
+
+// MARK: - Clock
+
+/// 全局逻辑时钟：所有域共用一个 counter，观察远端后在本机编辑时取更大版本。
+final class SyncRevisionClock {
+    let deviceID: UUID
+    let deviceName: String
+    private let defaults: UserDefaults
+    private var counter: UInt64
+    private var lastPersistedCounter: UInt64
+    private static let counterKey = "sync.clockCounter"
+
+    init(defaults: UserDefaults = .standard, deviceID: UUID, deviceName: String) {
+        self.defaults = defaults
+        self.deviceID = deviceID
+        self.deviceName = deviceName
+        counter = (defaults.object(forKey: Self.counterKey) as? NSNumber)?.uint64Value ?? 0
+        lastPersistedCounter = counter
+    }
+
+    func observe(_ incoming: UInt64) {
+        counter = max(counter, incoming)
+    }
+
+    func observe(_ revision: SyncRevision) {
+        observe(revision.counter)
+    }
+
+    func nextRevision() throws -> SyncRevision {
+        let (next, overflow) = counter.addingReportingOverflow(1)
+        guard !overflow else { throw SyncFileError.corrupt("同步版本号异常。") }
+        counter = next
+        return SyncRevision(counter: next, deviceID: deviceID)
+    }
+
+    func makeRecord<T: Codable>(_ payload: T?) throws -> SyncRecord<T> {
+        let revision = try nextRevision()
+        return SyncRecord(revision: revision, deviceName: deviceName, payload: payload)
+    }
+
+    func persistCounter() {
+        guard counter != lastPersistedCounter else { return }
+        defaults.set(NSNumber(value: counter), forKey: Self.counterKey)
+        lastPersistedCounter = counter
+    }
+}
+
+// MARK: - Known state & digests
+
+/// 本机对某一条目上次同步时的摘要与版本；digest == nil 表示删除墓碑。
+struct KnownEntry: Codable, Equatable {
+    var digest: String?
+    var revision: SyncRevision
+}
+
+struct SyncKnownMeta: Codable, Equatable {
+    var preferences: [String: KnownEntry] = [:]
+    /// key 为 SyncDomain.rawValue。
+    var collections: [String: [String: KnownEntry]] = [:]
+
+    var isEmpty: Bool {
+        preferences.isEmpty && collections.values.allSatisfy(\.isEmpty)
+    }
+
+    func known(for domain: SyncDomain) -> [String: KnownEntry] {
+        collections[domain.rawValue] ?? [:]
+    }
+
+    mutating func setKnown(_ map: [String: KnownEntry], for domain: SyncDomain) {
+        if map.isEmpty {
+            collections.removeValue(forKey: domain.rawValue)
+        } else {
+            collections[domain.rawValue] = map
+        }
+    }
+}
+
+/// 条目信封；value == nil 为删除墓碑。
+struct SyncedEntry<Value: Codable & Equatable>: Codable, Equatable {
+    let value: Value?
+    let revision: SyncRevision
+}
+
+/// 一台设备对一个集合域的视图：每个条目自带最后一次编辑的版本。
+struct SyncedMap<Value: Codable & Equatable>: Codable, Equatable {
+    var entries: [String: SyncedEntry<Value>] = [:]
+}
+
+enum SyncDigest {
+    static func hash<T: Encodable>(_ value: T) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = (try? encoder.encode(value)) ?? Data()
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// MARK: - Preferences JSON values
+
+enum JSONValue: Codable, Equatable {
+    case null
+    case bool(Bool)
+    case int(Int)
+    case double(Double)
+    case string(String)
+    case array([JSONValue])
+    case object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null; return }
+        if let v = try? c.decode(Bool.self) { self = .bool(v); return }
+        if let v = try? c.decode(Int.self) { self = .int(v); return }
+        if let v = try? c.decode(Double.self) { self = .double(v); return }
+        if let v = try? c.decode(String.self) { self = .string(v); return }
+        if let v = try? c.decode([JSONValue].self) { self = .array(v); return }
+        if let v = try? c.decode([String: JSONValue].self) { self = .object(v); return }
+        throw DecodingError.dataCorruptedError(in: c, debugDescription: "不支持的 JSON 值")
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let v): try c.encode(v)
+        case .int(let v): try c.encode(v)
+        case .double(let v): try c.encode(v)
+        case .string(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        }
+    }
+}
+
+enum SyncSettingsCodec {
+    static func settingsFields(_ settings: AppSettings) -> [String: JSONValue] {
+        guard let data = try? JSONEncoder().encode(settings),
+              let value = try? JSONDecoder().decode(JSONValue.self, from: data),
+              case .object(let fields) = value else { return [:] }
+        return fields
+    }
+
+    static func settings(fromFields fields: [String: JSONValue]) -> AppSettings {
+        var merged = settingsFields(AppSettings())
+        for (key, value) in fields { merged[key] = value }
+        guard let data = try? JSONEncoder().encode(JSONValue.object(merged)),
+              let settings = try? JSONDecoder().decode(AppSettings.self, from: data) else {
+            return AppSettings()
+        }
+        return settings
+    }
+}
+
+// MARK: - Domain files
+
+enum SyncDomain: String, CaseIterable {
+    case preferences
+    case wordStates = "word-states"
+    case grammarStates = "grammar-states"
+    case wordPlans = "word-plans"
+    case grammarPlans = "grammar-plans"
+    case studyLog = "study-log"
+    case customWords = "custom-words"
+    case customDecks = "custom-decks"
+    case aiExplanations = "ai-explanations"
+    case meta
+
+    var fileName: String { rawValue + ".json" }
+}
+
+/// 目录读写：Devices/<deviceID>/<domain>.json，只读所有者之外的设备文件并合并。
+enum SyncFileStore {
+    static let devicesDirectoryName = "Devices"
+
+    static func devicesDirectory(in folder: URL) -> URL {
+        folder.appendingPathComponent(devicesDirectoryName, isDirectory: true)
+    }
+
+    static func deviceDirectory(in folder: URL, deviceID: UUID) -> URL {
+        devicesDirectory(in: folder).appendingPathComponent(deviceID.uuidString, isDirectory: true)
+    }
+
+    static func domainFile(in folder: URL, deviceID: UUID, domain: SyncDomain) -> URL {
+        deviceDirectory(in: folder, deviceID: deviceID).appendingPathComponent(domain.fileName)
+    }
+
+    static var knownMetaURL: URL {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
+        return base.appendingPathComponent("NihonList", isDirectory: true).appendingPathComponent("sync-known.json")
+    }
+
+    static func loadKnownMeta() -> SyncKnownMeta {
+        guard let data = try? Data(contentsOf: knownMetaURL),
+              let meta = try? JSONDecoder().decode(SyncKnownMeta.self, from: data) else {
+            return SyncKnownMeta()
+        }
+        return meta
+    }
+
+    static func saveKnownMeta(_ meta: SyncKnownMeta) throws {
+        let url = knownMetaURL
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(meta).write(to: url, options: .atomic)
+    }
+
+    static func ensureFolder(_ folder: URL) throws {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else {
+            throw SyncFileError.unavailable
+        }
+    }
+
+    static func ensureDownloaded(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        guard let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+              values.isUbiquitousItem == true else { return }
+        if values.ubiquitousItemDownloadingStatus == .current { return }
+        try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            if let v = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
+               v.ubiquitousItemDownloadingStatus == .current {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+    }
+
+    static func clearConflicts(_ url: URL) {
+        for version in NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? [] {
+            version.isResolved = true
+        }
+        try? NSFileVersion.removeOtherVersionsOfItem(at: url)
+    }
+
+    static func readCoordinatedData(at url: URL) throws -> Data? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        ensureDownloaded(url)
+        var coordError: NSError?
+        var readError: Error?
+        var data: Data?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordError) { newURL in
+            do { data = try Data(contentsOf: newURL) } catch { readError = error }
+        }
+        if let coordError { throw SyncFileError.io(coordError.localizedDescription) }
+        if let readError { throw SyncFileError.io(readError.localizedDescription) }
+        guard let data else { throw SyncFileError.io("无法读取同步文件") }
+        clearConflicts(url)
+        return data
+    }
+
+    static func readAllDomainFiles(in folder: URL) throws -> [SyncDomain: [Data]] {
+        try ensureFolder(folder)
+        let devices = devicesDirectory(in: folder)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: devices.path, isDirectory: &isDir), isDir.boolValue else {
+            return [:]
+        }
+        let dirs = (try FileManager.default.contentsOfDirectory(at: devices, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])).filter {
+            (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }
+        var result: [SyncDomain: [Data]] = [:]
+        for domain in SyncDomain.allCases {
+            var dataList: [Data] = []
+            for dir in dirs {
+                let file = dir.appendingPathComponent(domain.fileName)
+                if let data = try readCoordinatedData(at: file) {
+                    dataList.append(data)
+                }
+            }
+            if !dataList.isEmpty { result[domain] = dataList }
+        }
+        return result
+    }
+
+    static func writeDomain<T: Codable>(_ record: SyncRecord<T>, domain: SyncDomain, in folder: URL, deviceID: UUID) throws {
+        try writeDomainData(try JSONEncoder().encode(record), domain: domain, in: folder, deviceID: deviceID)
+    }
+
+    static func writeDomainData(_ data: Data, domain: SyncDomain, in folder: URL, deviceID: UUID) throws {
+        try ensureFolder(folder)
+        let dir = deviceDirectory(in: folder, deviceID: deviceID)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(domain.fileName)
+        var coordError: NSError?
+        var writeError: Error?
+        let coordinator = NSFileCoordinator()
+        let options: NSFileCoordinator.WritingOptions = FileManager.default.fileExists(atPath: url.path) ? .forReplacing : []
+        coordinator.coordinate(writingItemAt: url, options: options, error: &coordError) { newURL in
+            do { try data.write(to: newURL, options: .atomic) } catch { writeError = error }
+        }
+        if let coordError { throw SyncFileError.io(coordError.localizedDescription) }
+        if let writeError { throw SyncFileError.io(writeError.localizedDescription) }
+        clearConflicts(url)
+    }
+
+}
+
+// MARK: - Merge results
+
+struct CollectionMergeResult<Value: Codable & Equatable> {
+    var items: [String: Value]
+    var known: [String: KnownEntry]
+    var payload: SyncedMap<Value>
+    var needsPublish: Bool
+    var localEdits: Bool
+}
+
+struct PreferencesMergeResult {
+    var settings: AppSettings
+    var known: [String: KnownEntry]
+    var payload: SyncedMap<JSONValue>
+    var needsPublish: Bool
+    var localEdits: Bool
+}
+
+enum SyncMergeEngine {
+    /// 集合域：读远端所有设备的文件，观察版本，记录本机改动，按条目 LWW 合并，生成自己的发布视图。
+    static func mergeCollection<Value: Codable & Equatable>(
+        domain: SyncDomain,
+        localItems: [String: Value],
+        known: [String: KnownEntry],
+        records: [SyncRecord<SyncedMap<Value>>],
+        clock: SyncRevisionClock
+    ) throws -> CollectionMergeResult<Value> {
+        for record in records {
+            clock.observe(record.revision)
+            if let payload = record.payload {
+                for entry in payload.entries.values { clock.observe(entry.revision) }
+            }
+        }
+
+        var known = known
+        var localEdits = false
+        for (key, value) in localItems {
+            let digest = SyncDigest.hash(value)
+            if known[key]?.digest != digest {
+                known[key] = KnownEntry(digest: digest, revision: try clock.nextRevision())
+                localEdits = true
+            }
+        }
+        for key in Array(known.keys) where known[key]?.digest != nil && localItems[key] == nil {
+            known[key] = KnownEntry(digest: nil, revision: try clock.nextRevision())
+            localEdits = true
+        }
+
+        var winners: [String: SyncedEntry<Value>] = [:]
+        for (key, entry) in known {
+            if entry.digest == nil {
+                winners[key] = SyncedEntry(value: nil, revision: entry.revision)
+            } else if let value = localItems[key] {
+                winners[key] = SyncedEntry(value: value, revision: entry.revision)
+            }
+        }
+        for record in records {
+            guard let payload = record.payload else { continue }
+            for (key, entry) in payload.entries {
+                if let current = winners[key], !(current.revision < entry.revision) { continue }
+                winners[key] = entry
+            }
+        }
+
+        var items: [String: Value] = [:]
+        var newKnown: [String: KnownEntry] = [:]
+        for (key, entry) in winners {
+            if let value = entry.value {
+                items[key] = value
+                newKnown[key] = KnownEntry(digest: SyncDigest.hash(value), revision: entry.revision)
+            } else {
+                newKnown[key] = KnownEntry(digest: nil, revision: entry.revision)
+            }
+        }
+
+        var ownEntries: [String: SyncedEntry<Value>] = [:]
+        for (key, entry) in newKnown {
+            if entry.digest == nil {
+                ownEntries[key] = SyncedEntry(value: nil, revision: entry.revision)
+            } else if let value = items[key] {
+                ownEntries[key] = SyncedEntry(value: value, revision: entry.revision)
+            }
+        }
+        let payload = SyncedMap(entries: ownEntries)
+        let ownRecord = records.filter { $0.id == clock.deviceID }.max { $0.revision < $1.revision }
+        let ownRevisions = ownRecord?.payload?.entries.mapValues(\.revision) ?? [:]
+        let newRevisions = ownEntries.mapValues(\.revision)
+        let needsPublish = !ownEntries.isEmpty && (ownRecord == nil || ownRevisions != newRevisions)
+        return CollectionMergeResult(items: items, known: newKnown, payload: payload, needsPublish: needsPublish, localEdits: localEdits)
+    }
+
+    /// 偏好设置：按字段 LWW；首次连接时云端已有字段覆盖本机默认，云端没有的字段由本机补齐。
+    static func mergePreferences(
+        local: AppSettings,
+        known: [String: KnownEntry],
+        records: [SyncRecord<SyncedMap<JSONValue>>],
+        clock: SyncRevisionClock
+    ) throws -> PreferencesMergeResult {
+        for record in records {
+            clock.observe(record.revision)
+            if let payload = record.payload {
+                for entry in payload.entries.values { clock.observe(entry.revision) }
+            }
+        }
+
+        let localFields = SyncSettingsCodec.settingsFields(local)
+        var known = known
+        var localEdits = false
+        var winners: [String: SyncedEntry<JSONValue>] = [:]
+
+        if known.isEmpty {
+            // 首次连接：先取云端字段
+            for record in records {
+                guard let payload = record.payload else { continue }
+                for (key, entry) in payload.entries {
+                    if let current = winners[key], !(current.revision < entry.revision) { continue }
+                    winners[key] = entry
+                }
+            }
+            // 云端没有的本机字段补上
+            for (key, value) in localFields where winners[key] == nil {
+                winners[key] = SyncedEntry(value: value, revision: try clock.nextRevision())
+                localEdits = true
+            }
+        } else {
+            for (key, value) in localFields {
+                let digest = SyncDigest.hash(value)
+                if known[key]?.digest != digest {
+                    known[key] = KnownEntry(digest: digest, revision: try clock.nextRevision())
+                    localEdits = true
+                }
+            }
+            for key in Array(known.keys) where known[key]?.digest != nil && localFields[key] == nil {
+                known[key] = KnownEntry(digest: nil, revision: try clock.nextRevision())
+                localEdits = true
+            }
+            for (key, entry) in known {
+                if entry.digest == nil {
+                    winners[key] = SyncedEntry(value: nil, revision: entry.revision)
+                } else if let value = localFields[key] {
+                    winners[key] = SyncedEntry(value: value, revision: entry.revision)
+                }
+            }
+            for record in records {
+                guard let payload = record.payload else { continue }
+                for (key, entry) in payload.entries {
+                    if let current = winners[key], !(current.revision < entry.revision) { continue }
+                    winners[key] = entry
+                }
+            }
+        }
+
+        var mergedFields: [String: JSONValue] = [:]
+        var newKnown: [String: KnownEntry] = [:]
+        for (key, entry) in winners {
+            if let value = entry.value {
+                mergedFields[key] = value
+                newKnown[key] = KnownEntry(digest: SyncDigest.hash(value), revision: entry.revision)
+            } else {
+                newKnown[key] = KnownEntry(digest: nil, revision: entry.revision)
+            }
+        }
+        let mergedSettings = SyncSettingsCodec.settings(fromFields: mergedFields)
+
+        var ownEntries: [String: SyncedEntry<JSONValue>] = [:]
+        for (key, entry) in newKnown {
+            if entry.digest == nil {
+                ownEntries[key] = SyncedEntry(value: nil, revision: entry.revision)
+            } else if let value = mergedFields[key] {
+                ownEntries[key] = SyncedEntry(value: value, revision: entry.revision)
+            }
+        }
+        let payload = SyncedMap(entries: ownEntries)
+        let ownRecord = records.filter { $0.id == clock.deviceID }.max { $0.revision < $1.revision }
+        let ownRevisions = ownRecord?.payload?.entries.mapValues(\.revision) ?? [:]
+        let newRevisions = ownEntries.mapValues(\.revision)
+        let needsPublish = !ownEntries.isEmpty && (ownRecord == nil || ownRevisions != newRevisions)
+        return PreferencesMergeResult(settings: mergedSettings, known: newKnown, payload: payload, needsPublish: needsPublish, localEdits: localEdits)
+    }
+}

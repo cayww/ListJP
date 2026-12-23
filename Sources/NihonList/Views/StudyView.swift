@@ -1,0 +1,1017 @@
+import SwiftUI
+
+/// 主页面：大标题（天 / 进度 / 工具栏）、当前词单的单词列表、底部排序与词单切换。
+struct StudyView: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @State private var showPlan = false
+    @State private var showDictation = false
+    @State private var showSpelling = false
+    @State private var showListMenu = false
+    @State private var showSearch = false
+    @State private var showStats = false
+    @State private var showQuiz = false
+    @State private var showCollections = false
+    @State private var showWordSettings = false
+    @State private var wordFilter: WordFilter = .all
+
+    @State private var detailWord: VocabWord?
+    @State private var knownTarget: KnownListTarget?
+    @State private var revealed: Set<String> = []
+
+    private var settings: AppSettings { store.settings }
+    private var tasks: [StudyTask] { store.tasksForViewDay }
+    private var task: StudyTask? { store.currentTask }
+    private var baseWords: [VocabWord] {
+        guard let t = task else { return [] }
+        return store.visibleWords(forList: t.listIndex)
+    }
+    private var words: [VocabWord] {
+        switch wordFilter {
+        case .all:
+            return baseWords
+        case .starred:
+            return baseWords.filter { store.isStarred($0.id) }
+        case .hard:
+            return baseWords.filter { store.hardness($0.id) >= 3 }
+        case .unmarked:
+            return baseWords.filter { store.hardness($0.id) == 0 }
+        }
+    }
+
+    private var masteredCount: Int {
+        guard let t = task else { return 0 }
+        return store.knownIDs(listIndex: t.listIndex).count
+    }
+
+    var body: some View {
+        Group {
+            if horizontalSizeClass == .regular {
+                HStack(spacing: 0) {
+                    iPadSidebar
+                        .frame(width: 300)
+                    Divider()
+                    VStack(spacing: 0) {
+                        iPadMainHeader
+                        wordList
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    topBar
+                    wordList
+                }
+            }
+        }
+        .background(AppBackground())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if horizontalSizeClass != .regular { bottomBar }
+        }
+        .sheet(isPresented: $showPlan) { PlanSheet() }
+        .sheet(isPresented: $showSearch) { SearchView() }
+        .sheet(isPresented: $showStats) { StatsView() }
+        .sheet(isPresented: $showQuiz) { QuizView() }
+        .sheet(isPresented: $showCollections) {
+            NavigationStack {
+                VocabCollectionsView(onPlanStarted: { showCollections = false })
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("完成") { showCollections = false }
+                        }
+                    }
+            }
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showWordSettings) {
+            NavigationStack {
+                WordSettingsView(onClose: { showWordSettings = false })
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("完成") { showWordSettings = false }
+                        }
+                    }
+            }
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showDictation) {
+            DictationView(words: baseWords, title: task?.displayName ?? "")
+        }
+        .sheet(isPresented: $showSpelling) {
+            SpellingView(words: baseWords, title: task?.displayName ?? "")
+        }
+        .sheet(item: $detailWord) { w in DictionarySheet(word: w, listIndex: task?.listIndex) }
+        .sheet(item: $knownTarget) { t in KnownListView(listIndex: t.id) }
+        .confirmationDialog(
+            "词单操作",
+            isPresented: $showListMenu,
+            titleVisibility: .visible
+        ) {
+            if let t = task {
+                Button("查看词单\(t.listNumber)已掌握") { knownTarget = KnownListTarget(id: t.listIndex) }
+                Button("清空当前词单的「不会程度」", role: .destructive) {
+                    store.clearHardness(listIndex: t.listIndex)
+                    store.toast = "已清空词单\(t.listNumber)的「不会程度」记录"
+                }
+            }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    // MARK: - Top bar
+
+    private var doneTaskCount: Int {
+        tasks.filter { $0.done }.count
+    }
+
+    private var totalTaskCount: Int {
+        tasks.count
+    }
+
+    private var progressFraction: Double {
+        guard totalTaskCount > 0 else { return 0 }
+        return min(max(Double(doneTaskCount) / Double(totalTaskCount), 0), 1)
+    }
+
+    private var progressPercent: Int {
+        Int((progressFraction * 100).rounded())
+    }
+
+    private var progressTitle: String {
+        if totalTaskCount == 0 { return "今天没有任务" }
+        if doneTaskCount == totalTaskCount { return "今日任务已完成" }
+        return "今日共 \(totalTaskCount) 项，还剩 \(totalTaskCount - doneTaskCount) 项"
+    }
+
+    private var topBar: some View {
+        HStack(alignment: .center, spacing: 8) {
+            LiquidGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    searchGlassButton
+                    filterGlassMenu
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            dayStepper
+
+            Spacer(minLength: 0)
+
+            LiquidGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    quizGlassButton
+                    moreGlassMenu
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
+    }
+
+    private var searchGlassButton: some View {
+        Button {
+            showSearch = true
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(.primary)
+                .frame(width: StudyTopBarMetrics.glassButtonSize, height: StudyTopBarMetrics.glassButtonSize)
+                .contentShape(Circle())
+                .liquidGlassCircle()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("搜索单词")
+    }
+
+    /// 筛选从「更多」移出，做成工具栏玻璃按钮。
+    private var filterGlassMenu: some View {
+        Menu {
+            ForEach(WordFilter.allCases) { filter in
+                Button {
+                    wordFilter = filter
+                    revealed.removeAll()
+                } label: {
+                    HStack {
+                        Text(filter.title)
+                        if wordFilter == filter { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(wordFilter == .all ? .primary : .brandAccent)
+                .frame(width: StudyTopBarMetrics.glassButtonSize, height: StudyTopBarMetrics.glassButtonSize)
+                .contentShape(Circle())
+                .liquidGlassCircle()
+        }
+        .accessibilityLabel("筛选当前词单")
+    }
+
+    /// 强化测试从「更多」移出，做成工具栏玻璃按钮。
+    private var quizGlassButton: some View {
+        Button {
+            showQuiz = true
+        } label: {
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(.primary)
+                .frame(width: StudyTopBarMetrics.glassButtonSize, height: StudyTopBarMetrics.glassButtonSize)
+                .contentShape(Circle())
+                .liquidGlassCircle()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("强化测试")
+    }
+
+    /// 天数切换：左右箭头 + 「第 N 天」放进同一个玻璃胶囊，居中显示。
+    private var dayStepper: some View {
+        HStack(spacing: 0) {
+            Button {
+                store.goPrevDay()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(store.viewDay <= 1 ? Color.secondary.opacity(0.35) : .primary)
+                    .frame(width: 32, height: StudyTopBarMetrics.glassButtonSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(store.viewDay <= 1)
+            .accessibilityLabel("前一天")
+
+            Text("第 \(store.viewDay) 天")
+                .font(.system(size: 15, weight: .semibold))
+                .monospacedDigit()
+                .foregroundColor(.primary)
+                .lineLimit(1)
+                .fixedSize()
+
+            Button {
+                store.goNextDay()
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(store.canGoNextDay ? .primary : Color.secondary.opacity(0.35))
+                    .frame(width: 32, height: StudyTopBarMetrics.glassButtonSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!store.canGoNextDay)
+            .accessibilityLabel("后一天")
+        }
+        .liquidGlassCapsule()
+    }
+
+    private var moreGlassMenu: some View {
+        Menu {
+            dayMenuContent
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(.primary)
+                .frame(width: StudyTopBarMetrics.glassButtonSize, height: StudyTopBarMetrics.glassButtonSize)
+                .contentShape(Circle())
+                .liquidGlassCircle()
+        }
+        .accessibilityLabel("更多")
+    }
+
+    @ViewBuilder
+    private var dayMenuContent: some View {
+        displayModeMenu
+        Divider()
+        Button {
+            showDictation = true
+        } label: {
+            Label("听写模式", systemImage: "ear")
+        }
+        Button {
+            showSpelling = true
+        } label: {
+            Label("拼词模式", systemImage: "square.grid.3x3")
+        }
+        Divider()
+        Button {
+            showStats = true
+        } label: {
+            Label("学习统计", systemImage: "chart.bar")
+        }
+        Divider()
+        Button {
+            showCollections = true
+        } label: {
+            Label("精选合集", systemImage: "square.stack.3d.up")
+        }
+        Button {
+            showWordSettings = true
+        } label: {
+            Label("单词设置", systemImage: "gearshape")
+        }
+    }
+
+    private var displayModeMenu: some View {
+        Menu {
+            ForEach(DisplayMode.allCases) { mode in
+                Button {
+                    store.updateSettings { $0.displayMode = mode }
+                    revealed.removeAll()
+                } label: {
+                    HStack {
+                        Text(mode.title)
+                        if settings.displayMode == mode { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+            Divider()
+            ForEach(TapBehavior.allCases) { behavior in
+                Button {
+                    store.updateSettings { $0.tapBehavior = behavior }
+                    revealed.removeAll()
+                } label: {
+                    HStack {
+                        Text(behavior.title)
+                        if settings.tapBehavior == behavior { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+        } label: {
+            Label("显示与点击", systemImage: "eye")
+        }
+    }
+
+    private var dayMenu: some View {
+        Menu {
+            dayMenuContent
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundColor(.primary)
+                .frame(width: 36, height: 38)
+                .contentShape(Rectangle())
+        }
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            ForEach(WordFilter.allCases) { filter in
+                Button {
+                    wordFilter = filter
+                    revealed.removeAll()
+                } label: {
+                    HStack {
+                        Text(filter.title)
+                        if wordFilter == filter { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+        } label: {
+            Label("筛选当前词单", systemImage: "line.3.horizontal.decrease.circle")
+        }
+    }
+
+    // MARK: - iPad wide layout
+
+    private var iPadSidebar: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("第 \(store.viewDay) 天")
+                            .font(.system(size: 28, weight: .bold))
+                        Text(store.activeTitle)
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 0) {
+                        sidebarIcon("magnifyingglass") { showSearch = true }
+                        sidebarIcon("calendar") { showPlan = true }
+                        sidebarIcon("square.stack.3d.up") { showCollections = true }
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        store.goPrevDay()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(store.viewDay <= 1 ? Color.secondary.opacity(0.35) : .primary)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(store.viewDay <= 1)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(progressTitle)
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
+                        ProgressView(value: progressFraction)
+                            .tint(.brandAccent)
+                    }
+                    Button {
+                        store.goNextDay()
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(store.canGoNextDay ? .primary : Color.secondary.opacity(0.35))
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(!store.canGoNextDay)
+                }
+            }
+            .padding(16)
+
+            Divider()
+
+            List {
+                Section("今日任务") {
+                    ForEach(tasks) { t in
+                        Button {
+                            store.select(t)
+                            revealed.removeAll()
+                        } label: {
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(t.displayName)
+                                        .font(.system(size: 17, weight: task?.id == t.id ? .semibold : .regular))
+                                    Text(t.kind.title)
+                                        .font(.system(size: 14))
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                if t.done {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundColor(.doneGreen)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Section("工具") {
+                    Button { showDictation = true } label: { Label("听写模式", systemImage: "ear") }
+                    Button { showSpelling = true } label: { Label("拼词模式", systemImage: "square.grid.3x3") }
+                    Button { showQuiz = true } label: { Label("强化测试", systemImage: "checkmark.circle") }
+                    Button { showStats = true } label: { Label("学习统计", systemImage: "chart.bar") }
+                    Button { showCollections = true } label: { Label("精选合集", systemImage: "square.stack.3d.up") }
+                    Button { showWordSettings = true } label: { Label("单词设置", systemImage: "gearshape") }
+                }
+            }
+            .listStyle(.insetGrouped)
+        }
+        .background(Color(.secondarySystemGroupedBackground))
+    }
+
+    private func sidebarIcon(_ name: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(.primary)
+                .frame(width: 36, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var iPadMainHeader: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(task?.displayName ?? "今日任务")
+                    .font(.system(size: 20, weight: .semibold))
+                Text(wordFilter == .all ? "\(words.count) 词" : "\(wordFilter.title) · \(words.count) 词")
+                    .font(.system(size: 15))
+                    .foregroundColor(.secondary)
+            }
+            Spacer(minLength: 0)
+            sortMenu
+            filterMenu
+            displayModeMenu
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+
+    // MARK: - Word list
+
+    private var wordList: some View {
+        List {
+            if words.isEmpty {
+                VStack(spacing: 10) {
+                    if wordFilter != .all && !baseWords.isEmpty {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 34))
+                            .foregroundColor(.secondary)
+                        Text("没有符合「\(wordFilter.title)」的单词")
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
+                        Button("显示全部") {
+                            wordFilter = .all
+                        }
+                        .font(.system(size: 15, weight: .medium))
+                    } else {
+                        Image(systemName: "checkmark.seal")
+                            .font(.system(size: 34))
+                            .foregroundColor(.secondary)
+                        Text("当前词单的单词都已掌握")
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
+                        if let t = task {
+                            Button("查看已掌握") { knownTarget = KnownListTarget(id: t.listIndex) }
+                                .font(.system(size: 15, weight: .medium))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 48)
+                .listRowSeparator(.hidden)
+            } else {
+                ForEach(Array(words.enumerated()), id: \.element.id) { index, word in
+                    row(for: word, index: index + 1)
+                }
+                if !baseWords.isEmpty && masteredCount > 0 {
+                    masteredRow
+                }
+            }
+            Section {
+                footerRow
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .contentMargins(.top, 8, for: .scrollContent)
+        .environment(\.defaultMinListRowHeight, 10)
+    }
+
+    private func row(for word: VocabWord, index: Int) -> some View {
+        WordRow(
+            index: index,
+            word: word,
+            display: store.meaning(for: word),
+            hardness: store.hardness(word.id),
+            mode: settings.displayMode,
+            singleStyle: settings.singleStyle,
+            revealed: revealed.contains(word.id),
+            onTap: { isLeftHalf in
+                handleTap(word: word, isLeftHalf: isLeftHalf)
+            },
+            onLongPress: {
+                detailWord = word
+            },
+            onRevealToggle: {
+                toggleReveal(word.id)
+            }
+        )
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            Button {
+                store.decreaseHardness(word.id)
+                ToolHaptic.tap()
+            } label: {
+                Label("−1", systemImage: "arrow.down")
+            }
+            .tint(.orange)
+
+            Button {
+                let wasStarred = store.isStarred(word.id)
+                if wasStarred {
+                    store.unstar(word)
+                } else {
+                    store.star(word)
+                }
+                ToolHaptic.success()
+                store.toast = wasStarred ? "已移出生词本" : "已加入生词本"
+            } label: {
+                Label(
+                    store.isStarred(word.id) ? "移出生词本" : "生词本",
+                    systemImage: store.isStarred(word.id) ? "star.slash" : "star.fill"
+                )
+            }
+            .tint(.yellow)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if let t = task {
+                if settings.displayMode != .bilingual {
+                    Button {
+                        toggleReveal(word.id)
+                    } label: {
+                        Label(revealed.contains(word.id) ? "隐藏" : "显示", systemImage: "eye")
+                    }
+                    .tint(.brandBlue)
+                }
+                Button {
+                    store.markKnown(wordID: word.id, listIndex: t.listIndex)
+                    revealed.remove(word.id)
+                    ToolHaptic.success()
+                    store.toast = "已标记为掌握，已从当前列表收起"
+                } label: {
+                    Label("掌握", systemImage: "checkmark")
+                }
+                .tint(Color.doneGreen)
+            }
+        }
+    }
+
+    private var masteredRow: some View {
+        Button {
+            if let t = task {
+                knownTarget = KnownListTarget(id: t.listIndex)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundColor(.doneGreen)
+                Text("已掌握 \(masteredCount) 词")
+                    .font(.system(size: 15))
+                    .foregroundColor(.secondary)
+                Spacer()
+                Text("查看")
+                    .font(.system(size: 15))
+                    .foregroundColor(.brandAccent)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Color.secondary.opacity(0.5))
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 底部完成提示：回看历史天只提示已打卡；当天全部完成后会自动进入下一天，这里只兜底旧数据/最后一天。
+    private var footerHintText: String {
+        let currentDay = store.plan?.currentDay ?? store.viewDay
+        if store.viewDay < currentDay { return "本日打卡成功" }
+        if store.canGoNextDay { return "本日打卡成功，点上方箭头进入第 \(store.viewDay + 1) 天" }
+        return "本日打卡成功，已完成全部学习计划"
+    }
+
+    @ViewBuilder
+    private var footerRow: some View {
+        if let t = task {
+            let allDone = !tasks.isEmpty && tasks.allSatisfy { $0.done }
+            VStack(spacing: 8) {
+                if t.id == task?.id && t.done {
+                    HStack(spacing: 10) {
+                        // 朱印「済」只代表当天打卡成功：当天全部词单任务都完成后才显示；
+                        // 只完成部分任务时用绿色对勾表示该词单已完成。
+                        if allDone {
+                            CompletionStamp()
+                        } else {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 20))
+                                .foregroundColor(.doneGreen)
+                        }
+                        Text("已完成\(t.displayName)的\(t.kind == .learn ? "记忆" : "复习")")
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.vertical, 12)
+                } else if t.id == task?.id {
+                    Button {
+                        store.checkIn(t)
+                        ToolHaptic.success()
+                    } label: {
+                        Text(t.actionTitle)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentFill))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if allDone {
+                    Text(footerHintText)
+                        .font(.system(size: 15))
+                        .foregroundColor(.secondary)
+                        .padding(.bottom, 10)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    // MARK: - Bottom bar
+
+    private var bottomBar: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 12) {
+                sortMenu
+
+                Divider().frame(height: 22)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 22) {
+                        ForEach(tasks) { t in
+                            tabButton(t)
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
+                .frame(maxWidth: .infinity)
+
+                Divider().frame(height: 22)
+
+                Button {
+                    showPlan = true
+                } label: {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundColor(.primary)
+                        .frame(width: 32, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("复习计划")
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 48)
+        }
+        .background {
+            Rectangle()
+                .fill(.bar)
+                .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
+        }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            ForEach(SortMode.allCases) { mode in
+                Button {
+                    store.setSortMode(mode)
+                } label: {
+                    HStack {
+                        Text(mode.title(sequential: store.plan?.config.sequential ?? true))
+                        if store.plan?.sortMode == mode { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+        } label: {
+            Label("排序", systemImage: "arrow.up.arrow.down")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundColor(.primary)
+                .frame(height: 44)
+                .contentShape(Rectangle())
+        }
+    }
+
+    private func tabButton(_ t: StudyTask) -> some View {
+        let selected = task?.id == t.id
+        return Button {
+            store.select(t)
+            revealed.removeAll()
+        } label: {
+            HStack(spacing: 4) {
+                if t.done {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                Text(t.displayName)
+                    .font(.system(size: 16, weight: selected ? .semibold : .regular))
+            }
+            .foregroundColor(t.done ? .doneGreen : (selected ? .brandAccent : .secondary))
+            .frame(height: 44)
+            .overlay(alignment: .bottom) {
+                if selected {
+                    Capsule(style: .continuous)
+                        .fill(Color.brandAccent)
+                        .frame(height: 2)
+                        .padding(.horizontal, 4)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                if selected {
+                    ToolHaptic.tap()
+                    showListMenu = true
+                }
+            }
+        )
+    }
+
+    // MARK: - Actions
+
+    private func handleTap(word: VocabWord, isLeftHalf: Bool) {
+        let behavior = settings.tapBehavior
+        let counts: Bool
+        switch behavior {
+        case .default:
+            counts = true
+        case .leftSpeakOnly:
+            counts = !isLeftHalf
+        case .rightSpeakOnly:
+            counts = isLeftHalf
+        case .speakOnly:
+            counts = false
+        }
+        if counts {
+            store.addHardness(word.id)
+        }
+        pronounce(word, rate: settings.speechRate)
+    }
+
+    private func toggleReveal(_ id: String) {
+        withAnimation(.easeInOut(duration: 0.15)) {
+            if revealed.contains(id) {
+                revealed.remove(id)
+            } else {
+                revealed.insert(id)
+            }
+        }
+    }
+}
+
+struct KnownListTarget: Identifiable {
+    let id: Int
+}
+
+// MARK: - Word row
+
+private struct RowWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 340
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+struct WordRow: View {
+    let index: Int
+    let word: VocabWord
+    let display: String
+    let hardness: Int
+    let mode: DisplayMode
+    let singleStyle: SingleStyle
+    let revealed: Bool
+    var onTap: (Bool) -> Void
+    var onLongPress: () -> Void
+    var onRevealToggle: () -> Void
+
+    @State private var longPressFired = false
+    @State private var rowWidth: CGFloat = 340
+
+    private var showWord: Bool { mode != .chineseOnly || revealed }
+    private var showMeaning: Bool { mode != .japaneseOnly || revealed }
+    private var wordMasked: Bool { singleStyle == .hidden && mode == .chineseOnly && !revealed }
+    private var meaningMasked: Bool { singleStyle == .hidden && mode == .japaneseOnly && !revealed }
+    private var showWordColumn: Bool { showWord || wordMasked }
+    private var showMeaningColumn: Bool { showMeaning || meaningMasked }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 0) {
+            HardnessBar(level: hardness)
+                .frame(width: 10)
+            Text("\(index)")
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .frame(width: 26, alignment: .center)
+
+            if showWordColumn && showMeaningColumn {
+                wordColumn
+                    .frame(width: 112)
+                    .padding(.horizontal, 2)
+                meaningColumn
+                    .frame(maxWidth: .infinity)
+            } else if showWordColumn {
+                wordColumn
+                    .frame(maxWidth: .infinity)
+            } else {
+                meaningColumn
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.vertical, 10)
+        .frame(minHeight: 60)
+        .frame(maxWidth: .infinity)
+        .background(Color.clear)
+        .contentShape(Rectangle())
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: RowWidthKey.self, value: geo.size.width)
+            }
+        )
+        .onPreferenceChange(RowWidthKey.self) { width in
+            if width > 0 { rowWidth = width }
+        }
+        .highPriorityGesture(
+            SpatialTapGesture().onEnded { value in
+                if longPressFired {
+                    longPressFired = false
+                    return
+                }
+                handleTap(at: value.location)
+            }
+        )
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                longPressFired = true
+                ToolHaptic.tap()
+                onLongPress()
+            }
+        )
+    }
+
+    private var wordColumn: some View {
+        let hasKana = word.k != word.w
+        let accent = word.a?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return VStack(spacing: 3) {
+            if wordMasked {
+                Text("点按显示单词")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(.brandAccent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.softFill))
+            } else {
+                Text(word.w)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                if hasKana || !accent.isEmpty {
+                    HStack(spacing: 4) {
+                        if hasKana {
+                            Text(word.k)
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
+                        if !accent.isEmpty {
+                            Text(accent)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.brandAccent)
+                        }
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: 42)
+    }
+
+    private var meaningColumn: some View {
+        Group {
+            if meaningMasked {
+                Text("点按显示释义")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(.brandAccent)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.softFill))
+            } else {
+                Text(display)
+                    .font(.system(size: 15))
+                    .foregroundColor(.primary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 6)
+    }
+
+    private func handleTap(at location: CGPoint) {
+        if wordMasked {
+            // 隐藏样式、只显示中文：点击遮住的单词区域先显示单词
+            onRevealToggle()
+            return
+        }
+        if meaningMasked {
+            // 隐藏样式、只显示日语：点击遮住的释义区域显示释义；点单词区域正常发音
+            let wordAreaWidth: CGFloat = 10 + 26 + 112 + 4
+            if location.x > wordAreaWidth {
+                onRevealToggle()
+                return
+            }
+        }
+        onTap(location.x < rowWidth / 2)
+    }
+}
+
+enum WordFilter: String, CaseIterable, Identifiable {
+    case all
+    case starred
+    case hard
+    case unmarked
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .starred: return "生词本"
+        case .hard: return "不会程度 ≥ 3"
+        case .unmarked: return "未标记"
+        }
+    }
+}

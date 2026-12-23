@@ -1,0 +1,511 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+/// iCloud Drive 文件夹同步服务：每台设备独立目录 + 领域文件 + 逻辑版本号 + 条目/字段 LWW。
+@MainActor
+final class SyncService: ObservableObject {
+    static let shared = SyncService()
+
+    @Published private(set) var enabled: Bool
+    @Published private(set) var connected = false
+    @Published private(set) var folderName: String = ""
+    @Published private(set) var isSyncing = false
+    @Published private(set) var lastSyncedAt: Date?
+    @Published private(set) var lastOutcome: String?
+    @Published private(set) var errorMessage: String?
+
+    /// 本地改动停止多久后自动上传；前台定期拉取间隔。
+    private let localChangeDebounceNanos: UInt64 = 15_000_000_000
+    private let periodicRefreshNanos: UInt64 = 120_000_000_000
+
+    private enum Keys {
+        static let enabled = "sync.enabled"
+        static let bookmark = "sync.folderBookmark"
+        static let lastSyncedAt = "sync.lastSyncedAt"
+        static let lastOutcome = "sync.lastOutcome"
+    }
+
+    private let defaults = UserDefaults.standard
+    private var folderURL: URL?
+    private var accessingSecurityScope = false
+    private var connectionGeneration = 0
+    private var provideState: (() -> PersistedState)?
+    private var applyState: ((PersistedState) -> Void)?
+    private var debounceTask: Task<Void, Never>?
+    private var periodicTask: Task<Void, Never>?
+    private var pendingSync = false
+    private lazy var deviceID: UUID = KeychainStore.syncDeviceID()
+
+    private var deviceName: String {
+        UIDevice.current.name
+    }
+
+    private init() {
+        enabled = defaults.bool(forKey: Keys.enabled)
+        lastSyncedAt = defaults.object(forKey: Keys.lastSyncedAt) as? Date
+        lastOutcome = defaults.string(forKey: Keys.lastOutcome)
+    }
+
+    func attach(provideState: @escaping () -> PersistedState, applyState: @escaping (PersistedState) -> Void) {
+        self.provideState = provideState
+        self.applyState = applyState
+    }
+
+    var hasSavedBookmark: Bool {
+        defaults.data(forKey: Keys.bookmark) != nil
+    }
+
+    // MARK: - Connection lifecycle
+
+    func start() {
+        guard enabled else { return }
+        if hasSavedBookmark {
+            if restoreConnection() {
+                startPeriodicRefresh()
+                triggerImmediateSync()
+            }
+        } else {
+            errorMessage = "请选择 iCloud Drive 同步文件夹。"
+        }
+    }
+
+    /// 开关打开时调用：能从已保存授权恢复则直接连接，并返回是否已连接。
+    @discardableResult
+    func enableFromSavedFolder() -> Bool {
+        guard hasSavedBookmark else { return false }
+        guard restoreConnection() else { return false }
+        enabled = true
+        defaults.set(true, forKey: Keys.enabled)
+        startPeriodicRefresh()
+        triggerImmediateSync()
+        return true
+    }
+
+    /// 用户通过文件夹选择器选定一个文件夹。
+    func connect(to url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        let folder = url.standardizedFileURL
+        if let message = validateSyncFolder(folder) {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            errorMessage = message
+            if !connected {
+                enabled = false
+                defaults.set(false, forKey: Keys.enabled)
+                folderName = ""
+            }
+            return
+        }
+        let bookmarkData: Data
+        do {
+            bookmarkData = try folder.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        } catch {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            errorMessage = "无法保存文件夹授权：\(error.localizedDescription)"
+            if !connected {
+                enabled = false
+                defaults.set(false, forKey: Keys.enabled)
+            }
+            return
+        }
+        releaseConnection()
+        defaults.set(bookmarkData, forKey: Keys.bookmark)
+        accessingSecurityScope = scoped
+        folderURL = folder
+        folderName = folder.lastPathComponent
+        connected = true
+        enabled = true
+        defaults.set(true, forKey: Keys.enabled)
+        errorMessage = nil
+        startPeriodicRefresh()
+        triggerImmediateSync()
+    }
+
+    func reportPickerFailure(_ error: Error) {
+        let ns = error as NSError
+        if ns.code == NSUserCancelledError { return }
+        errorMessage = "无法访问所选文件夹：\(error.localizedDescription)"
+    }
+
+    func disable() {
+        enabled = false
+        defaults.set(false, forKey: Keys.enabled)
+        releaseConnection()
+        errorMessage = nil
+    }
+
+    /// 关闭同步并清除保存的文件夹授权，之后重新开启需要重新选择文件夹。
+    func forgetFolder() {
+        enabled = false
+        defaults.set(false, forKey: Keys.enabled)
+        defaults.removeObject(forKey: Keys.bookmark)
+        releaseConnection()
+        folderName = ""
+        lastOutcome = nil
+        defaults.removeObject(forKey: Keys.lastOutcome)
+        errorMessage = nil
+    }
+
+    /// 校验所选文件夹：必须存在、是目录、可写，且位于 iCloud Drive 中。
+    private func validateSyncFolder(_ url: URL) -> String? {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
+            return "所选位置不是有效文件夹，请重新选择。"
+        }
+        let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemContainerDisplayNameKey, .isWritableKey])
+        let path = url.standardizedFileURL.path
+        let providerName = values?.ubiquitousItemContainerDisplayName ?? ""
+        let isICloudDrive = path.contains("com~apple~CloudDocs")
+            || path.contains("/Mobile Documents/")
+            || providerName.localizedCaseInsensitiveContains("iCloud Drive")
+            || values?.isUbiquitousItem == true
+        guard isICloudDrive else {
+            return "请选择 iCloud Drive 中的文件夹（当前所选位置不是 iCloud Drive）。"
+        }
+        let writable = values?.isWritable ?? FileManager.default.isWritableFile(atPath: url.path)
+        guard writable else {
+            return "该文件夹不可写，请选择其他 iCloud Drive 文件夹。"
+        }
+        return nil
+    }
+
+    @discardableResult
+    private func restoreConnection() -> Bool {
+        guard let data = defaults.data(forKey: Keys.bookmark) else { return false }
+        do {
+            var stale = false
+            let url = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
+            let scoped = url.startAccessingSecurityScopedResource()
+            if let message = validateSyncFolder(url) {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                markUnavailable(message: message, keepScope: false)
+                return false
+            }
+            if stale {
+                if let newBookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                    defaults.set(newBookmark, forKey: Keys.bookmark)
+                }
+            }
+            connectionGeneration += 1
+            accessingSecurityScope = scoped
+            folderURL = url
+            folderName = url.lastPathComponent
+            connected = true
+            errorMessage = nil
+            return true
+        } catch {
+            connected = false
+            errorMessage = "无法恢复同步文件夹：\(error.localizedDescription)"
+            return false
+        }
+    }
+
+    private func releaseConnection() {
+        connectionGeneration += 1
+        debounceTask?.cancel(); debounceTask = nil
+        periodicTask?.cancel(); periodicTask = nil
+        if accessingSecurityScope, let folderURL {
+            folderURL.stopAccessingSecurityScopedResource()
+        }
+        accessingSecurityScope = false
+        folderURL = nil
+        connected = false
+        isSyncing = false
+        pendingSync = false
+    }
+
+    private func markUnavailable(message: String, keepScope: Bool) {
+        if !keepScope, accessingSecurityScope, let folderURL {
+            folderURL.stopAccessingSecurityScopedResource()
+        }
+        if !keepScope {
+            accessingSecurityScope = false
+            folderURL = nil
+        }
+        periodicTask?.cancel(); periodicTask = nil
+        connected = false
+        errorMessage = message
+    }
+
+    // MARK: - Lifecycle
+
+    func handleForeground() {
+        guard enabled else { return }
+        if !connected {
+            guard restoreConnection() else { return }
+        }
+        startPeriodicRefresh()
+        triggerImmediateSync()
+    }
+
+    func handleBackground() {
+        periodicTask?.cancel(); periodicTask = nil
+        guard enabled, connected else { return }
+        debounceTask?.cancel(); debounceTask = nil
+        Task { await self.performSync() }
+    }
+
+    private func startPeriodicRefresh() {
+        periodicTask?.cancel()
+        let interval = periodicRefreshNanos
+        periodicTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: interval)
+                guard let self, !Task.isCancelled else { return }
+                if self.enabled, self.connected {
+                    await self.performSync()
+                } else if !self.enabled {
+                    return
+                }
+            }
+        }
+    }
+
+    // MARK: - Sync scheduling
+
+    /// 本地数据变化后延迟推送：持续学习期间反复改动会不断重置计时，停顿后再合并上传一次。
+    func scheduleSync() {
+        guard enabled, connected else { return }
+        debounceTask?.cancel()
+        let delay = localChangeDebounceNanos
+        debounceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled else { return }
+            await self?.performSync()
+        }
+    }
+
+    /// 连接、回到前台等场景立即同步一次（不经过本地改动防抖）。
+    private func triggerImmediateSync() {
+        guard enabled, connected else { return }
+        debounceTask?.cancel(); debounceTask = nil
+        Task { await self.performSync() }
+    }
+
+    /// 设置页「立即同步」。
+    func syncNow() {
+        guard enabled else { return }
+        if !connected {
+            guard restoreConnection() else { return }
+        }
+        startPeriodicRefresh()
+        triggerImmediateSync()
+    }
+
+    // MARK: - Sync
+
+    private func performSync() async {
+        guard enabled, connected, let folder = folderURL else { return }
+        if isSyncing {
+            pendingSync = true
+            return
+        }
+        isSyncing = true
+        let gen = connectionGeneration
+        let clock = SyncRevisionClock(defaults: defaults, deviceID: deviceID, deviceName: deviceName)
+        defer { clock.persistCounter() }
+
+        do {
+            let raw = try await Task.detached(priority: .utility) {
+                (
+                    try SyncFileStore.readAllDomainFiles(in: folder),
+                    SyncFileStore.loadKnownMeta()
+                )
+            }.value
+            let rawFiles = raw.0
+            let knownMeta = raw.1
+            guard gen == connectionGeneration, enabled, connected else {
+                isSyncing = false
+                return
+            }
+            guard let provideState else {
+                isSyncing = false
+                return
+            }
+
+            let local = provideState()
+            let state = local
+            let isFirstSync = knownMeta.isEmpty
+
+            func decodeMap<T: Codable & Equatable>(_ domain: SyncDomain, _ type: T.Type) throws -> [SyncRecord<SyncedMap<T>>] {
+                guard let dataList = rawFiles[domain] else { return [] }
+                var records: [SyncRecord<SyncedMap<T>>] = []
+                for data in dataList {
+                    do {
+                        records.append(try JSONDecoder().decode(SyncRecord<SyncedMap<T>>.self, from: data))
+                    } catch {
+                        throw SyncFileError.corrupt("同步文件格式异常，无法读取。")
+                    }
+                }
+                return records
+            }
+
+            let prefRecords = try decodeMap(.preferences, JSONValue.self)
+            let wordRecords = try decodeMap(.wordStates, WordState.self)
+            let grammarRecords = try decodeMap(.grammarStates, GrammarState.self)
+            let wordPlanRecords = try decodeMap(.wordPlans, PlanProgress.self)
+            let grammarPlanRecords = try decodeMap(.grammarPlans, GrammarPlanProgress.self)
+            let studyRecords = try decodeMap(.studyLog, StudyDayRecord.self)
+            let customWordRecords = try decodeMap(.customWords, CustomWord.self)
+            let customDeckRecords = try decodeMap(.customDecks, CustomDeck.self)
+            let aiRecords = try decodeMap(.aiExplanations, AIExplanation.self)
+            let metaRecords = try decodeMap(.meta, String.self)
+
+            func hasEntries<T: Codable & Equatable>(_ records: [SyncRecord<SyncedMap<T>>]) -> Bool {
+                records.contains { !($0.payload?.entries.isEmpty ?? true) }
+            }
+            let hadRemoteEntries = hasEntries(prefRecords) || hasEntries(wordRecords) || hasEntries(grammarRecords)
+                || hasEntries(wordPlanRecords) || hasEntries(grammarPlanRecords) || hasEntries(studyRecords)
+                || hasEntries(customWordRecords) || hasEntries(customDeckRecords) || hasEntries(aiRecords)
+                || hasEntries(metaRecords)
+
+            let pref = try SyncMergeEngine.mergePreferences(local: state.settings, known: knownMeta.preferences, records: prefRecords, clock: clock)
+            let words = try SyncMergeEngine.mergeCollection(domain: .wordStates, localItems: state.wordStates, known: knownMeta.known(for: .wordStates), records: wordRecords, clock: clock)
+            let grammar = try SyncMergeEngine.mergeCollection(domain: .grammarStates, localItems: state.grammarStates ?? [:], known: knownMeta.known(for: .grammarStates), records: grammarRecords, clock: clock)
+            let wordPlans = try SyncMergeEngine.mergeCollection(domain: .wordPlans, localItems: state.plans, known: knownMeta.known(for: .wordPlans), records: wordPlanRecords, clock: clock)
+            let grammarPlans = try SyncMergeEngine.mergeCollection(domain: .grammarPlans, localItems: state.grammarPlans ?? [:], known: knownMeta.known(for: .grammarPlans), records: grammarPlanRecords, clock: clock)
+            let study = try SyncMergeEngine.mergeCollection(domain: .studyLog, localItems: state.studyLog, known: knownMeta.known(for: .studyLog), records: studyRecords, clock: clock)
+            let customWords = try SyncMergeEngine.mergeCollection(
+                domain: .customWords,
+                localItems: Dictionary(state.customWords.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
+                known: knownMeta.known(for: .customWords),
+                records: customWordRecords,
+                clock: clock
+            )
+            let customDecks = try SyncMergeEngine.mergeCollection(
+                domain: .customDecks,
+                localItems: Dictionary(state.customDecks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
+                known: knownMeta.known(for: .customDecks),
+                records: customDeckRecords,
+                clock: clock
+            )
+            let ai = try SyncMergeEngine.mergeCollection(domain: .aiExplanations, localItems: state.aiExplanations ?? [:], known: knownMeta.known(for: .aiExplanations), records: aiRecords, clock: clock)
+            var localMetaItems: [String: String] = [:]
+            if let v = state.lastLevelRaw { localMetaItems["lastLevelRaw"] = v }
+            if let v = state.grammarLastKeyRaw { localMetaItems["grammarLastKeyRaw"] = v }
+            let meta = try SyncMergeEngine.mergeCollection(domain: .meta, localItems: localMetaItems, known: knownMeta.known(for: .meta), records: metaRecords, clock: clock)
+
+            var newState = state
+            newState.settings = pref.settings
+            newState.wordStates = words.items
+            newState.grammarStates = grammar.items
+            newState.plans = wordPlans.items
+            newState.grammarPlans = grammarPlans.items
+            newState.studyLog = study.items
+            newState.customWords = customWords.items.values.sorted {
+                $0.addedAt == $1.addedAt ? $0.id < $1.id : $0.addedAt < $1.addedAt
+            }
+            newState.customDecks = customDecks.items.values.sorted {
+                $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt < $1.createdAt
+            }
+            newState.aiExplanations = ai.items
+            newState.lastLevelRaw = meta.items["lastLevelRaw"]
+            newState.grammarLastKeyRaw = meta.items["grammarLastKeyRaw"]
+
+            let anyLocalEdits = pref.localEdits || words.localEdits || grammar.localEdits || wordPlans.localEdits
+                || grammarPlans.localEdits || study.localEdits || customWords.localEdits
+                || customDecks.localEdits || ai.localEdits || meta.localEdits
+            let anyApplied = newState != local
+
+            var writes: [(SyncDomain, Data)] = []
+            func appendWrite<T: Codable>(_ domain: SyncDomain, _ payload: SyncedMap<T>, _ needsPublish: Bool) throws {
+                guard needsPublish, !payload.entries.isEmpty else { return }
+                let record = try clock.makeRecord(payload)
+                writes.append((domain, try JSONEncoder().encode(record)))
+            }
+            try appendWrite(.preferences, pref.payload, pref.needsPublish)
+            try appendWrite(.wordStates, words.payload, words.needsPublish)
+            try appendWrite(.grammarStates, grammar.payload, grammar.needsPublish)
+            try appendWrite(.wordPlans, wordPlans.payload, wordPlans.needsPublish)
+            try appendWrite(.grammarPlans, grammarPlans.payload, grammarPlans.needsPublish)
+            try appendWrite(.studyLog, study.payload, study.needsPublish)
+            try appendWrite(.customWords, customWords.payload, customWords.needsPublish)
+            try appendWrite(.customDecks, customDecks.payload, customDecks.needsPublish)
+            try appendWrite(.aiExplanations, ai.payload, ai.needsPublish)
+            try appendWrite(.meta, meta.payload, meta.needsPublish)
+
+            let deviceID = self.deviceID
+            if !writes.isEmpty {
+                try await Task.detached(priority: .utility) {
+                    for (domain, data) in writes {
+                        try SyncFileStore.writeDomainData(data, domain: domain, in: folder, deviceID: deviceID)
+                    }
+                }.value
+                guard gen == connectionGeneration else {
+                    isSyncing = false
+                    return
+                }
+            }
+
+            if newState != local {
+                applyState?(newState)
+            }
+
+            var newKnown = knownMeta
+            newKnown.preferences = pref.known
+            newKnown.setKnown(words.known, for: .wordStates)
+            newKnown.setKnown(grammar.known, for: .grammarStates)
+            newKnown.setKnown(wordPlans.known, for: .wordPlans)
+            newKnown.setKnown(grammarPlans.known, for: .grammarPlans)
+            newKnown.setKnown(study.known, for: .studyLog)
+            newKnown.setKnown(customWords.known, for: .customWords)
+            newKnown.setKnown(customDecks.known, for: .customDecks)
+            newKnown.setKnown(ai.known, for: .aiExplanations)
+            newKnown.setKnown(meta.known, for: .meta)
+            let knownToSave = newKnown
+            try await Task.detached(priority: .utility) {
+                try SyncFileStore.saveKnownMeta(knownToSave)
+            }.value
+            guard gen == connectionGeneration else {
+                isSyncing = false
+                return
+            }
+
+            let outcome: String
+            if anyLocalEdits && anyApplied {
+                outcome = "已合并并上传"
+            } else if anyLocalEdits {
+                outcome = (isFirstSync && !hadRemoteEntries) ? "已上传本机数据" : "已上传本机更改"
+            } else if anyApplied {
+                outcome = (isFirstSync && hadRemoteEntries) ? "已加载云端数据" : "已加载云端更新"
+            } else {
+                outcome = "已同步"
+            }
+            errorMessage = nil
+            let now = Date()
+            lastSyncedAt = now
+            lastOutcome = outcome
+            defaults.set(now, forKey: Keys.lastSyncedAt)
+            defaults.set(outcome, forKey: Keys.lastOutcome)
+        } catch {
+            guard gen == connectionGeneration else {
+                isSyncing = false
+                return
+            }
+            handleSyncError(error)
+        }
+
+        isSyncing = false
+        if pendingSync {
+            pendingSync = false
+            Task { await self.performSync() }
+        }
+    }
+
+    private func handleSyncError(_ error: Error) {
+        if let fileError = error as? SyncFileError {
+            switch fileError {
+            case .unavailable:
+                markUnavailable(message: fileError.errorDescription ?? "同步文件夹不可用，请重新选择文件夹。", keepScope: false)
+            case .corrupt(let message):
+                errorMessage = message
+            case .io(let message):
+                errorMessage = message
+            }
+        } else if let localized = error as? LocalizedError, let description = localized.errorDescription {
+            errorMessage = description
+        } else {
+            errorMessage = "同步失败：\(error.localizedDescription)"
+        }
+    }
+}

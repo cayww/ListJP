@@ -1,0 +1,37 @@
+# 第三方内容与开源声明
+
+本仓库的 **源代码** 以 MIT 许可发布（见 `LICENSE`）。以下第三方内容与开源项目各有其许可，不适用 MIT 许可，且仅用于个人学习、非商业用途。
+
+## 1. JLPT 词库数据
+
+- 作品：《【egg rolls】JLPT N1～N5 一万词》Anki 牌组 v3.5
+- 作者：egg rolls（<https://github.com/5mdld/anki-jlpt-decks>）
+- 许可：Creative Commons Attribution-NonCommercial 4.0 International（CC BY-NC 4.0）
+  <https://creativecommons.org/licenses/by-nc/4.0/>
+- 本仓库中的位置：`Sources/NihonList/Resources/vocab.json`
+- 修改说明：从牌组中提取文本字段（单词、假名、音调、词性、中文释义、补充说明、例句/关联词、标签）并转换为紧凑 JSON；未包含音频文件与牌组中的其他媒体。示例数据与释义归原作者所有。
+- 使用限制：仅限个人学习、研究等非商业用途；再分发时须保留署名与本说明。如需商业使用，请自行联系原作者获取授权。
+
+## 2. 词汇精选合集数据
+
+- 来源：[Kotoba](https://github.com/mistval/kotoba) 开源日语学习 Discord Bot 的 JLPT N5–N1 阅读题库（`resources/quiz_data/*.json`）。
+- 许可：MIT License（Copyright (c) 2018 mistval）。
+- 本仓库中的位置：`Sources/NihonList/Resources/vocab_collections.json`
+- 修改说明：仅将 Kotoba 词条按词面 / 读音匹配到本地词库的条目 id，生成「Kotoba N5–N1 核心词」合集；单词释义、例句与音频仍来自 `vocab.json` 对应来源，不包含 Kotoba 的英文释义。
+
+## 3. 真人发音音频
+
+- 来源：上述 egg rolls 牌组 `VocabAudio` 字段中的 NHK 播音员录音（CC BY-NC 4.0）。
+- 存放位置：独立仓库 <https://gitee.com/ireinasuki/listjp-audio>（Gitee 音频仓库沿用原仓库名；不随 App 安装包分发，App 按需下载）。
+- 文件命名：`<note_id>.mp3`，与 `vocab.json` 中的 `id` 对应。
+- 使用限制：仅限个人学习、非商业用途；版权归原作者及录音权利人所有。
+
+## 4. 参考与致谢
+
+- 学习流程与产品思路参考了 List背单词。
+- 本项目的界面、文案与代码为独立实现，与 List背单词及其他商业背单词应用无任何关联、合作或授权关系。
+- 列表式词单记忆与 1/2/4/7/15 天复习节奏属于通用的学习方法。
+
+## 5. 其他开源引用
+
+- [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/)：`CODE_OF_CONDUCT.md` 采用的行为准则模板。

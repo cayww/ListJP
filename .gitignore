@@ -1,0 +1,31 @@
+.DS_Store
+/.build
+/.bsp
+/Packages
+xcuserdata/
+DerivedData/
+.swiftpm/configuration/registries.json
+.swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
+.netrc
+/xtool
+/signing
+/sign_tmp
+*.p12
+*.p8
+*.mobileprovision
+*.ipa
+*.app/
+tools/*.log
+
+# Python
+__pycache__/
+*.pyc
+
+# Local-only tooling, agent notes and environment (not published)
+/tools/
+/AGENTS.md
+/.cache/
+/.local/
+/.workbuddy/
+.env
+*.local

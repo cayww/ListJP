@@ -1,0 +1,277 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		8DC000CD4A57423EB0995409 /* NihonList in Frameworks */ = {isa = PBXBuildFile; productRef = 9EF12ADCB75A15A29F326342 /* NihonList */; };
+		D879597A0AEDDFC7F970D131 /* empty.c in Sources */ = {isa = PBXBuildFile; fileRef = EEB331BC25F4335EAB9815B5 /* empty.c */; };
+		AA0001AA0001AA0001AA0001 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA0002AA0002AA0002AA0002 /* LaunchScreen.storyboard */; };
+		AA0001BB0001BB0001BB0001 /* AppIcon.png in Resources */ = {isa = PBXBuildFile; fileRef = AA0002BB0002BB0002BB0002 /* AppIcon.png */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		000F60F8BB4BF5C573CC867F /* Info.plist */ = {isa = PBXFileReference; path = Info.plist; sourceTree = "<group>"; };
+		A5669980DC53DC13A48109E0 /* NihonList.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NihonList.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		EEB331BC25F4335EAB9815B5 /* empty.c */ = {isa = PBXFileReference; path = empty.c; sourceTree = "<group>"; };
+		AA0002AA0002AA0002AA0002 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
+		AA0002BB0002BB0002BB0002 /* AppIcon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = AppIcon.png; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		14ADCB7266FF4CB23C766CD9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8DC000CD4A57423EB0995409 /* NihonList in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		21377D6249133173994EDF30 = {
+			isa = PBXGroup;
+			children = (
+				34EDCB990E472BF81E306885 /* NihonList */,
+				F6A9EE32D6497DF1E3920737 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		34EDCB990E472BF81E306885 /* NihonList */ = {
+			isa = PBXGroup;
+			children = (
+				EEB331BC25F4335EAB9815B5 /* empty.c */,
+				000F60F8BB4BF5C573CC867F /* Info.plist */,
+				AA0002AA0002AA0002AA0002 /* LaunchScreen.storyboard */,
+				AA0002BB0002BB0002BB0002 /* AppIcon.png */,
+			);
+			path = .;
+			sourceTree = "<group>";
+		};
+		F6A9EE32D6497DF1E3920737 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A5669980DC53DC13A48109E0 /* NihonList.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		"xtool:NihonList" /* NihonList-App */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1C7E22D452392B99ECD0D29E /* Build configuration list for PBXNativeTarget "NihonList-App" */;
+			buildPhases = (
+				DA3211F6048319C47E2248DC /* Sources */,
+				14ADCB7266FF4CB23C766CD9 /* Frameworks */,
+				AA0003AA0003AA0003AA0003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "NihonList-App";
+			packageProductDependencies = (
+				9EF12ADCB75A15A29F326342 /* NihonList */,
+			);
+			productReference = A5669980DC53DC13A48109E0 /* NihonList.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		BAF2D90CDA1FFA4943D8B3B8 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = F03A3F88D68AF04689F90307 /* Build configuration list for PBXProject "NihonList" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = 21377D6249133173994EDF30;
+			packageReferences = (
+				A9CC602D51A2185E00174FDE /* XCLocalSwiftPackageReference "NihonList" */,
+			);
+			productRefGroup = F6A9EE32D6497DF1E3920737 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				"xtool:NihonList" /* NihonList-App */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		AA0003AA0003AA0003AA0003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0001AA0001AA0001AA0001 /* LaunchScreen.storyboard in Resources */,
+				AA0001BB0001BB0001BB0001 /* AppIcon.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		DA3211F6048319C47E2248DC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D879597A0AEDDFC7F970D131 /* empty.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		2130E90B7CC78ECCBE743AA5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				"INFOPLIST_KEY_UILaunchStoryboardName[sdk=iphone*]" = LaunchScreen;
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations[sdk=iphone*]" = (
+					UIInterfaceOrientationPortrait,
+				);
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad[sdk=iphone*]" = (
+					UIInterfaceOrientationPortrait,
+					UIInterfaceOrientationPortraitUpsideDown,
+					UIInterfaceOrientationLandscapeLeft,
+					UIInterfaceOrientationLandscapeRight,
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cay.nihonlist;
+				PRODUCT_NAME = NihonList;
+				"TARGETED_DEVICE_FAMILY[sdk=iphone*]" = "1,2";
+			};
+			name = Release;
+		};
+		49E0FDA51105BFCD9A7EF840 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				"INFOPLIST_KEY_UILaunchStoryboardName[sdk=iphone*]" = LaunchScreen;
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations[sdk=iphone*]" = (
+					UIInterfaceOrientationPortrait,
+				);
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad[sdk=iphone*]" = (
+					UIInterfaceOrientationPortrait,
+					UIInterfaceOrientationPortraitUpsideDown,
+					UIInterfaceOrientationLandscapeLeft,
+					UIInterfaceOrientationLandscapeRight,
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cay.nihonlist;
+				PRODUCT_NAME = NihonList;
+				"TARGETED_DEVICE_FAMILY[sdk=iphone*]" = "1,2";
+			};
+			name = Debug;
+		};
+		A129F3EB07D7B19151C30CCC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DRIVERKIT_DEPLOYMENT_TARGET = 21.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[__platform_filter=ios-maccatalyst]" = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				SDKROOT = auto;
+				SDK_VARIANT = auto;
+				SUPPORTED_PLATFORMS = (
+					macosx,
+					iphoneos,
+					iphonesimulator,
+				);
+				TVOS_DEPLOYMENT_TARGET = 15.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
+				XROS_DEPLOYMENT_TARGET = 1.0;
+			};
+			name = Release;
+		};
+		E7A19A5C225BFE54C34AFED6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DRIVERKIT_DEPLOYMENT_TARGET = 21.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[__platform_filter=ios-maccatalyst]" = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				SDKROOT = auto;
+				SDK_VARIANT = auto;
+				SUPPORTED_PLATFORMS = (
+					macosx,
+					iphoneos,
+					iphonesimulator,
+				);
+				TVOS_DEPLOYMENT_TARGET = 15.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
+				XROS_DEPLOYMENT_TARGET = 1.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1C7E22D452392B99ECD0D29E /* Build configuration list for PBXNativeTarget "NihonList-App" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				49E0FDA51105BFCD9A7EF840 /* Debug */,
+				2130E90B7CC78ECCBE743AA5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F03A3F88D68AF04689F90307 /* Build configuration list for PBXProject "NihonList" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E7A19A5C225BFE54C34AFED6 /* Debug */,
+				A129F3EB07D7B19151C30CCC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A9CC602D51A2185E00174FDE /* XCLocalSwiftPackageReference "NihonList" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		9EF12ADCB75A15A29F326342 /* NihonList */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NihonList;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = BAF2D90CDA1FFA4943D8B3B8 /* Project object */;
+}

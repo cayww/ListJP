@@ -1,0 +1,391 @@
+import SwiftUI
+
+/// 学习统计：汇总 / 记单词 / 记语法三个视角，连续打卡、测试正确率与打卡日历。
+struct StatsView: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    private enum Scope: String, CaseIterable, Identifiable {
+        case all
+        case words
+        case grammar
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .all: return "汇总"
+            case .words: return "记单词"
+            case .grammar: return "记语法"
+            }
+        }
+    }
+
+    @State private var scope: Scope = .all
+    @State private var monthAnchor: Date = StatsView.startOfMonth(Date())
+    @State private var selectedKey: String = AppStore.dayKey()
+
+    private var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.firstWeekday = 2
+        c.locale = Locale(identifier: "zh_CN")
+        return c
+    }
+
+    private var log: [String: StudyDayRecord] { store.state.studyLog }
+
+    private var totalWords: Int {
+        log.values.reduce(0) { $0 + $1.learned + $1.reviewed }
+    }
+
+    private var totalGrammar: Int {
+        log.values.reduce(0) { $0 + ($1.grammarLearned ?? 0) + ($1.grammarReviewed ?? 0) }
+    }
+
+    private var quizTotalAll: Int { log.values.reduce(0) { $0 + $1.quizTotal } }
+    private var quizCorrectAll: Int { log.values.reduce(0) { $0 + $1.quizCorrect } }
+
+    private var wordQuizTotal: Int { log.values.reduce(0) { $0 + wordQuizCount($1).total } }
+    private var wordQuizCorrect: Int { log.values.reduce(0) { $0 + wordQuizCount($1).correct } }
+
+    private var grammarQuizTotal: Int { log.values.reduce(0) { $0 + ($1.grammarQuizTotal ?? 0) } }
+    private var grammarQuizCorrect: Int { log.values.reduce(0) { $0 + ($1.grammarQuizCorrect ?? 0) } }
+
+    /// 兼容旧记录：没有分项且只有 quizTotal 时，旧测试全部归入单词测试。
+    private func wordQuizCount(_ rec: StudyDayRecord) -> (total: Int, correct: Int) {
+        if let total = rec.wordQuizTotal {
+            return (total, rec.wordQuizCorrect ?? 0)
+        }
+        if rec.grammarQuizTotal == nil {
+            return (rec.quizTotal, rec.quizCorrect)
+        }
+        return (0, 0)
+    }
+
+    /// 单词视角当天是否打卡成功：需要当天全部词单任务（新学 + 当天所有复习）都完成。
+    /// 旧版记录没有打卡标记（nil），回退到按学习量判断，避免升级后历史打卡丢失。
+    private func wordCheckedIn(_ rec: StudyDayRecord) -> Bool {
+        if let checked = rec.wordCheckedIn { return checked }
+        return rec.learned > 0 || rec.reviewed > 0 || wordQuizCount(rec).total > 0
+    }
+
+    /// 语法视角当天是否打卡成功：需要当天全部语法任务（新学 + 当天所有复习）都完成。
+    private func grammarCheckedIn(_ rec: StudyDayRecord) -> Bool {
+        if let checked = rec.grammarCheckedIn { return checked }
+        return (rec.grammarLearned ?? 0) > 0 || (rec.grammarReviewed ?? 0) > 0 || (rec.grammarQuizTotal ?? 0) > 0
+    }
+
+    private func isActive(_ rec: StudyDayRecord) -> Bool {
+        switch scope {
+        case .all: return wordCheckedIn(rec) || grammarCheckedIn(rec)
+        case .words: return wordCheckedIn(rec)
+        case .grammar: return grammarCheckedIn(rec)
+        }
+    }
+
+    /// 当前视角下当天是否有任意学习 / 测试记录（用于决定是否展示当日明细）。
+    private func hasActivity(_ rec: StudyDayRecord) -> Bool {
+        switch scope {
+        case .all: return rec.hasActivity
+        case .words: return rec.learned > 0 || rec.reviewed > 0 || wordQuizCount(rec).total > 0
+        case .grammar:
+            return (rec.grammarLearned ?? 0) > 0 || (rec.grammarReviewed ?? 0) > 0 || (rec.grammarQuizTotal ?? 0) > 0
+        }
+    }
+
+    private var incompleteCheckInText: String {
+        switch scope {
+        case .all: return "未完成当日全部任务"
+        case .words: return "未完成当日全部词单"
+        case .grammar: return "未完成当日全部语法单"
+        }
+    }
+
+    private var checkedDays: Int { log.values.filter { isActive($0) }.count }
+
+    private var streak: Int {
+        var count = 0
+        var cursor = calendar.startOfDay(for: Date())
+        if store.record(key: AppStore.dayKey(cursor)).map({ isActive($0) }) != true {
+            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: cursor) else { return 0 }
+            cursor = yesterday
+        }
+        while let rec = store.record(key: AppStore.dayKey(cursor)), isActive(rec) {
+            count += 1
+            guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = prev
+        }
+        return count
+    }
+
+    private func accuracy(_ correct: Int, _ total: Int) -> (value: String, unit: String) {
+        total > 0
+            ? ("\(Int(round(Double(correct) / Double(total) * 100)))", "%")
+            : ("—", "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Picker("", selection: $scope) {
+                        ForEach(Scope.allCases) { item in
+                            Text(item.title).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    summaryGrid
+                    calendarCard
+                    dayDetail
+                }
+                .padding(16)
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("学习统计")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .presentationDragIndicator(.visible)
+    }
+
+    private var summaryGrid: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
+            ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
+                statCard(title: card.title, value: card.value, unit: card.unit)
+            }
+        }
+    }
+
+    private var cards: [(title: String, value: String, unit: String)] {
+        let streakText = "\(streak)"
+        let daysText = "\(checkedDays)"
+        switch scope {
+        case .all:
+            let acc = accuracy(quizCorrectAll, quizTotalAll)
+            return [
+                ("连续打卡", streakText, "天"),
+                ("累计打卡", daysText, "天"),
+                ("累计词次", "\(totalWords)", "词"),
+                ("累计语法", "\(totalGrammar)", "条"),
+                ("测试正确率", acc.value, acc.unit),
+            ]
+        case .words:
+            let acc = accuracy(wordQuizCorrect, wordQuizTotal)
+            return [
+                ("连续打卡", streakText, "天"),
+                ("累计打卡", daysText, "天"),
+                ("累计词次", "\(totalWords)", "词"),
+                ("已掌握", "\(store.knownWordIDs().count)", "词"),
+                ("单词测试", acc.value, acc.unit),
+            ]
+        case .grammar:
+            let acc = accuracy(grammarQuizCorrect, grammarQuizTotal)
+            return [
+                ("连续打卡", streakText, "天"),
+                ("累计打卡", daysText, "天"),
+                ("累计语法", "\(totalGrammar)", "条"),
+                ("已掌握", "\(store.masteredGrammarCount())", "条"),
+                ("语法测试", acc.value, acc.unit),
+            ]
+        }
+    }
+
+    private func statCard(title: String, value: String, unit: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 14))
+                .foregroundColor(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value)
+                    .font(.system(size: 26, weight: .semibold))
+                    .monospacedDigit()
+                if !unit.isEmpty {
+                    Text(unit)
+                        .font(.system(size: 14))
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+    }
+
+    private var calendarCard: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Button {
+                    shiftMonth(-1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .frame(width: 40, height: 36)
+                }
+
+                Spacer()
+
+                Text(monthTitle)
+                    .font(.system(size: 17, weight: .semibold))
+
+                Spacer()
+
+                Button {
+                    shiftMonth(1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .frame(width: 40, height: 36)
+                }
+            }
+
+            HStack(spacing: 0) {
+                ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { day in
+                    Text(day)
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
+                ForEach(0..<leadingBlanks, id: \.self) { _ in
+                    Color.clear.frame(height: 38)
+                }
+                ForEach(monthDays, id: \.self) { day in
+                    dayCell(day)
+                }
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+    }
+
+    private func dayCell(_ day: Int) -> some View {
+        let date = dateFor(day)
+        let key = AppStore.dayKey(date)
+        let active = store.record(key: key).map { isActive($0) } == true
+        let selected = key == selectedKey
+        let isToday = calendar.isDateInToday(date)
+
+        return Button {
+            selectedKey = key
+        } label: {
+            Text("\(day)")
+                .font(.system(size: 15, weight: active || selected ? .semibold : .regular))
+                .monospacedDigit()
+                .foregroundColor(selected ? .white : (active ? .brandAccent : .primary))
+                .frame(maxWidth: .infinity)
+                .frame(height: 38)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(selected ? Color.accentFill : (active ? Color.brandAccent.opacity(0.14) : Color.clear))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(isToday && !selected ? Color.brandAccent : Color.clear, lineWidth: 1.2)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var dayDetail: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(selectedDateTitle)
+                .font(.system(size: 16, weight: .semibold))
+            if let rec = store.record(key: selectedKey), hasActivity(rec) {
+                detailLine("打卡", isActive(rec) ? "已打卡" : incompleteCheckInText)
+                if scope != .grammar {
+                    if rec.learned > 0 {
+                        detailLine("学习", "\(rec.learned) 词")
+                    }
+                    if rec.reviewed > 0 {
+                        detailLine("复习", "\(rec.reviewed) 词")
+                    }
+                    let wq = wordQuizCount(rec)
+                    if wq.total > 0 {
+                        detailLine("单词测试", "\(wq.correct) / \(wq.total) 正确")
+                    }
+                }
+                if scope != .words {
+                    if let learned = rec.grammarLearned, learned > 0 {
+                        detailLine("语法学习", "\(learned) 条")
+                    }
+                    if let reviewed = rec.grammarReviewed, reviewed > 0 {
+                        detailLine("语法复习", "\(reviewed) 条")
+                    }
+                    if let gq = rec.grammarQuizTotal, gq > 0 {
+                        detailLine("语法测试", "\(rec.grammarQuizCorrect ?? 0) / \(gq) 正确")
+                    }
+                }
+                if scope == .all && rec.quizTotal > 0 && wordQuizCount(rec).total > 0 && (rec.grammarQuizTotal ?? 0) > 0 {
+                    detailLine("测试合计", "\(rec.quizCorrect) / \(rec.quizTotal) 正确")
+                }
+            } else {
+                Text(scope == .all ? "无学习记录" : (scope == .words ? "无单词学习记录" : "无语法学习记录"))
+                    .font(.system(size: 15))
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+    }
+
+    private func detailLine(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 15))
+                .foregroundColor(.secondary)
+            Spacer()
+            Text(value)
+                .font(.system(size: 15, weight: .medium))
+        }
+    }
+
+    private var monthTitle: String {
+        let comps = calendar.dateComponents([.year, .month], from: monthAnchor)
+        return "\(comps.year ?? 0)年\(comps.month ?? 0)月"
+    }
+
+    private var selectedDateTitle: String {
+        let parts = selectedKey.split(separator: "-")
+        guard parts.count == 3, let m = Int(parts[1]), let d = Int(parts[2]) else { return selectedKey }
+        return "\(m)月\(d)日"
+    }
+
+    private var monthDays: [Int] {
+        guard let range = calendar.range(of: .day, in: .month, for: monthAnchor) else { return [] }
+        return Array(range)
+    }
+
+    private var leadingBlanks: Int {
+        let comps = calendar.dateComponents([.year, .month], from: monthAnchor)
+        guard let first = calendar.date(from: comps) else { return 0 }
+        let weekday = calendar.component(.weekday, from: first)
+        return (weekday - calendar.firstWeekday + 7) % 7
+    }
+
+    private func dateFor(_ day: Int) -> Date {
+        var comps = calendar.dateComponents([.year, .month], from: monthAnchor)
+        comps.day = day
+        return calendar.date(from: comps) ?? monthAnchor
+    }
+
+    private func shiftMonth(_ delta: Int) {
+        if let newDate = calendar.date(byAdding: .month, value: delta, to: monthAnchor) {
+            monthAnchor = newDate
+        }
+    }
+
+    private static func startOfMonth(_ date: Date) -> Date {
+        var c = Calendar(identifier: .gregorian)
+        c.firstWeekday = 2
+        let comps = c.dateComponents([.year, .month], from: date)
+        return c.date(from: comps) ?? date
+    }
+}
