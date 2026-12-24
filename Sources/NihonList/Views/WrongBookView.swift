@@ -275,7 +275,8 @@ private struct WrongBookDetailView: View {
                 noteKey: noteKey,
                 title: entry.examTitle ?? "真题题目",
                 subtitle: entry.stem,
-                initialText: store.note(for: noteKey)
+                initialText: store.note(for: noteKey),
+                initialInkData: store.noteInk(for: noteKey)
             )
         }
         .alert(kind == .favorite ? "取消收藏" : "移除错题", isPresented: $showRemoveConfirm) {

@@ -64,7 +64,8 @@ struct DictionarySheet: View {
                     noteKey: "word:\(word.id)",
                     title: word.w,
                     subtitle: word.m,
-                    initialText: store.note(for: "word:\(word.id)")
+                    initialText: store.note(for: "word:\(word.id)"),
+                    initialInkData: store.noteInk(for: "word:\(word.id)")
                 )
             }
             .toolbar {

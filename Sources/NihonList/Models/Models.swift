@@ -501,11 +501,15 @@ struct StudySession: Codable, Hashable, Identifiable {
     var kind: String
 }
 
-/// 用户个人 Markdown 笔记（挂到单词 / 语法 / 题目）。
+/// 用户个人笔记（Markdown 文字 + 可选 Apple Pencil 手写墨迹），挂到单词 / 语法 / 题目。
 struct UserNote: Codable, Hashable {
     var content: String
     var createdAt: Date
     var updatedAt: Date
+    /// 手写墨迹（PencilKit `PKDrawing.dataRepresentation()`）；nil 表示没有手写内容，兼容旧笔记。
+    var inkData: Data? = nil
+
+    var hasInk: Bool { !(inkData ?? Data()).isEmpty }
 }
 
 /// 测试结果按「单词/语法 × 级别」累计的正确 / 总题数，用于强弱项分析。

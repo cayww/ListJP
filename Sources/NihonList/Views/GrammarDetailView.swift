@@ -195,7 +195,8 @@ struct GrammarDetailView: View {
                 noteKey: "grammar:\(point.id)",
                 title: point.pattern,
                 subtitle: point.displayMeaning,
-                initialText: store.note(for: "grammar:\(point.id)")
+                initialText: store.note(for: "grammar:\(point.id)"),
+                initialInkData: store.noteInk(for: "grammar:\(point.id)")
             )
         }
         .toolbar {

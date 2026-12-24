@@ -971,7 +971,8 @@ private struct ExamQuestionCard: View {
                 noteKey: wrongBookEntry.id,
                 title: exam.title,
                 subtitle: wrongBookEntry.stem,
-                initialText: store.note(for: wrongBookEntry.id)
+                initialText: store.note(for: wrongBookEntry.id),
+                initialInkData: store.noteInk(for: wrongBookEntry.id)
             )
         }
     }
