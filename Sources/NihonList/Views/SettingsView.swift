@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var showNotes = false
     @State private var showKanaTable = false
     @State private var showSentenceAnalysis = false
+    @State private var showReading = false
 
     private var enabledDictionaryCount: Int {
         store.settings.dictionaries.filter { $0.enabled }.count
@@ -89,6 +90,18 @@ struct SettingsView: View {
                             color: .indigo,
                             title: "句子结构解析",
                             detail: "用 AI 拆解长难句主干与修饰",
+                            showsChevron: true
+                        )
+                    }
+                    .foregroundColor(.primary)
+                    Button {
+                        showReading = true
+                    } label: {
+                        SettingsRow(
+                            icon: "book.pages",
+                            color: .teal,
+                            title: "阅读精读",
+                            detail: "\(SearchIndex.allReadingPassages().count) 篇真题阅读",
                             showsChevron: true
                         )
                     }
@@ -254,6 +267,7 @@ struct SettingsView: View {
             .sheet(isPresented: $showNotes) { NotesListView() }
             .sheet(isPresented: $showKanaTable) { KanaTableView() }
             .sheet(isPresented: $showSentenceAnalysis) { SentenceAnalysisView() }
+            .sheet(isPresented: $showReading) { ReadingView() }
         }
         .presentationDragIndicator(.visible)
     }

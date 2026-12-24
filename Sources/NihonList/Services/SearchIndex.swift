@@ -17,6 +17,20 @@ struct ExampleHit: Identifiable, Hashable {
     }
 }
 
+/// 阅读精读文章：来自本地已缓存试卷的阅读板块材料。
+struct ReadingPassage: Identifiable, Hashable {
+    var id: String
+    var examID: String
+    var examTitle: String
+    var examTag: String?
+    var title: String
+    var body: String
+    var translation: String
+
+    /// 用于精读的正文（优先文章正文，回退到标题）
+    var content: String { body.isEmpty ? title : body }
+}
+
 /// 真题题目搜索命中：来自本地已缓存的试卷。
 struct ExamQuestionHit: Identifiable, Hashable {
     var id: String
@@ -160,5 +174,42 @@ enum SearchIndex {
 
     static func invalidateExamQuestions() {
         questionCache = nil
+    }
+
+    // MARK: 阅读精读材料
+
+    private static var passageCache: [ReadingPassage]? = nil
+
+    static func allReadingPassages(forceReload: Bool = false) -> [ReadingPassage] {
+        if let cached = passageCache, !forceReload { return cached }
+        var out: [ReadingPassage] = []
+        for exam in ExamStore.shared.allExams {
+            guard let examID = exam.examID, !examID.isEmpty else { continue }
+            let url = ExamPaperLoader.cachedURL(examID: examID)
+            guard let data = try? Data(contentsOf: url),
+                  let paper = try? JSONDecoder().decode(ExamPaper.self, from: data) else { continue }
+            for section in paper.outline where section.category == .reading {
+                for item in section.items {
+                    guard case .material(let m) = item else { continue }
+                    let text = paper.texts[m.id]
+                    let title = text?.plainTitle ?? ""
+                    let body = text?.plainSubtitle ?? ""
+                    let translation = text?.plainTranslation ?? ""
+                    let content = body.isEmpty ? title : (title.isEmpty ? body : title + "\n" + body)
+                    guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                    out.append(ReadingPassage(
+                        id: "\(examID):\(m.id)",
+                        examID: examID,
+                        examTitle: exam.title,
+                        examTag: exam.tag,
+                        title: title.isEmpty ? section.title : title,
+                        body: content,
+                        translation: translation
+                    ))
+                }
+            }
+        }
+        passageCache = out
+        return out
     }
 }

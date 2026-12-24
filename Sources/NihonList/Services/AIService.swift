@@ -136,6 +136,18 @@ enum AIService {
         return try await chatCompletion(instructions: examSystemPrompt, prompt: parts.joined(separator: "\n"), settings: settings)
     }
 
+    /// 阅读精读：用 AI 概览文章主旨、段落大意与重点表达。
+    static func analyzeReading(_ passage: ReadingPassage, settings: AppSettings) async throws -> String {
+        let instructions = """
+        你是日语阅读精读助手。请用简体中文帮助用户精读一篇 JLPT 阅读文章。只返回 Markdown 正文（可用 ## 小标题、无序列表、加粗），不要用代码块围栏包裹，不要输出 Markdown 之外的任何开场白或结语。内容包含：文章主旨、分段大意、重点词汇与语法、长难句提示。控制在 450 字以内，不确定的内容请明说，不要编造。
+        """
+        var parts = ["文章：\(passage.content.prefix(2500))"]
+        if !passage.translation.isEmpty {
+            parts.append("参考译文：\(passage.translation.prefix(1200))")
+        }
+        return try await chatCompletion(instructions: instructions, prompt: parts.joined(separator: "\n"), settings: settings)
+    }
+
     /// 日语句子结构 / 长难句拆解（句子结构解析页使用）。
     static func analyzeSentence(_ sentence: String, reference: String? = nil, settings: AppSettings) async throws -> String {
         var parts = ["日语句子：\(sentence.trimmingCharacters(in: .whitespacesAndNewlines))"]
