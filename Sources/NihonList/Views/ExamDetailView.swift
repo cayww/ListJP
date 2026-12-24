@@ -771,10 +771,10 @@ private struct ExamListeningGroupCard: View {
                 exam: exam,
                 materialID: material.id,
                 subtitleHTML: material.block.subtitle ?? "",
-                showScript: showScript,
                 clipCache: clipCache,
                 player: clipPlayer,
-                onWillPlay: onWillPlayClip
+                onWillPlay: onWillPlayClip,
+                showScript: $showScript
             )
             if !translation.isEmpty {
                 HStack(spacing: 16) {
@@ -867,8 +867,17 @@ private struct ExamQuestionCard: View {
         let analysis = text?.plainAnalysis ?? ""
         return VStack(alignment: .leading, spacing: 12) {
             if showAnswers {
-                HStack(spacing: 8) {
+                HStack(spacing: 16) {
                     Spacer(minLength: 0)
+                    Button {
+                        store.toggleFavorite(wrongBookEntry)
+                    } label: {
+                        let fav = store.isFavorite(wrongBookEntry.id)
+                        Label(fav ? "已收藏" : "收藏题目", systemImage: fav ? "star.fill" : "star")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(fav ? Color.brandAccent : .secondary)
+                    }
+                    .buttonStyle(.plain)
                     Button {
                         store.toggleWrongBook(wrongBookEntry)
                     } label: {

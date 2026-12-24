@@ -5,8 +5,9 @@ import SwiftUI
 struct WrongBookView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @State private var filter: WrongBookFilter = .all
 
-    private var entries: [WrongBookEntry] { store.wrongBookEntries() }
+    private var entries: [WrongBookEntry] { store.wrongBookEntries(filter: filter) }
 
     /// 按试卷分组：组顺序跟随最近一次收录时间，组内按题号升序。
     private var groups: [WrongBookGroup] {
@@ -38,15 +39,27 @@ struct WrongBookView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Picker("筛选", selection: $filter) {
+                        ForEach(WrongBookFilter.allCases) { f in
+                            Text(f.title).tag(f)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                }
                 if entries.isEmpty {
                     VStack(spacing: 12) {
-                        Image(systemName: "bookmark")
+                        Image(systemName: filter == .favorite ? "star" : "bookmark")
                             .font(.system(size: 28))
                             .foregroundColor(.secondary)
-                        Text("还没有错题")
+                        Text(filter == .favorite ? "还没有收藏的题目" : filter == .wrong ? "还没有错题" : "还没有错题或收藏")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundColor(.primary)
-                        Text("真题练习或考试答错后会自动收录，题干、选项与所属材料一并保存。")
+                        Text(filter == .favorite
+                             ? "在真题练习或考试里点「收藏题目」，做对但想回看的题也会单独保存。"
+                             : "真题练习或考试答错后会自动收录，题干、选项与所属材料一并保存。")
                             .font(.system(size: 14))
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
@@ -57,7 +70,7 @@ struct WrongBookView: View {
                     .listRowSeparator(.hidden)
                 } else {
                     Section {
-                        Text("共 \(entries.count) 道错题 · \(groups.count) 套试卷")
+                        Text("共 \(entries.count) \(filter == .favorite ? "道收藏" : "道错题") · \(groups.count) 套试卷")
                             .font(.system(size: 13))
                             .foregroundColor(.secondary)
                             .listRowSeparator(.hidden)
@@ -74,9 +87,13 @@ struct WrongBookView: View {
                                 }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button(role: .destructive) {
-                                        store.removeWrongBook(id: entry.id)
+                                        if filter == .favorite {
+                                            store.toggleFavorite(entry)
+                                        } else {
+                                            store.removeWrongBookKeepingFavorite(id: entry.id)
+                                        }
                                     } label: {
-                                        Label("移除", systemImage: "trash")
+                                        Label(filter == .favorite ? "取消收藏" : "移除", systemImage: "trash")
                                     }
                                 }
                             }
@@ -155,6 +172,11 @@ private struct WrongBookRow: View {
                         .foregroundColor(.secondary)
                 }
                 Spacer(minLength: 0)
+                if entry.isFavorite ?? false {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 12))
+                        .foregroundColor(Color.brandAccent)
+                }
                 Text(entry.source)
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
@@ -249,12 +271,12 @@ private struct WrongBookDetailView: View {
         }
         .alert("移除错题", isPresented: $showRemoveConfirm) {
             Button("移除", role: .destructive) {
-                store.removeWrongBook(id: entry.id)
+                store.removeWrongBookKeepingFavorite(id: entry.id)
                 dismiss()
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("移除后不再显示在这本错题本里。")
+            Text("移除后不再显示在这本错题本里；若已收藏，会保留在「收藏」中。")
         }
     }
 
@@ -277,9 +299,15 @@ private struct WrongBookDetailView: View {
                         .foregroundColor(.secondary)
                 }
                 Spacer(minLength: 0)
-                Text(entry.source)
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
+                Button {
+                    store.toggleFavorite(entry)
+                } label: {
+                    let fav = store.isFavorite(entry.id)
+                    Label(fav ? "已收藏" : "收藏", systemImage: fav ? "star.fill" : "star")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(fav ? Color.brandAccent : .secondary)
+                }
+                .buttonStyle(.plain)
             }
             if let title = entry.examTitle, !title.isEmpty {
                 Text(title)

@@ -93,8 +93,8 @@ struct SettingsView: View {
                         SettingsRow(
                             icon: "bookmark.fill",
                             color: .red,
-                            title: "错题本",
-                            detail: "\(store.wrongBookEntries().count) 道题",
+                            title: "错题本与收藏",
+                            detail: "\(store.wrongBookEntries().count) 题 · \(store.favoriteCount()) 收藏",
                             showsChevron: true
                         )
                     }

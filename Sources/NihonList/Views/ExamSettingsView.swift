@@ -41,7 +41,7 @@ struct ExamSettingsView: View {
                     progress.resetAll()
                 }
                 .disabled(progress.totalAnswered == 0)
-                Button("清空错题本", role: .destructive) {
+                Button("清空错题本与收藏", role: .destructive) {
                     store.clearWrongBook()
                 }
                 .disabled(store.wrongBookEntries().isEmpty)

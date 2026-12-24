@@ -154,13 +154,22 @@ final class AppStore: ObservableObject {
             .sorted { $0.addedAt > $1.addedAt }
     }
 
+    /// 是否作为错题收录（纯收藏条目不算错题）。
     func isInWrongBook(_ id: String) -> Bool {
-        state.wrongBook?.contains { $0.id == id } ?? false
+        state.wrongBook?.contains { $0.id == id && $0.source != "收藏" } ?? false
     }
 
     func addWrongBook(_ entry: WrongBookEntry) {
         var list = state.wrongBook ?? []
-        guard !list.contains(where: { $0.id == entry.id }) else { return }
+        if let idx = list.firstIndex(where: { $0.id == entry.id }) {
+            // 已是收藏条目：补上错题来源，同时保留收藏标记。
+            list[idx].source = entry.source
+            list[idx].selectedIndex = entry.selectedIndex
+            list[idx].isFavorite = (list[idx].isFavorite ?? false) || (entry.isFavorite ?? false)
+            state.wrongBook = list
+            scheduleSave()
+            return
+        }
         list.insert(entry, at: 0)
         state.wrongBook = list
         scheduleSave()
@@ -175,7 +184,7 @@ final class AppStore: ObservableObject {
 
     func toggleWrongBook(_ entry: WrongBookEntry) {
         if isInWrongBook(entry.id) {
-            removeWrongBook(id: entry.id)
+            removeWrongBookKeepingFavorite(id: entry.id)
         } else {
             addWrongBook(entry)
         }
@@ -184,6 +193,60 @@ final class AppStore: ObservableObject {
     func clearWrongBook() {
         guard state.wrongBook != nil else { return }
         state.wrongBook = nil
+        scheduleSave()
+    }
+
+    // MARK: 收藏题目（与错题本共用条目，isFavorite 标记；做对想回看的题也能单独收藏）
+
+    func wrongBookEntries(filter: WrongBookFilter) -> [WrongBookEntry] {
+        let all = wrongBookEntries()
+        switch filter {
+        case .all: return all
+        case .wrong: return all.filter { !($0.isFavorite ?? false) || $0.source != "收藏" }
+        case .favorite: return all.filter { $0.isFavorite ?? false }
+        }
+    }
+
+    func isFavorite(_ id: String) -> Bool {
+        state.wrongBook?.first { $0.id == id && ($0.isFavorite ?? false) } != nil
+    }
+
+    func favoriteCount() -> Int {
+        (state.wrongBook ?? []).filter { $0.isFavorite ?? false }.count
+    }
+
+    /// 收藏 / 取消收藏。若该题已是错题，则只切换收藏标记，保留错题来源；
+    /// 若从未收录，则新建一条 source="收藏" 的条目。
+    func toggleFavorite(_ entry: WrongBookEntry) {
+        var list = state.wrongBook ?? []
+        if let idx = list.firstIndex(where: { $0.id == entry.id }) {
+            let favorite = !(list[idx].isFavorite ?? false)
+            list[idx].isFavorite = favorite
+            if !favorite && list[idx].source == "收藏" {
+                list.remove(at: idx)
+            }
+            state.wrongBook = list.isEmpty ? nil : list
+            scheduleSave()
+            return
+        }
+        var added = entry
+        added.isFavorite = true
+        added.source = "收藏"
+        list.insert(added, at: 0)
+        state.wrongBook = list
+        scheduleSave()
+    }
+
+    /// 移出错题本时，若该题同时被收藏，则保留收藏条目而非整体删除。
+    func removeWrongBookKeepingFavorite(id: String) {
+        guard var list = state.wrongBook, let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        if list[idx].isFavorite ?? false {
+            list[idx].source = "收藏"
+            list[idx].selectedIndex = nil
+        } else {
+            list.remove(at: idx)
+        }
+        state.wrongBook = list.isEmpty ? nil : list
         scheduleSave()
     }
 

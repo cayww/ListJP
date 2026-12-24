@@ -623,6 +623,23 @@ extension ExamPaper {
     }
 }
 
+/// 错题本 / 收藏筛选维度。
+enum WrongBookFilter: String, CaseIterable, Identifiable {
+    case all
+    case wrong
+    case favorite
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .wrong: return "错题"
+        case .favorite: return "收藏"
+        }
+    }
+}
+
 /// 错题本条目：仅收录真题题目，并保存题干、选项、答案与所属材料上下文，便于离线复习与定位。
 struct WrongBookEntry: Codable, Hashable, Identifiable {
     /// 唯一键：`exam:<examID>:<questionID>`
@@ -650,6 +667,8 @@ struct WrongBookEntry: Codable, Hashable, Identifiable {
     var selectedIndex: Int?
     var analysis: String?
     var source: String
+    /// 收藏标记：nil 视为 false（兼容旧数据）。同一题可既是错题又是收藏。
+    var isFavorite: Bool? = nil
     var addedAt: Date
 
     static func exam(
@@ -657,7 +676,8 @@ struct WrongBookEntry: Codable, Hashable, Identifiable {
         question: ExamQuestion,
         paper: ExamPaper,
         selected: Int?,
-        source: String
+        source: String,
+        isFavorite: Bool = false
     ) -> WrongBookEntry {
         let eid = exam.examID ?? exam.key
         let text = paper.texts[question.id]
@@ -682,6 +702,7 @@ struct WrongBookEntry: Codable, Hashable, Identifiable {
             selectedIndex: selected,
             analysis: (text?.plainAnalysis ?? "").isEmpty ? nil : text?.plainAnalysis,
             source: source,
+            isFavorite: isFavorite,
             addedAt: Date()
         )
     }
