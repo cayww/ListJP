@@ -9,6 +9,8 @@ struct NoteEditorView: View {
     let noteKey: String
     let title: String
     let subtitle: String?
+    /// 从题目卡片进入时带入当前选择的选项，供上下文标出作答。
+    let selectedOverride: Int?
     /// 由 NavigationLink 推入时由外层 NavigationStack 提供导航栏，避免嵌套 NavigationStack。
     let embeddedInNavigation: Bool
 
@@ -19,6 +21,9 @@ struct NoteEditorView: View {
     @State private var showDeleteConfirm = false
     @State private var showClearInkConfirm = false
     @State private var isDeleted = false
+    @State private var contextExpanded = true
+    @State private var showContextMaterial = false
+    @State private var showContextAnalysis = false
 
     init(
         noteKey: String,
@@ -26,11 +31,13 @@ struct NoteEditorView: View {
         subtitle: String? = nil,
         initialText: String = "",
         initialInkData: Data = Data(),
+        selectedOverride: Int? = nil,
         embeddedInNavigation: Bool = false
     ) {
         self.noteKey = noteKey
         self.title = title
         self.subtitle = subtitle
+        self.selectedOverride = selectedOverride
         self.embeddedInNavigation = embeddedInNavigation
         _text = State(initialValue: initialText)
         _ink = StateObject(wrappedValue: NoteInkStore(data: initialInkData))
@@ -41,6 +48,31 @@ struct NoteEditorView: View {
 
     private var hasAnyContent: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !ink.isEmpty
+    }
+
+    private var questionContext: ExamNoteContext? {
+        ExamNoteResolver.resolveContext(
+            noteKey: noteKey,
+            store: store,
+            selectedOverride: selectedOverride
+        )
+    }
+
+    private var displayTitle: String {
+        if let ctx = questionContext {
+            return ctx.questionNumber.map { "\(ctx.examTitle) · 第 \($0) 题" } ?? ctx.examTitle
+        }
+        return title
+    }
+
+    private var displaySubtitle: String? {
+        if let ctx = questionContext {
+            let parts = [ctx.examTag.map { "JLPT \($0)" }, ctx.categoryTitle]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+            if !parts.isEmpty { return parts.joined(separator: " · ") }
+        }
+        return subtitle
     }
 
     var body: some View {
@@ -57,6 +89,9 @@ struct NoteEditorView: View {
 
     private var content: some View {
         VStack(spacing: 0) {
+            if let ctx = questionContext {
+                questionContextCard(ctx)
+            }
             if mode == .ink {
                 inkCanvas
             } else if !showPreview {
@@ -146,11 +181,11 @@ struct NoteEditorView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
+                    Text(displayTitle)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.primary)
                         .lineLimit(1)
-                    if let subtitle, !subtitle.isEmpty {
+                    if let subtitle = displaySubtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.system(size: 13))
                             .foregroundColor(.secondary)
@@ -174,6 +209,153 @@ struct NoteEditorView: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AppBackground())
+    }
+
+    // MARK: - 题目上下文（像错题详情一样带题干、材料、选项与解析）
+
+    private func questionContextCard(_ ctx: ExamNoteContext) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    contextExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.secondary)
+                    Text("题目")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.primary)
+                    Spacer(minLength: 8)
+                    Text(contextExpanded ? "收起" : "展开")
+                        .font(.system(size: 13))
+                        .foregroundColor(.brandAccent)
+                    Image(systemName: contextExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if contextExpanded {
+                contextStem(ctx)
+                if let material = ctx.material, !material.isEmpty {
+                    contextMaterial(ctx, material: material)
+                } else if let tr = ctx.materialTranslation, !tr.isEmpty {
+                    contextMaterial(ctx, material: nil)
+                }
+                if !ctx.options.isEmpty {
+                    contextOptions(ctx)
+                }
+                if let analysis = ctx.analysis, !analysis.isEmpty {
+                    DisclosureGroup(isExpanded: $showContextAnalysis) {
+                        Text(analysis)
+                            .font(.system(size: 14))
+                            .lineSpacing(4)
+                            .foregroundColor(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 8)
+                    } label: {
+                        Text("解析")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(.primary)
+                    }
+                    .tint(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder
+    private func contextStem(_ ctx: ExamNoteContext) -> some View {
+        let trimmed = ctx.stem.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            Text(ctx.isListening ? "（听力题，题干为音频，原文见材料与译文）" : "（请根据材料作答）")
+                .font(.system(size: 14))
+                .foregroundColor(.secondary)
+        } else {
+            Text(examAttributedText(ctx.stemMarkup ?? trimmed, singleLine: true))
+                .font(.system(size: 15))
+                .lineSpacing(4)
+                .foregroundColor(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func contextMaterial(_ ctx: ExamNoteContext, material: String?) -> some View {
+        DisclosureGroup(isExpanded: $showContextMaterial) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let material, !material.isEmpty {
+                    Text(material)
+                        .font(.system(size: 14))
+                        .lineSpacing(5)
+                        .foregroundColor(.primary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let tr = ctx.materialTranslation, !tr.isEmpty {
+                    Text("译文")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.secondary)
+                    Text(tr)
+                        .font(.system(size: 13))
+                        .lineSpacing(5)
+                        .foregroundColor(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            Text("材料与译文")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(.primary)
+        }
+        .tint(.secondary)
+    }
+
+    private func contextOptions(_ ctx: ExamNoteContext) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(ctx.options.indices, id: \.self) { idx in
+                let isCorrect = idx == ctx.correctIndex
+                let isSelectedWrong = idx == ctx.selectedIndex && !isCorrect
+                let markupSource = ctx.optionsMarkup
+                let markup = idx < markupSource.count ? markupSource[idx] : ctx.options[idx]
+                HStack(alignment: .top, spacing: 8) {
+                    Text("\(idx + 1)")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .frame(width: 16, alignment: .leading)
+                    Text(ctx.options[idx].isEmpty ? AttributedString("—") : examAttributedText(markup, singleLine: true))
+                        .font(.system(size: 14))
+                        .foregroundColor(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if isCorrect {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.doneGreen)
+                    } else if isSelectedWrong {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.brandAccent)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isCorrect ? Color.doneGreen.opacity(0.12) : (isSelectedWrong ? Color.brandAccent.opacity(0.10) : Color.softFill)))
+            }
+        }
     }
 
     private var inkCanvas: some View {

@@ -1,11 +1,30 @@
 import Foundation
 
-/// 真题题目笔记对应的题目信息（试卷名、题号、板块、题干），供笔记本列表与编辑页展示。
+/// 真题题目笔记对应的题目信息（试卷名、题号、板块、题干），供笔记本列表展示。
 struct ExamNoteQuestionInfo {
     let examTitle: String
     let questionNumber: Int?
     let categoryTitle: String?
     let stem: String?
+}
+
+/// 题目笔记的完整上下文（题干、材料与译文、选项、答案、解析），供笔记本编写页展示。
+struct ExamNoteContext {
+    let examTitle: String
+    let examTag: String?
+    let questionNumber: Int?
+    let categoryTitle: String?
+    let stemMarkup: String?
+    let stem: String
+    let material: String?
+    let materialTranslation: String?
+    let optionsMarkup: [String]
+    let options: [String]
+    let correctIndex: Int?
+    let selectedIndex: Int?
+    let analysis: String?
+
+    var isListening: Bool { categoryTitle == ExamCategory.listening.title }
 }
 
 /// 从笔记键解析真题题目信息：优先用错题本/收藏本已存条目，否则读取本地已缓存试卷。
@@ -33,9 +52,11 @@ enum ExamNoteResolver {
     }
 
     private static var paperCache: [String: PaperLite] = [:]
+    private static var fullPaperCache: [String: ExamPaper] = [:]
 
     static func clearCache() {
         paperCache.removeAll()
+        fullPaperCache.removeAll()
     }
 
     /// 兼容 `exam:<examID>:<questionID>` 与旧键名 `exam:exam:<examID>:<questionID>`。
@@ -78,6 +99,60 @@ enum ExamNoteResolver {
         )
     }
 
+    /// 编写页完整上下文：错题 / 收藏条目优先，否则解码本地已缓存试卷。
+    @MainActor
+    static func resolveContext(
+        noteKey: String,
+        store: AppStore,
+        selectedOverride: Int? = nil
+    ) -> ExamNoteContext? {
+        guard let (examID, questionID) = parseKey(noteKey) else { return nil }
+        let exam = ExamStore.shared.allExams.first { ($0.examID ?? "") == examID || $0.key == examID }
+        let progressAnswer = ExamProgressStore.shared.answer(examID: examID, questionID: questionID)
+        if let entry = store.wrongBookEntries().first(where: { $0.id == noteKey }) {
+            let options = entry.options ?? []
+            let markup = entry.optionsMarkup ?? options
+            return ExamNoteContext(
+                examTitle: entry.examTitle ?? exam?.title ?? "真题题目",
+                examTag: entry.examTag ?? exam?.tag,
+                questionNumber: entry.questionNumber,
+                categoryTitle: entry.categoryTitle,
+                stemMarkup: entry.stemMarkup,
+                stem: entry.stem ?? "",
+                material: entry.material,
+                materialTranslation: entry.materialTranslation,
+                optionsMarkup: markup,
+                options: options,
+                correctIndex: entry.correctIndex,
+                selectedIndex: selectedOverride ?? entry.selectedIndex ?? progressAnswer,
+                analysis: entry.analysis
+            )
+        }
+        guard let paper = loadFullPaper(examID: examID),
+              let found = findFullQuestion(in: paper, questionID: questionID) else { return nil }
+        let q = found.question
+        let text = paper.texts[q.id]
+        let ctx = paper.context(forQuestionID: q.id)
+        let plainOptions = text?.optionLines ?? (q.block.options ?? []).map { examSingleLine($0) }
+        let rawOptions = q.block.options ?? plainOptions
+        let analysis = text?.plainAnalysis ?? ""
+        return ExamNoteContext(
+            examTitle: exam?.title ?? "真题题目",
+            examTag: exam?.tag,
+            questionNumber: q.number,
+            categoryTitle: found.category.title,
+            stemMarkup: q.block.title,
+            stem: text?.lineTitle ?? "",
+            material: ctx?.material,
+            materialTranslation: ctx?.materialTranslation,
+            optionsMarkup: rawOptions,
+            options: plainOptions,
+            correctIndex: Int(q.block.rightAnswer ?? ""),
+            selectedIndex: selectedOverride ?? progressAnswer,
+            analysis: analysis.isEmpty ? nil : analysis
+        )
+    }
+
     private static func loadPaper(examID: String) -> PaperLite? {
         if let cached = paperCache[examID] { return cached }
         let url = ExamPaperLoader.cachedURL(examID: examID)
@@ -86,6 +161,30 @@ enum ExamNoteResolver {
         if paperCache.count >= 32 { paperCache.removeAll() }
         paperCache[examID] = paper
         return paper
+    }
+
+    private static func loadFullPaper(examID: String) -> ExamPaper? {
+        if let cached = fullPaperCache[examID] { return cached }
+        let url = ExamPaperLoader.cachedURL(examID: examID)
+        guard let data = try? Data(contentsOf: url),
+              let paper = try? JSONDecoder().decode(ExamPaper.self, from: data) else { return nil }
+        if fullPaperCache.count >= 4 { fullPaperCache.removeAll() }
+        fullPaperCache[examID] = paper
+        return paper
+    }
+
+    private static func findFullQuestion(
+        in paper: ExamPaper,
+        questionID: String
+    ) -> (number: Int, category: ExamCategory, question: ExamQuestion)? {
+        for section in paper.outline {
+            for item in section.items {
+                if case .question(let q) = item, q.id == questionID {
+                    return (q.number, section.category, q)
+                }
+            }
+        }
+        return nil
     }
 
     /// 与搜索索引相同的顺序推导题号与所属板块。

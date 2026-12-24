@@ -975,7 +975,8 @@ private struct ExamQuestionCard: View {
                     .filter { !$0.isEmpty }
                     .joined(separator: " · "),
                 initialText: store.note(for: wrongBookEntry.id),
-                initialInkData: store.noteInk(for: wrongBookEntry.id)
+                initialInkData: store.noteInk(for: wrongBookEntry.id),
+                selectedOverride: selected
             )
         }
     }
