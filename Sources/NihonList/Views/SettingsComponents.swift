@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// 设置列表行：彩色图标 + 标题 + 右侧摘要（可选自定义尾随箭头，用于按钮行）。
-struct SettingsRow: View {
+/// 图标列表行：设置页与学习工具页共用（彩色图标 + 标题 + 右侧摘要）。
+struct IconRow: View {
     let icon: String
     let color: Color
     let title: String

@@ -9,6 +9,7 @@ struct MainStudyView: View {
 
     @State private var mode: StudyMode = .words
     @State private var showSettings = false
+    @State private var showTools = false
 
     var body: some View {
         ZStack {
@@ -30,6 +31,7 @@ struct MainStudyView: View {
         }
         .background(AppBackground())
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showTools) { StudyToolsView() }
         .onAppear {
             if let raw = store.settings.studyModeRaw, let saved = StudyMode(rawValue: raw) {
                 mode = saved
@@ -83,14 +85,18 @@ struct MainStudyView: View {
             .frame(width: mode == .exam ? 214 : 170)
 
             HStack {
-                if horizontalSizeClass != .regular {
-                    Text(daySubtitle)
-                        .font(.system(size: 17, weight: .semibold))
+                Button {
+                    showTools = true
+                } label: {
+                    Image(systemName: "books.vertical")
+                        .font(.system(size: 17, weight: .medium))
                         .foregroundColor(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                        .frame(width: mode == .exam ? 62 : StudyTopBarMetrics.firstRowTitleWidth, alignment: .leading)
+                        .frame(width: StudyTopBarMetrics.glassButtonSize, height: StudyTopBarMetrics.glassButtonSize)
+                        .contentShape(Circle())
+                        .liquidGlassCircle()
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("学习工具")
                 Spacer()
                 Button {
                     showSettings = true
@@ -110,17 +116,5 @@ struct MainStudyView: View {
         .padding(.top, 2)
         .padding(.bottom, 4)
         .background(AppBackground())
-    }
-
-    /// 左上角大字：当前计划标题（天数已移入第二行中间的天数胶囊；进度由底部打卡印章与计划表体现）。
-    private var daySubtitle: String {
-        switch mode {
-        case .words:
-            return store.activeTitle
-        case .grammar:
-            return store.grammarPlan.map { store.grammarPlanTitle(for: $0.config) } ?? ""
-        case .exam:
-            return "真题"
-        }
     }
 }

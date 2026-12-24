@@ -36,8 +36,6 @@ extension Color {
 /// 手机端记单词 / 记语法顶栏共用尺寸。
 enum StudyTopBarMetrics {
     static let titleAreaWidth: CGFloat = 108
-    /// 第一行左上角计划标题（大字）宽度：需避让居中的 170pt 分段控件（窄屏如 iPhone SE 上不重叠）。
-    static let firstRowTitleWidth: CGFloat = 86
     /// 顶栏玻璃圆按钮直径。
     static let glassButtonSize: CGFloat = 38
     /// 交互式玻璃圆按钮按压/拖拽放大预留的透明边距：玻璃本身的渲染区域要比可见圆大一圈，

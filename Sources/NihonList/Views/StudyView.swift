@@ -13,6 +13,7 @@ struct StudyView: View {
     @State private var showStats = false
     @State private var showQuiz = false
     @State private var showCollections = false
+    @State private var showWordbook = false
     @State private var showWordSettings = false
     @State private var wordFilter: WordFilter = .all
 
@@ -73,6 +74,7 @@ struct StudyView: View {
         .sheet(isPresented: $showSearch) { SearchView() }
         .sheet(isPresented: $showStats) { StatsView() }
         .sheet(isPresented: $showQuiz) { QuizView() }
+        .sheet(isPresented: $showWordbook) { WordbookView() }
         .sheet(isPresented: $showCollections) {
             NavigationStack {
                 VocabCollectionsView(onPlanStarted: { showCollections = false })
@@ -302,6 +304,11 @@ struct StudyView: View {
         }
         Divider()
         Button {
+            showWordbook = true
+        } label: {
+            Label("生词本", systemImage: "star")
+        }
+        Button {
             showCollections = true
         } label: {
             Label("精选合集", systemImage: "square.stack.3d.up")
@@ -459,6 +466,7 @@ struct StudyView: View {
                     Button { showSpelling = true } label: { Label("拼词模式", systemImage: "square.grid.3x3") }
                     Button { showQuiz = true } label: { Label("强化测试", systemImage: "checkmark.circle") }
                     Button { showStats = true } label: { Label("学习统计", systemImage: "chart.bar") }
+                    Button { showWordbook = true } label: { Label("生词本", systemImage: "star") }
                     Button { showCollections = true } label: { Label("精选合集", systemImage: "square.stack.3d.up") }
                     Button { showWordSettings = true } label: { Label("单词设置", systemImage: "gearshape") }
                 }

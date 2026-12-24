@@ -260,6 +260,7 @@ struct GrammarPlanStudyView: View {
     @State private var libraryTarget: LibraryTarget?
     @State private var showPlan = false
     @State private var showCollections = false
+    @State private var showGrammarBook = false
     @State private var showSettings = false
     @State private var showQuiz = false
     @State private var showStats = false
@@ -360,6 +361,9 @@ struct GrammarPlanStudyView: View {
         }
         .sheet(isPresented: $showStats) {
             StatsView()
+        }
+        .sheet(isPresented: $showGrammarBook) {
+            GrammarBookView()
         }
         .sheet(isPresented: $showCollections) {
             NavigationStack {
@@ -708,6 +712,11 @@ struct GrammarPlanStudyView: View {
                         Label("学习统计", systemImage: "chart.bar")
                     }
                     Button {
+                        showGrammarBook = true
+                    } label: {
+                        Label("语法本", systemImage: "star")
+                    }
+                    Button {
                         showCollections = true
                     } label: {
                         Label("精选合集", systemImage: "square.stack.3d.up")
@@ -804,6 +813,11 @@ struct GrammarPlanStudyView: View {
             Label("学习统计", systemImage: "chart.bar")
         }
         Divider()
+        Button {
+            showGrammarBook = true
+        } label: {
+            Label("语法本", systemImage: "star")
+        }
         Button {
             showCollections = true
         } label: {
