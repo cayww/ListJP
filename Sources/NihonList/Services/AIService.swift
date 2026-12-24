@@ -14,6 +14,10 @@ enum AIService {
     你是 JLPT 真题解析助手。请用简体中文简洁解析用户给出的日语考试题目。只返回 Markdown 正文（可用 ## 小标题、无序列表、加粗），不要用代码块围栏包裹，不要输出 Markdown 之外的任何开场白或结语。内容包含：正确答案与中文意思、解题思路、涉及的重点词汇或语法、容易出错的地方；若题目附有材料或听力原文，请结合内容说明。控制在 300 字以内，不确定的内容请明说，不要编造。
     """
 
+    private static let sentenceSystemPrompt = """
+    你是日语句子结构分析助手。请用简体中文拆解用户给出的日语句子（尤其是长难句）。只返回 Markdown 正文（可用 ## 小标题、无序列表、加粗），不要用代码块围栏包裹，不要输出 Markdown 之外的任何开场白或结语。内容包含：整句中文翻译、主干结构（主语 / 谓语 / 宾语等）、修饰成分与从句关系、逗号或助词切分、关键语法与易混点。控制在 400 字以内，不确定的内容请明说，不要编造。
+    """
+
     static func isConfigured(_ settings: AppSettings) -> Bool {
         let endpoint = settings.aiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = settings.aiModel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -130,6 +134,15 @@ enum AIService {
             parts.append("现有解析：\(String(examPlainText(analysis).prefix(600)))")
         }
         return try await chatCompletion(instructions: examSystemPrompt, prompt: parts.joined(separator: "\n"), settings: settings)
+    }
+
+    /// 日语句子结构 / 长难句拆解（句子结构解析页使用）。
+    static func analyzeSentence(_ sentence: String, reference: String? = nil, settings: AppSettings) async throws -> String {
+        var parts = ["日语句子：\(sentence.trimmingCharacters(in: .whitespacesAndNewlines))"]
+        if let reference, !reference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append("参考译文：\(reference.trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
+        return try await chatCompletion(instructions: sentenceSystemPrompt, prompt: parts.joined(separator: "\n"), settings: settings)
     }
 
     /// 设置页「测试连接」：用最小请求验证地址、模型与 Key。

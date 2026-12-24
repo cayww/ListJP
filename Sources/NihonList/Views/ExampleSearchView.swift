@@ -4,6 +4,7 @@ import SwiftUI
 struct ExampleSearchView: View {
     @State private var query = ""
     @State private var sourceFilter: String = "全部"
+    @State private var analysisTarget: ExampleHit? = nil
 
     private let sources = ["全部", "单词", "语法"]
 
@@ -118,6 +119,17 @@ struct ExampleSearchView: View {
                                     .foregroundColor(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
+                            if !hit.jp.isEmpty {
+                                Button {
+                                    analysisTarget = hit
+                                } label: {
+                                    Label("分析句子结构", systemImage: "text.book.closed")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundColor(.brandAccent)
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.top, 2)
+                            }
                         }
                         .padding(.vertical, 4)
                     }
@@ -125,6 +137,9 @@ struct ExampleSearchView: View {
             }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
+        }
+        .sheet(item: $analysisTarget) { hit in
+            SentenceAnalysisView(initialSentence: hit.jp, initialReference: hit.zh)
         }
     }
 }

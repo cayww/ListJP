@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var showWrongBook = false
     @State private var showNotes = false
     @State private var showKanaTable = false
+    @State private var showSentenceAnalysis = false
 
     private var enabledDictionaryCount: Int {
         store.settings.dictionaries.filter { $0.enabled }.count
@@ -76,6 +77,18 @@ struct SettingsView: View {
                             color: .orange,
                             title: "五十音表",
                             detail: "平假名 / 片假名 · 点按朗读",
+                            showsChevron: true
+                        )
+                    }
+                    .foregroundColor(.primary)
+                    Button {
+                        showSentenceAnalysis = true
+                    } label: {
+                        SettingsRow(
+                            icon: "text.book.closed",
+                            color: .indigo,
+                            title: "句子结构解析",
+                            detail: "用 AI 拆解长难句主干与修饰",
                             showsChevron: true
                         )
                     }
@@ -240,6 +253,7 @@ struct SettingsView: View {
             .sheet(isPresented: $showWrongBook) { WrongBookView() }
             .sheet(isPresented: $showNotes) { NotesListView() }
             .sheet(isPresented: $showKanaTable) { KanaTableView() }
+            .sheet(isPresented: $showSentenceAnalysis) { SentenceAnalysisView() }
         }
         .presentationDragIndicator(.visible)
     }

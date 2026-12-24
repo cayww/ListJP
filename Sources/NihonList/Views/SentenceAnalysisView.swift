@@ -1,0 +1,138 @@
+import SwiftUI
+
+/// 句子结构 / 长难句解析：输入或粘贴日语句子，交给已配置的 AI 拆解主干、修饰关系与关键语法。
+/// 结果按句子缓存，避免重复消耗请求。
+struct SentenceAnalysisView: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    let initialSentence: String?
+    let initialReference: String?
+
+    @State private var sentence: String
+    @State private var reference: String
+    @State private var result: String? = nil
+    @State private var loading = false
+    @State private var errorText: String? = nil
+
+    init(initialSentence: String? = nil, initialReference: String? = nil) {
+        self.initialSentence = initialSentence
+        self.initialReference = initialReference
+        _sentence = State(initialValue: initialSentence ?? "")
+        _reference = State(initialValue: initialReference ?? "")
+    }
+
+    private var cacheKey: String {
+        sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var configured: Bool { AIService.isConfigured(store.settings) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("日语句子")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.secondary)
+                        TextEditor(text: $sentence)
+                            .font(.system(size: 16))
+                            .frame(minHeight: 96)
+                            .padding(8)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.card))
+                        Text("参考译文（可选）")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.secondary)
+                        TextField("有中文译文时填入，帮助 AI 更准确判断", text: $reference)
+                            .font(.system(size: 15))
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.card))
+                    }
+
+                    Button {
+                        analyze()
+                    } label: {
+                        HStack {
+                            if loading { ProgressView().controlSize(.small) }
+                            Text(loading ? "解析中…" : (result == nil ? "分析句子结构" : "重新分析"))
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.brandAccent))
+                        .foregroundColor(.white)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(loading || cacheKey.isEmpty || !configured)
+
+                    if !configured {
+                        Text("请先在「设置 → AI 释义」中配置接口、模型与 API Key 后使用。")
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                    }
+
+                    if let errorText {
+                        Text("解析失败：\(errorText)")
+                            .font(.system(size: 14))
+                            .foregroundColor(.red)
+                    }
+
+                    if let result {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("结构解析")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.primary)
+                            MarkdownContentView(source: result)
+                        }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+                    }
+                }
+                .padding(16)
+            }
+            .background(AppBackground())
+            .navigationTitle("句子结构")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .onAppear {
+                if let initialSentence, !initialSentence.isEmpty {
+                    result = store.cachedAIExplanation(kind: .sentence, id: initialSentence)
+                }
+            }
+            .onChange(of: sentence) { _, _ in
+                result = nil
+                errorText = nil
+            }
+        }
+        .presentationDragIndicator(.visible)
+    }
+
+    private func analyze() {
+        guard !cacheKey.isEmpty, configured, !loading else { return }
+        if let cached = store.cachedAIExplanation(kind: .sentence, id: cacheKey) {
+            result = cached
+            return
+        }
+        loading = true
+        errorText = nil
+        let text = cacheKey
+        let ref = reference
+        let settings = store.settings
+        Task {
+            do {
+                let out = try await AIService.analyzeSentence(text, reference: ref, settings: settings)
+                store.saveAIExplanation(kind: .sentence, id: text, content: out)
+                result = out
+            } catch {
+                errorText = error.localizedDescription
+            }
+            loading = false
+        }
+    }
+}

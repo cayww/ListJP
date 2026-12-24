@@ -483,6 +483,7 @@ enum AIExplanationKind: String {
     case word
     case grammar
     case examQuestion
+    case sentence
 }
 
 /// AI 释义缓存条目：生成成功后保存，重新生成时覆盖 content 与 updatedAt（保留 createdAt）。
