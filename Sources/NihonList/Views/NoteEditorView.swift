@@ -83,18 +83,10 @@ struct NoteEditorView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppBackground())
-        .navigationTitle("笔记")
+        .navigationTitle("笔记本")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    save()
-                    dismiss()
-                } label: {
-                    Label("返回", systemImage: "chevron.left")
-                        .font(.system(size: 15))
-                }
-            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if mode == .text {
                     Button(showPreview ? "编辑" : "预览") {
@@ -119,6 +111,10 @@ struct NoteEditorView: View {
                         Image(systemName: "ellipsis.circle")
                     }
                     .accessibilityLabel("更多")
+                }
+                Button("完成") {
+                    save()
+                    dismiss()
                 }
             }
         }
@@ -158,7 +154,7 @@ struct NoteEditorView: View {
                         Text(subtitle)
                             .font(.system(size: 13))
                             .foregroundColor(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                 }
                 Spacer(minLength: 8)
@@ -237,7 +233,7 @@ struct NotesListView: View {
         let filtered: [(key: String, note: UserNote)] = toks.isEmpty ? allEntries : allEntries.filter { entry in
             let info = title(for: entry.key)
             let inkTag = entry.note.hasInk ? "手写" : ""
-            let text = "\(entry.note.content) \(inkTag) \(entry.key) \(info.title) \(info.kind)".lowercased()
+            let text = "\(entry.note.content) \(inkTag) \(entry.key) \(info.title) \(info.subtitle) \(info.kind)".lowercased()
             return toks.allSatisfy { text.contains($0) }
         }
 
@@ -289,6 +285,12 @@ struct NotesListView: View {
                                     }
                                     Spacer(minLength: 8)
                                 }
+                                if info.kind == "真题", !info.subtitle.isEmpty {
+                                    Text(info.subtitle)
+                                        .font(.system(size: 12))
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(2)
+                                }
                                 if entry.note.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                     Text("手写笔记")
                                         .font(.system(size: 13))
@@ -307,7 +309,7 @@ struct NotesListView: View {
             }
             .listStyle(.insetGrouped)
             .background(AppBackground())
-            .navigationTitle("笔记")
+            .navigationTitle("笔记本")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索笔记")
             .toolbar {
@@ -331,12 +333,15 @@ struct NotesListView: View {
             let g = GrammarStore.shared.point(id: id)
             return ("语法", g?.pattern ?? id, g?.displayMeaning ?? "")
         case "exam":
-            var comps = id.split(separator: ":").map(String.init)
-            // 兼容旧键名 exam:exam:<examID>:<questionID>
-            if comps.first == "exam", comps.count > 1 { comps.removeFirst() }
-            let examID = comps.first ?? id
-            let exam = ExamStore.shared.allExams.first { ($0.examID ?? "") == examID }
-            return ("真题", exam?.title ?? "真题题目", "题目笔记")
+            if let info = ExamNoteResolver.resolve(noteKey: key, store: store) {
+                let title = info.questionNumber.map { "第 \($0) 题 · \(info.examTitle)" } ?? info.examTitle
+                let subtitle = [info.categoryTitle, info.stem]
+                    .compactMap { $0 }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " · ")
+                return ("真题", title, subtitle)
+            }
+            return ("真题", "真题题目", "")
         default:
             return ("笔记", id, "")
         }

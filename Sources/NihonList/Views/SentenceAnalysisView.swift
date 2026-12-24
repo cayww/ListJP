@@ -66,9 +66,18 @@ struct SentenceAnalysisView: View {
                     .disabled(loading || cacheKey.isEmpty || !configured)
 
                     if !configured {
-                        Text("请先在「设置 → AI 释义」中配置接口、模型与 API Key 后使用。")
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("请先在「设置 → AI 释义」中配置接口、模型与 API Key 后使用。")
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                            NavigationLink {
+                                AISettingsView()
+                            } label: {
+                                Label("配置 AI 释义", systemImage: "key")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundColor(.brandAccent)
+                            }
+                        }
                     }
 
                     if let errorText {

@@ -103,13 +103,8 @@ struct WrongBookView: View {
             .navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Label("返回", systemImage: "chevron.left")
-                            .font(.system(size: 15))
-                    }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
                 }
             }
         }
@@ -273,8 +268,11 @@ private struct WrongBookDetailView: View {
         .sheet(isPresented: $showNote) {
             NoteEditorView(
                 noteKey: noteKey,
-                title: entry.examTitle ?? "真题题目",
-                subtitle: entry.stem,
+                title: entry.questionNumber.map { "第 \($0) 题 · \(entry.examTitle ?? "真题题目")" } ?? (entry.examTitle ?? "真题题目"),
+                subtitle: [entry.categoryTitle, entry.stem]
+                    .compactMap { $0 }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " · "),
                 initialText: store.note(for: noteKey),
                 initialInkData: store.noteInk(for: noteKey)
             )

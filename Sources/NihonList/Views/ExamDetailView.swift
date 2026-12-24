@@ -969,8 +969,11 @@ private struct ExamQuestionCard: View {
         .sheet(isPresented: $showNote) {
             NoteEditorView(
                 noteKey: wrongBookEntry.id,
-                title: exam.title,
-                subtitle: wrongBookEntry.stem,
+                title: "第 \(question.number) 题 · \(exam.title)",
+                subtitle: [question.category.title, wrongBookEntry.stem]
+                    .compactMap { $0 }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " · "),
                 initialText: store.note(for: wrongBookEntry.id),
                 initialInkData: store.noteInk(for: wrongBookEntry.id)
             )

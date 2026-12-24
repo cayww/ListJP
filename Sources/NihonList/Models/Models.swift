@@ -603,6 +603,21 @@ struct TodayPlanSummary: Equatable {
         let modules = [word, grammar].compactMap { $0 }
         return !modules.isEmpty && modules.allSatisfy { $0.isDone }
     }
+
+    var completedTasks: Int {
+        [word, grammar].compactMap { $0 }.reduce(0) { $0 + $1.doneTasks }
+    }
+
+    var totalTasks: Int {
+        [word, grammar].compactMap { $0 }.reduce(0) { $0 + $1.totalTasks }
+    }
+
+    /// 顶栏状态胶囊/窄屏条用的短文案。
+    var shortText: String {
+        guard hasTasks else { return "今日无学习任务" }
+        if allDone { return "今日计划已完成" }
+        return "今日计划 \(completedTasks) / \(totalTasks) 组"
+    }
 }
 
 // MARK: - Deterministic RNG for stable shuffles

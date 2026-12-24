@@ -29,3 +29,39 @@ struct TodayPlanModuleRow: View {
         .padding(.vertical, 2)
     }
 }
+
+
+/// 今日学习计划弹层内容：主界面顶栏状态胶囊/窄屏条点按展开。
+struct TodayPlanPopoverView: View {
+    @EnvironmentObject private var store: AppStore
+
+    var body: some View {
+        let plan = store.todayPlanSummary()
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("今日学习计划")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 8)
+                if plan.hasTasks {
+                    Text(plan.allDone ? "已完成" : "未完成")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(plan.allDone ? .doneGreen : .secondary)
+                }
+            }
+            if let word = plan.word {
+                TodayPlanModuleRow(title: "单词", module: word)
+            }
+            if let grammar = plan.grammar {
+                TodayPlanModuleRow(title: "语法", module: grammar)
+            }
+            if !plan.hasTasks {
+                Text("今天没有需要新学或复习的内容")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
+    }
+}

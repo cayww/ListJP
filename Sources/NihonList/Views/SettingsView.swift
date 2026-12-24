@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// 设置首页：只保留设置项，按「学习 / 每日目标 / 提醒 / 词典与 AI / 发音 / 数据 / 关于」分组。
-/// 生词本、语法本、错题本、笔记与五十音表等学习内容入口在「学习工具」页。
+/// 设置首页：只保留设置项，按「学习 / 提醒 / 词典与 AI / 发音 / 数据 / 关于」分组。
+/// 生词本、语法本、错题本、收藏本、笔记本与学习工具入口在「学习工具」页；今日学习计划在主界面顶栏。
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -46,21 +46,6 @@ struct SettingsView: View {
                             title: "语法设置",
                             detail: grammarSummary
                         )
-                    }
-                }
-
-                Section("今日学习计划") {
-                    let plan = store.todayPlanSummary()
-                    if let word = plan.word {
-                        TodayPlanModuleRow(title: "单词", module: word)
-                    }
-                    if let grammar = plan.grammar {
-                        TodayPlanModuleRow(title: "语法", module: grammar)
-                    }
-                    if !plan.hasTasks {
-                        Text("今天没有需要新学或复习的内容")
-                            .font(.system(size: 15))
-                            .foregroundColor(.secondary)
                     }
                 }
 

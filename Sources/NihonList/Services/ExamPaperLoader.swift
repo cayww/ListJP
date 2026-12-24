@@ -44,6 +44,7 @@ final class ExamPaperLoader: ObservableObject {
                 try? fm.removeItem(at: item)
             }
         }
+        ExamNoteResolver.clearCache()
         Task { @MainActor in SearchIndexStore.shared.invalidateExamIndex() }
     }
 
