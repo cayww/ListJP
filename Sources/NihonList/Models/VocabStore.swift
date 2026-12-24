@@ -73,6 +73,19 @@ final class VocabStore {
         return nil
     }
 
+    /// 判断某个词 id 属于哪套词库，用于把发音请求路由到对应目录。
+    func library(for id: String) -> VocabLibrary? {
+        for lib in VocabLibrary.allCases where data[lib]?.byID[id] != nil {
+            return lib
+        }
+        return nil
+    }
+
+    /// 指定词库的全部词 id，用于按词库预下载发音。
+    func wordIDs(for library: VocabLibrary) -> [String] {
+        data[library]?.words.map(\.id) ?? []
+    }
+
     func collection(id: String) -> VocabCollection? {
         current.collections.first { $0.id == id }
     }

@@ -28,7 +28,7 @@ struct PronunciationSettingsView: View {
             } header: {
                 Text("系统发音")
             } footer: {
-                Text("真人发音的音源、离线下载与缓存占用在「存储空间」中管理。")
+                Text("只影响系统 TTS 朗读。单词真人发音与 TTS 合成音频的离线下载在「存储空间」中管理。")
             }
         }
         .navigationTitle("发音")

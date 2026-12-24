@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 存储空间：一页管理所有离线资源与缓存。
 /// 每行一项：线性图标 + 标题 + 具体说明 + 右对齐占用大小 + 预下载 / 删除。
+/// 单词发音按词库区分：标准词为 NHK 真人发音，扩展词为 TTS 合成音频。
 struct StorageSettingsView: View {
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var audioCache = AudioCache.shared
@@ -13,9 +14,9 @@ struct StorageSettingsView: View {
     /// 真题预下载的级别，独立于真题首页的级别筛选。
     @AppStorage("examPreloadSelectedLevel") private var selectedLevel: String = "N1"
 
-    /// 音频缓存数量与字节数不是 @Published，用刷新计数触发重算。
+    /// 发音缓存数量与字节数不是 @Published，用刷新计数触发重算。
     @State private var audioStatVersion = 0
-    @State private var confirmDownloadAllWords = false
+    @State private var confirmDownloadLibrary: VocabLibrary?
     @State private var pendingDataClear: DataClear?
 
     private enum DataClear: Identifiable {
@@ -69,25 +70,11 @@ struct StorageSettingsView: View {
         }.count
     }
 
-    private var audioTotalCount: Int {
-        allExams.filter { ExamStore.shared.audio(for: $0) != nil }.count
-    }
-
     private var clipCachedCount: Int {
         allExams.filter { exam in
             guard let id = exam.examID else { return false }
             return clipCache.hasLocal(id)
         }.count
-    }
-
-    private var wordAudioCount: Int {
-        _ = audioStatVersion
-        return audioCache.cachedCount
-    }
-
-    private var wordAudioBytes: Int64 {
-        _ = audioStatVersion
-        return audioCache.cachedBytes
     }
 
     var body: some View {
@@ -107,35 +94,28 @@ struct StorageSettingsView: View {
                 }
                 .pickerStyle(.segmented)
 
-                NavigationLink {
-                    AudioSourcesView()
-                } label: {
-                    StorageRow(
-                        icon: "waveform",
-                        title: "发音音源",
-                        detail: "单词真人发音的来源，切换后按新音源下载",
-                        value: audioCache.selectedSource.name
-                    )
-                }
-                .buttonStyle(.plain)
-
-                wordAudioRow
+                wordAudioRow(for: .standard)
+                wordAudioRow(for: .extended)
                 paperRow
                 audioRow
             }
 
             Section("存储占用") {
-                StorageRow(
-                    icon: "speaker.wave.2",
-                    title: "单词发音缓存",
-                    detail: "点读单词时按需缓存的真人发音，删除后联网可重新获取。",
-                    value: byteText(wordAudioBytes)
-                ) {
-                    actionButton("删除") {
-                        audioCache.clearCache()
-                        bumpAudioStat()
+                ForEach(VocabLibrary.allCases, id: \.self) { library in
+                    StorageRow(
+                        icon: "speaker.wave.2",
+                        title: library == .standard ? "标准词发音" : "扩展词发音",
+                        detail: library == .standard
+                            ? "NHK 真人发音，点读时按需缓存，删除后联网可重新获取。"
+                            : "TTS 合成发音，点读时按需缓存，删除后联网可重新获取。",
+                        value: byteText(audioCache.cachedBytes(for: library))
+                    ) {
+                        actionButton("删除") {
+                            audioCache.clearCache(for: library)
+                            bumpAudioStat()
+                        }
+                        .disabled(audioCache.cachedCount(for: library) == 0 || isDownloading(library))
                     }
-                    .disabled(wordAudioCount == 0 || audioCache.isDownloadingAll)
                 }
 
                 StorageRow(
@@ -199,16 +179,21 @@ struct StorageSettingsView: View {
             bumpAudioStat()
         }
         .confirmationDialog(
-            "下载全部单词发音？",
-            isPresented: $confirmDownloadAllWords,
-            titleVisibility: .visible
-        ) {
+            confirmDownloadLibrary.map { "下载\($0 == .standard ? "标准词" : "扩展词")发音？" } ?? "",
+            isPresented: Binding(
+                get: { confirmDownloadLibrary != nil },
+                set: { if !$0 { confirmDownloadLibrary = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: confirmDownloadLibrary
+        ) { library in
             Button("下载") {
-                audioCache.downloadAll(ids: VocabStore.shared.words.map(\.id))
+                let ids = VocabStore.shared.wordIDs(for: library)
+                audioCache.downloadAll(ids: ids, library: library)
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("将下载「\(audioCache.selectedSource.name)」的全部单词发音，共 \(VocabStore.shared.words.count) 个，建议使用 Wi-Fi。")
+            Button("取消", role: .cancel) { confirmDownloadLibrary = nil }
+        } message: { library in
+            Text("将下载\(library == .standard ? "标准词库" : "扩展词库")的全部\(library == .standard ? "NHK 真人" : "TTS 合成")发音，共 \(VocabStore.shared.wordIDs(for: library).count) 个，建议使用 Wi-Fi。")
         }
         .confirmationDialog(
             pendingDataClear?.title ?? "",
@@ -234,17 +219,22 @@ struct StorageSettingsView: View {
 
     // MARK: - 资源行
 
-    private var wordAudioRow: some View {
-        let total = VocabStore.shared.words.count
-        let cached = audioCache.cachedCount(for: audioCache.selectedSourceID)
-        let active = audioCache.isDownloadingAll
+    private func isDownloading(_ library: VocabLibrary) -> Bool {
+        audioCache.isDownloadingAll && audioCache.downloadAllLibrary == library
+    }
+
+    private func wordAudioRow(for library: VocabLibrary) -> some View {
+        _ = audioStatVersion
+        let total = VocabStore.shared.wordIDs(for: library).count
+        let cached = audioCache.cachedCount(for: library)
+        let active = isDownloading(library)
         return StorageRow(
             icon: "speaker.wave.2.fill",
-            title: "单词发音",
+            title: library == .standard ? "标准词发音" : "扩展词发音",
             detail: active
-                ? "正在下载 \(audioCache.downloadAllCompleted + 1) / \(audioCache.downloadAllTotal) 个"
-                : "\(audioCache.selectedSource.name) · 已下载 \(cached) / \(total) 个",
-            value: active ? nil : byteText(wordAudioBytes),
+                ? "正在下载 \(min(audioCache.downloadAllCompleted + 1, audioCache.downloadAllTotal)) / \(audioCache.downloadAllTotal) 个"
+                : "\(audioCache.audioLabel(for: library)) · 已下载 \(cached) / \(total) 个",
+            value: nil,
             trailing: {
                 if active {
                     HStack(spacing: 12) {
@@ -260,10 +250,10 @@ struct StorageSettingsView: View {
                         .disabled(audioCache.isCancellingDownload)
                     }
                 } else {
-                    actionButton(cached >= total && total > 0 ? "已下载" : "下载") {
-                        confirmDownloadAllWords = true
+                    actionButton(total > 0 && cached >= total ? "已下载" : "下载") {
+                        confirmDownloadLibrary = library
                     }
-                    .disabled(cached >= total && total > 0)
+                    .disabled(audioCache.isDownloadingAll || (total > 0 && cached >= total))
                 }
             }
         )

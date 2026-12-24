@@ -16,8 +16,8 @@ func configureSpeechAudioSession() {
     }
 }
 
-/// Thin wrapper around AVSpeechSynthesizer + bundled real-announcer audio.
-/// Plays the NHK announcer recording for a word when available, falling back to system TTS.
+/// Thin wrapper around AVSpeechSynthesizer + downloaded pronunciation audio.
+/// Plays the library-matched recording (NHK for standard, TTS for extended) when available, falling back to system TTS.
 final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     static let shared = SpeechService()
 
@@ -39,13 +39,14 @@ final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         AVSpeechSynthesisVoice(language: "ja-JP") != nil
     }
 
-    /// Prefer real-announcer audio from AudioCache (on-demand download); fall back to system Japanese TTS.
+    /// 优先播放词库对应的已下载发音，缺失时回退系统日语 TTS。
     func speak(word: VocabWord, rate: Double = 0.45, completion: (() -> Void)? = nil) {
         stop()
         configureSpeechAudioSession()
         requestGeneration += 1
         let gen = requestGeneration
-        AudioCache.shared.requestAudio(for: word.id) { [weak self] url in
+        let library = VocabStore.shared.library(for: word.id) ?? VocabStore.shared.library
+        AudioCache.shared.requestAudio(for: word.id, library: library) { [weak self] url in
             guard let self, gen == self.requestGeneration else { return }
             if let url, let player = try? AVAudioPlayer(contentsOf: url) {
                 self.audioPlayer = player

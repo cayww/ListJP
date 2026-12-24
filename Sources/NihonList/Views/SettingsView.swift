@@ -5,7 +5,6 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var audioCache = AudioCache.shared
 
     private var enabledDictionaryCount: Int {
         store.settings.dictionaries.filter { $0.enabled }.count
@@ -82,7 +81,7 @@ struct SettingsView: View {
                             icon: "speaker.wave.2.fill",
                             color: .red,
                             title: "发音",
-                            detail: audioCache.selectedSource.name
+                            detail: "系统 TTS 语速"
                         )
                     }
                 }
