@@ -14,6 +14,12 @@ struct SettingsView: View {
         store.settings.dictionaries.filter { $0.enabled }.count
     }
 
+    private var todayLearnedCount: Int {
+        let rec = store.record(key: AppStore.dayKey())
+        return (rec?.learned ?? 0) + (rec?.reviewed ?? 0)
+            + (rec?.grammarLearned ?? 0) + (rec?.grammarReviewed ?? 0)
+    }
+
     /// 与「单词设置」对称：当前语法计划 + 显示模式。
     private var grammarSummary: String {
         let title: String
@@ -99,6 +105,38 @@ struct SettingsView: View {
                         )
                     }
                     .foregroundColor(.primary)
+                }
+
+                Section("每日学习目标") {
+                    Picker("每天学习", selection: Binding(
+                        get: { store.settings.dailyGoal },
+                        set: { value in store.updateSettings { $0.dailyGoalCount = value } }
+                    )) {
+                        ForEach([0, 10, 20, 30, 50, 100], id: \.self) { n in
+                            Text(n == 0 ? "不设置" : "\(n) 个 / 天").tag(n)
+                        }
+                    }
+                    if store.settings.dailyGoal > 0 {
+                        let done = todayLearnedCount
+                        let goal = store.settings.dailyGoal
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("今日进度：\(done) / \(goal) 个")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(.secondary)
+                                Spacer(minLength: 0)
+                                Text(done >= goal ? "已达成" : "\(max(0, goal - done)) 个待完成")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(done >= goal ? Color.brandAccent : .secondary)
+                            }
+                            ProgressView(value: Double(min(done, goal)), total: Double(goal))
+                                .tint(.brandAccent)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    Text("软目标：记单词与记语法每天合计掌握/复习的条目数，不影响固定学习计划。")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
                 }
 
                 ReminderSettingsSection()

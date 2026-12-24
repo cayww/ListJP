@@ -134,6 +134,9 @@ struct StatsView: View {
                     }
                     .pickerStyle(.segmented)
 
+                    if store.settings.dailyGoal > 0 {
+                        dailyGoalCard
+                    }
                     summaryGrid
                     calendarCard
                     dayDetail
@@ -152,6 +155,38 @@ struct StatsView: View {
             }
         }
         .presentationDragIndicator(.visible)
+    }
+
+    private var dailyGoalCard: some View {
+        let done = (store.record(key: AppStore.dayKey())?.learned ?? 0)
+            + (store.record(key: AppStore.dayKey())?.reviewed ?? 0)
+            + (store.record(key: AppStore.dayKey())?.grammarLearned ?? 0)
+            + (store.record(key: AppStore.dayKey())?.grammarReviewed ?? 0)
+        let goal = store.settings.dailyGoal
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("今日学习目标")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 0)
+                Text(done >= goal ? "已达成" : "还差 \(goal - done) 个")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(done >= goal ? Color.brandAccent : .secondary)
+            }
+            HStack(alignment: .bottom, spacing: 4) {
+                Text("\(done)")
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundColor(.brandAccent)
+                Text("/ \(goal) 个")
+                    .font(.system(size: 14))
+                    .foregroundColor(.secondary)
+            }
+            ProgressView(value: Double(min(done, goal)), total: Double(goal))
+                .tint(.brandAccent)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
     }
 
     private var summaryGrid: some View {

@@ -310,6 +310,8 @@ struct AppSettings: Codable, Equatable {
     var grammarDisplayModeRaw: String? = nil
     /// 记语法：单击语法行的行为，默认「不熟次数 +1」。
     var grammarTapBehaviorRaw: String? = nil
+    /// 每日学习目标（每天要学的词/句卡片数，0 表示不启用；可选字段兼容旧 state.json）。
+    var dailyGoalCount: Int? = nil
     /// 听写设置（可选字段兼容旧 state.json）。
     var dictationRepeatCount: Int? = nil
     var dictationInterval: Double? = nil
@@ -333,6 +335,8 @@ struct AppSettings: Codable, Equatable {
 }
 
 extension AppSettings {
+    var dailyGoal: Int { dailyGoalCount ?? 0 }
+
     var vocabLibrary: VocabLibrary {
         if let raw = vocabLibraryRaw, let lib = VocabLibrary(rawValue: raw) { return lib }
         return .standard
