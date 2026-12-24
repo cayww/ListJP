@@ -46,11 +46,6 @@ struct ExamSettingsView: View {
                 }
                 .disabled(store.wrongBookEntries().isEmpty)
             }
-            Section {
-                Text("真题听力与试卷首次使用时从 Gitee 按需下载，下载后可离线使用；答题记录仅保存在本机。")
-                    .font(.system(size: 15))
-                    .foregroundColor(.secondary)
-            }
         }
         .navigationTitle("真题与听力")
         .navigationBarTitleDisplayMode(.inline)

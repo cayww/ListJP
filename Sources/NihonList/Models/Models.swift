@@ -310,8 +310,6 @@ struct AppSettings: Codable, Equatable {
     var grammarDisplayModeRaw: String? = nil
     /// 记语法：单击语法行的行为，默认「不熟次数 +1」。
     var grammarTapBehaviorRaw: String? = nil
-    /// 每日学习目标（每天要学的词/句卡片数，0 表示不启用；可选字段兼容旧 state.json）。
-    var dailyGoalCount: Int? = nil
     /// 听写设置（可选字段兼容旧 state.json）。
     var dictationRepeatCount: Int? = nil
     var dictationInterval: Double? = nil
@@ -335,8 +333,6 @@ struct AppSettings: Codable, Equatable {
 }
 
 extension AppSettings {
-    var dailyGoal: Int { dailyGoalCount ?? 0 }
-
     var vocabLibrary: VocabLibrary {
         if let raw = vocabLibraryRaw, let lib = VocabLibrary(rawValue: raw) { return lib }
         return .standard
@@ -570,6 +566,39 @@ struct StudyTask: Identifiable, Hashable {
     var displayName: String { "词单\(listNumber)" }
 
     var actionTitle: String { "完成词单\(listNumber)的\(kind.title)打卡" }
+}
+
+/// 今日学习计划中的单个模块（单词或语法）：当天要新学与复习的任务及完成情况。
+struct TodayPlanModule: Equatable {
+    let totalTasks: Int
+    let doneTasks: Int
+    let newItems: Int
+    let reviewItems: Int
+    let unit: String
+
+    var isDone: Bool { totalTasks > 0 && doneTasks >= totalTasks }
+    var progress: Double { totalTasks > 0 ? Double(doneTasks) / Double(totalTasks) : 0 }
+
+    /// 例：「新学 20 词 · 复习 40 词」；没有对应项时省略。
+    var itemsText: String {
+        var parts: [String] = []
+        if newItems > 0 { parts.append("新学 \(newItems) \(unit)") }
+        if reviewItems > 0 { parts.append("复习 \(reviewItems) \(unit)") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// 今日学习计划汇总：当日需新学 / 复习的单词与语法任务。
+struct TodayPlanSummary: Equatable {
+    let word: TodayPlanModule?
+    let grammar: TodayPlanModule?
+
+    var hasTasks: Bool { word != nil || grammar != nil }
+
+    var allDone: Bool {
+        let modules = [word, grammar].compactMap { $0 }
+        return !modules.isEmpty && modules.allSatisfy { $0.isDone }
+    }
 }
 
 // MARK: - Deterministic RNG for stable shuffles

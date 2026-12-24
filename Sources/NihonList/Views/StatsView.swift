@@ -134,9 +134,7 @@ struct StatsView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    if store.settings.dailyGoal > 0 {
-                        dailyGoalCard
-                    }
+                    todayPlanCard
                     summaryGrid
                     if scope == .all {
                         studyReportCard
@@ -161,31 +159,31 @@ struct StatsView: View {
         .presentationDragIndicator(.visible)
     }
 
-    private var dailyGoalCard: some View {
-        let rec = store.record(key: AppStore.dayKey())
-        let done = (rec?.learned ?? 0) + (rec?.reviewed ?? 0)
-            + (rec?.grammarLearned ?? 0) + (rec?.grammarReviewed ?? 0)
-        let goal = store.settings.dailyGoal
-        return VStack(alignment: .leading, spacing: 10) {
+    private var todayPlanCard: some View {
+        let summary = store.todayPlanSummary()
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("今日学习目标")
+                Text("今日学习计划")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.primary)
                 Spacer(minLength: 0)
-                Text(done >= goal ? "已达成" : "还差 \(goal - done) 个")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(done >= goal ? Color.brandAccent : .secondary)
+                if summary.hasTasks {
+                    Text(summary.allDone ? "已完成" : "未完成")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(summary.allDone ? .doneGreen : .secondary)
+                }
             }
-            HStack(alignment: .bottom, spacing: 4) {
-                Text("\(done)")
-                    .font(.system(size: 28, weight: .semibold))
-                    .foregroundColor(.brandAccent)
-                Text("/ \(goal) 个")
-                    .font(.system(size: 14))
+            if let word = summary.word {
+                TodayPlanModuleRow(title: "单词", module: word)
+            }
+            if let grammar = summary.grammar {
+                TodayPlanModuleRow(title: "语法", module: grammar)
+            }
+            if !summary.hasTasks {
+                Text("今天没有需要新学或复习的内容")
+                    .font(.system(size: 13))
                     .foregroundColor(.secondary)
             }
-            ProgressView(value: Double(min(done, goal)), total: Double(goal))
-                .tint(.brandAccent)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

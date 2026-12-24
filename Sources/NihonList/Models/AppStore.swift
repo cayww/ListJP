@@ -1026,6 +1026,76 @@ final class AppStore: ObservableObject {
         return list.first
     }
 
+    /// 今日学习计划：按计划进度整理当日要新学 / 复习的单词与语法任务。
+    /// 当天任务全部完成后计划会自动进入下一天，此时用今日打卡记录回看刚完成的那一天。
+    func todayPlanSummary() -> TodayPlanSummary {
+        let rec = record(key: Self.dayKey())
+        var word: TodayPlanModule?
+        if let p = plan {
+            word = todayPlanModule(
+                checkedToday: rec?.wordCheckedIn ?? false,
+                currentDay: p.currentDay,
+                tasks: { day in
+                    tasks(forDay: day).map { (listIndex: $0.listIndex, kind: $0.kind, done: $0.done) }
+                },
+                itemCount: { idx in
+                    (idx >= 0 && idx < p.lists.count) ? p.lists[idx].count : 0
+                },
+                unit: "词"
+            )
+        }
+        var grammar: TodayPlanModule?
+        if let p = grammarPlan {
+            grammar = todayPlanModule(
+                checkedToday: rec?.grammarCheckedIn ?? false,
+                currentDay: p.currentDay,
+                tasks: { day in
+                    grammarTasks(forDay: day).map { (listIndex: $0.listIndex, kind: $0.kind, done: $0.done) }
+                },
+                itemCount: { idx in
+                    (idx >= 0 && idx < p.lists.count) ? p.lists[idx].count : 0
+                },
+                unit: "条"
+            )
+        }
+        return TodayPlanSummary(word: word, grammar: grammar)
+    }
+
+    private func todayPlanModule(
+        checkedToday: Bool,
+        currentDay: Int,
+        tasks: (Int) -> [(listIndex: Int, kind: TaskKind, done: Bool)],
+        itemCount: (Int) -> Int,
+        unit: String
+    ) -> TodayPlanModule? {
+        var day = currentDay
+        if checkedToday {
+            // 找到今天刚完成的计划天（当天任务完成时 currentDay 已前进到下一天）。
+            for candidate in stride(from: currentDay, through: 1, by: -1) {
+                let list = tasks(candidate)
+                if !list.isEmpty && list.allSatisfy({ $0.done }) {
+                    day = candidate
+                    break
+                }
+            }
+        }
+        let list = tasks(day)
+        guard !list.isEmpty else { return nil }
+        var newItems = 0
+        var reviewItems = 0
+        for t in list {
+            let c = itemCount(t.listIndex)
+            if t.kind == .learn { newItems += c } else { reviewItems += c }
+        }
+        return TodayPlanModule(
+            totalTasks: list.count,
+            doneTasks: list.filter { $0.done }.count,
+            newItems: newItems,
+            reviewItems: reviewItems,
+            unit: unit
+        )
+    }
+
     func select(_ task: StudyTask) {
         selectedTaskID = task.id
     }

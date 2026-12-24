@@ -53,14 +53,12 @@ struct StudyToolsView: View {
                     toolRow(
                         icon: "a.square",
                         color: .orange,
-                        title: "五十音表",
-                        detail: "平假名 / 片假名 · 点按朗读"
+                        title: "五十音表"
                     ) { tool = .kana }
                     toolRow(
                         icon: "text.book.closed",
                         color: .indigo,
-                        title: "句子结构解析",
-                        detail: "用 AI 拆解长难句主干与修饰"
+                        title: "句子结构解析"
                     ) { tool = .sentence }
                 }
             }
@@ -89,7 +87,7 @@ struct StudyToolsView: View {
         icon: String,
         color: Color,
         title: String,
-        detail: String,
+        detail: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
