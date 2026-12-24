@@ -1,17 +1,46 @@
 import SwiftUI
 
-/// 试卷详情：顶部听力播放器（按需下载 + 离线缓存），下方按「文字・語彙 / 文法 / 読解 / 聴解」展示
-/// 材料与题目；作答后显示解析，答题记录保存在本机。
+private enum ExamMode: String {
+    case practice
+    case exam
+}
+
+/// 试卷详情：支持「练习」（即时对答案与解析）与「考试」（倒计时、不显示答案）两种模式；
+/// 听力播放器放在「聴解」模块内，按需下载并离线缓存。
 struct ExamDetailView: View {
     let exam: ExamIndexEntry
 
     @StateObject private var loader = ExamPaperLoader()
     @State private var expandedCategories: Set<ExamCategory> = []
+    @State private var mode: ExamMode = .practice
+    @State private var examAnswers: [String: Int] = [:]
+    @State private var examTimeUp = false
+    @State private var examSession = UUID()
     @ObservedObject private var audioCache = ExamAudioCache.shared
     private var player: ExamAudioPlayer { ExamAudioPlayer.shared }
     @ObservedObject private var progress = ExamProgressStore.shared
 
     private var examID: String { exam.examID ?? "" }
+    private var isExam: Bool { mode == .exam }
+
+    private var estimatedAudioDuration: TimeInterval {
+        if player.examID == examID, player.duration > 0 { return player.duration }
+        if let bytes = ExamStore.shared.audio(for: exam)?.bytes, bytes > 0 {
+            return TimeInterval(bytes) / 8000.0 // 64kbps ≈ 8000 B/s
+        }
+        return 41 * 60
+    }
+
+    private var examDurationSeconds: TimeInterval {
+        switch exam.tag {
+        case "N1": return 165 * 60
+        case "N2": return 155 * 60
+        case "N3": return 110 * 60
+        case "N4": return 85 * 60
+        case "N5": return 85 * 60
+        default: return 120 * 60
+        }
+    }
 
     var body: some View {
         Group {
@@ -39,18 +68,19 @@ struct ExamDetailView: View {
     private func paperView(_ paper: ExamPaper) -> some View {
         let sections = paper.outline
         let total = paper.totalQuestions
-        let answered = progress.answeredCount(examID: examID)
+        let answered = isExam ? examAnswers.count : progress.answeredCount(examID: examID)
+        let listeningStarts = paper.listeningStartTimes(audioDuration: estimatedAudioDuration)
         return VStack(spacing: 0) {
-            ExamAudioCardView(
-                exam: exam,
-                audioEntry: ExamStore.shared.audio(for: exam),
-                cache: audioCache,
-                player: ExamAudioPlayer.shared,
-                onPlayPause: { handlePlayPause() }
-            )
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 8)
+            modeBar
+            if isExam {
+                ExamCountdownView(
+                    duration: examDurationSeconds,
+                    onExpire: { examTimeUp = true }
+                )
+                .id(examSession)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -96,8 +126,17 @@ struct ExamDetailView: View {
                                 }
                                 .buttonStyle(.plain)
                                 if isExpanded {
+                                    if category == .listening {
+                                        ExamAudioCardView(
+                                            exam: exam,
+                                            audioEntry: ExamStore.shared.audio(for: exam),
+                                            cache: audioCache,
+                                            player: ExamAudioPlayer.shared,
+                                            onPlayPause: { handlePlayPause() }
+                                        )
+                                    }
                                     ForEach(catSections) { section in
-                                        sectionView(section)
+                                        sectionView(section, listeningStarts: listeningStarts)
                                     }
                                 }
                             }
@@ -106,6 +145,25 @@ struct ExamDetailView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 28)
+            }
+        }
+    }
+
+    private var modeBar: some View {
+        Picker("模式", selection: $mode) {
+            Text("练习").tag(ExamMode.practice)
+            Text("考试").tag(ExamMode.exam)
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+        .onChange(of: mode) { _, newMode in
+            if newMode == .exam {
+                examAnswers = [:]
+                examTimeUp = false
+                examSession = UUID()
+                expandedCategories = Set(ExamCategory.allCases)
             }
         }
     }
@@ -123,13 +181,15 @@ struct ExamDetailView: View {
                     .padding(.vertical, 4)
                     .background(Capsule(style: .continuous).fill(Color.brandAccent.opacity(0.12)))
                 Spacer(minLength: 0)
-                Text("已答 \(answered) / \(total)")
+                Text(isExam ? "已答 \(answered) / \(total)" : "已答 \(answered) / \(total)")
                     .font(.system(size: 14, weight: .medium))
                     .monospacedDigit()
                     .foregroundColor(.secondary)
             }
-            ProgressView(value: total > 0 ? Double(answered) / Double(total) : 0)
-                .tint(.brandAccent)
+            if !isExam {
+                ProgressView(value: total > 0 ? Double(answered) / Double(total) : 0)
+                    .tint(.brandAccent)
+            }
         }
         .padding(.top, 2)
         .padding(.bottom, 4)
@@ -142,7 +202,8 @@ struct ExamDetailView: View {
             for item in section.items {
                 if case .question(let q) = item {
                     total += 1
-                    if progress.answer(examID: examID, questionID: q.id) != nil { answered += 1 }
+                    let hasAnswer = isExam ? (examAnswers[q.id] != nil) : (progress.answer(examID: examID, questionID: q.id) != nil)
+                    if hasAnswer { answered += 1 }
                 }
             }
         }
@@ -178,7 +239,7 @@ struct ExamDetailView: View {
     }
 
     @ViewBuilder
-    private func sectionView(_ section: ExamOutlineSection) -> some View {
+    private func sectionView(_ section: ExamOutlineSection, listeningStarts: [String: TimeInterval]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if !section.title.isEmpty {
                 Text(section.title)
@@ -189,11 +250,19 @@ struct ExamDetailView: View {
             ForEach(section.items) { item in
                 switch item {
                 case .material(let material):
-                    ExamMaterialCard(material: material, onPlayFrom: { time in
+                    ExamMaterialCard(material: material, playFrom: listeningStarts[material.id], onPlayFrom: { time in
                         play(from: time)
                     })
                 case .question(let question):
-                    ExamQuestionCard(examID: examID, question: question, progress: progress)
+                    ExamQuestionCard(
+                        examID: examID,
+                        question: question,
+                        progress: progress,
+                        isExam: isExam,
+                        examSelection: examAnswers[question.id],
+                        examLocked: examTimeUp,
+                        onExamSelect: { index in examAnswers[question.id] = index }
+                    )
                 }
             }
         }
@@ -392,6 +461,7 @@ private struct ExamAudioCardView: View {
 
 private struct ExamMaterialCard: View {
     let material: ExamMaterial
+    let playFrom: TimeInterval?
     let onPlayFrom: (TimeInterval) -> Void
 
     @State private var showScript = false
@@ -407,7 +477,7 @@ private struct ExamMaterialCard: View {
         return VStack(alignment: .leading, spacing: 10) {
             if isListening {
                 HStack(spacing: 10) {
-                    if let start = material.startTime {
+                    if let start = playFrom ?? material.startTime {
                         Button {
                             onPlayFrom(start)
                         } label: {
@@ -469,13 +539,17 @@ private struct ExamQuestionCard: View {
     let examID: String
     let question: ExamQuestion
     @ObservedObject var progress: ExamProgressStore
+    let isExam: Bool
+    let examSelection: Int?
+    let examLocked: Bool
+    let onExamSelect: (Int) -> Void
 
     var body: some View {
         let block = question.block
         let stem = examSingleLine(block.title ?? "")
         let options = (block.options ?? []).map { examSingleLine($0) }
         let correct = Int(block.rightAnswer ?? "") ?? -1
-        let selected = progress.answer(examID: examID, questionID: question.id)
+        let selected = isExam ? examSelection : progress.answer(examID: examID, questionID: question.id)
         let analysis = examPlainText(block.analysis ?? "")
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 8) {
@@ -498,11 +572,11 @@ private struct ExamQuestionCard: View {
             if !options.isEmpty {
                 VStack(spacing: 8) {
                     ForEach(options.indices, id: \.self) { index in
-                        optionRow(index: index, text: options[index], correct: correct, selected: selected)
+                        optionRow(index: index, text: options[index], correct: correct, selected: selected, isExam: isExam, locked: examLocked)
                     }
                 }
             }
-            if selected != nil && !analysis.isEmpty {
+            if !isExam, selected != nil, !analysis.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("解析")
                         .font(.system(size: 15, weight: .semibold))
@@ -521,13 +595,17 @@ private struct ExamQuestionCard: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
     }
 
-    private func optionRow(index: Int, text: String, correct: Int, selected: Int?) -> some View {
+    private func optionRow(index: Int, text: String, correct: Int, selected: Int?, isExam: Bool, locked: Bool) -> some View {
         let answered = selected != nil
         let isSelected = selected == index
         let isCorrect = index == correct
         var background = Color.softFill
         var iconName: String?
-        if answered {
+        if isExam {
+            if isSelected {
+                background = Color.brandAccent.opacity(0.16)
+            }
+        } else if answered {
             if isCorrect {
                 background = Color.doneGreen.opacity(0.18)
                 iconName = "checkmark.circle.fill"
@@ -563,10 +641,15 @@ private struct ExamQuestionCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(answered)
+        .disabled(isExam ? locked : answered)
     }
 
     private func choose(_ index: Int) {
+        if isExam {
+            if examLocked { return }
+            onExamSelect(index)
+            return
+        }
         guard progress.answer(examID: examID, questionID: question.id) == nil else { return }
         let correct = Int(question.block.rightAnswer ?? "") ?? -1
         if index == correct {
@@ -606,6 +689,49 @@ private extension ExamCategory {
         case .grammar: return "list.bullet"
         case .reading: return "doc.text"
         case .listening: return "headphones"
+        }
+    }
+}
+
+
+// MARK: - 考试倒计时
+
+private struct ExamCountdownView: View {
+    let duration: TimeInterval
+    let onExpire: () -> Void
+    @State private var remaining: Int
+    @State private var expired = false
+
+    init(duration: TimeInterval, onExpire: @escaping () -> Void) {
+        self.duration = duration
+        self.onExpire = onExpire
+        _remaining = State(initialValue: Int(duration))
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: expired ? "clock.badge.exclamationmark" : "timer")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundColor(expired ? .brandAccent : .primary)
+            Text(examTimeText(TimeInterval(max(remaining, 0))))
+                .font(.system(size: 20, weight: .semibold))
+                .monospacedDigit()
+                .foregroundColor(expired ? .brandAccent : .primary)
+            Spacer(minLength: 0)
+            Text(expired ? "时间到" : "剩余时间")
+                .font(.system(size: 14))
+                .foregroundColor(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            guard !expired, remaining > 0 else { return }
+            remaining -= 1
+            if remaining == 0 {
+                expired = true
+                onExpire()
+            }
         }
     }
 }

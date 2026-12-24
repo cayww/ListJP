@@ -402,6 +402,50 @@ func examFirstStartTime(in html: String) -> TimeInterval? {
     return TimeInterval(group(1) * 3600 + group(2) * 60 + group(3)) + TimeInterval(group(4)) / 1000.0
 }
 
+/// 取一段听力材料字幕里最后一句的结束时间（相对该段起点，作为该段时长）。
+func examLastEndTime(in html: String) -> TimeInterval? {
+    guard !html.isEmpty else { return nil }
+    let pattern = "data-endtime=\"(\\d+):(\\d+):(\\d+)[,\\.](\\d+)\""
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+    let ns = html as NSString
+    var last: TimeInterval? = nil
+    for match in regex.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+        func group(_ index: Int) -> Int {
+            let range = match.range(at: index)
+            guard range.location != NSNotFound else { return 0 }
+            return Int(ns.substring(with: range)) ?? 0
+        }
+        let t = TimeInterval(group(1) * 3600 + group(2) * 60 + group(3)) + TimeInterval(group(4)) / 1000.0
+        if last == nil || t > last! { last = t }
+    }
+    return last
+}
+
+extension ExamPaper {
+    /// 估算每段听力材料在整场音频中的绝对起点。
+    /// 源数据的时间戳是每段各自从 0 开始的字幕时间轴，不能直接用于整场音频定位；
+    /// 这里按材料顺序累加各段时长，并把音频总时长与字幕总时长之差（段间停顿、大题说明）平均摊到各段之间。
+    func listeningStartTimes(audioDuration: TimeInterval) -> [String: TimeInterval] {
+        var materials: [ExamMaterial] = []
+        for section in outline where section.category == .listening {
+            for item in section.items {
+                if case .material(let m) = item { materials.append(m) }
+            }
+        }
+        guard !materials.isEmpty else { return [:] }
+        let durations = materials.map { examLastEndTime(in: $0.block.subtitle ?? "") ?? 0 }
+        let captionTotal = durations.reduce(0, +)
+        let pause = captionTotal > 0 ? max(0, audioDuration - captionTotal) / TimeInterval(materials.count) : 0
+        var result: [String: TimeInterval] = [:]
+        var cursor: TimeInterval = 0
+        for (i, m) in materials.enumerated() {
+            result[m.id] = cursor
+            cursor += durations[i] + pause
+        }
+        return result
+    }
+}
+
 // MARK: - 答题记录（仅保存在本机）
 
 /// 每套试卷的作答记录：`examId → questionId → 选项下标`，写入 Application Support/NihonList/exam-answers.json。
