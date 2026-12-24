@@ -16,8 +16,12 @@ struct GrammarDetailView: View {
     /// 系统提供日语 TTS 语音时才显示朗读按钮；没有对应语音时不发音也不显示入口。
     private var ttsAvailable: Bool { SpeechService.japaneseTTSAvailable }
 
-    private func speak(_ text: String) {
-        SpeechService.shared.speak(text, language: "ja-JP", rate: Float(store.settings.speechRate))
+    private func speak(raw: String, speech: String) {
+        SpeechService.shared.speakExample(
+            rawText: raw,
+            fallbackSpeech: speech,
+            rate: Float(store.settings.speechRate)
+        )
     }
 
     var body: some View {
@@ -28,9 +32,10 @@ struct GrammarDetailView: View {
                         Text(point.pattern)
                             .font(.system(size: 26, weight: .bold))
                             .fixedSize(horizontal: false, vertical: true)
-                        if ttsAvailable, let speech = GrammarSpeech.patternText(point.pattern) {
+                        if ttsAvailable || ExampleAudioCache.shared.hasAudio(for: point.pattern),
+                           let speech = GrammarSpeech.patternText(point.pattern) {
                             Button {
-                                speak(speech)
+                                speak(raw: point.pattern, speech: speech)
                             } label: {
                                 Image(systemName: "speaker.wave.2.fill")
                                     .font(.system(size: 15, weight: .medium))
@@ -129,9 +134,10 @@ struct GrammarDetailView: View {
                                                 .fixedSize(horizontal: false, vertical: true)
                                         }
                                     }
-                                    if ttsAvailable, let speech = GrammarSpeech.exampleText(example.jp) {
+                                    if ttsAvailable || ExampleAudioCache.shared.hasAudio(for: example.jp),
+                                       let speech = GrammarSpeech.exampleText(example.jp) {
                                         Button {
-                                            speak(speech)
+                                            speak(raw: example.jp, speech: speech)
                                         } label: {
                                             Image(systemName: "speaker.wave.2.fill")
                                                 .font(.system(size: 14, weight: .medium))

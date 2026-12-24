@@ -6,6 +6,7 @@ import SwiftUI
 struct StorageSettingsView: View {
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var audioCache = AudioCache.shared
+    @ObservedObject private var exampleAudioCache = ExampleAudioCache.shared
     @ObservedObject private var paperCache = ExamPaperCache.shared
     @ObservedObject private var examAudioCache = ExamAudioCache.shared
     @ObservedObject private var clipCache = ExamClipCache.shared
@@ -59,7 +60,7 @@ struct StorageSettingsView: View {
     }
 
     private var totalDownloadedBytes: Int64 {
-        audioCache.cachedBytes + paperCache.cachedBytes
+        audioCache.cachedBytes + exampleAudioCache.cachedBytes + paperCache.cachedBytes
             + examAudioCache.cachedBytes + clipCache.cachedBytes
     }
 
@@ -116,6 +117,16 @@ struct StorageSettingsView: View {
                         }
                         .disabled(audioCache.cachedCount(for: library) == 0 || isDownloading(library))
                     }
+                }
+
+                StorageRow(
+                    icon: "quote.bubble",
+                    title: "例句发音",
+                    detail: "点读例句与语法句型时缓存的真人 / TTS 合成音频，删除后联网可重新获取。",
+                    value: byteText(exampleAudioCache.cachedBytes)
+                ) {
+                    actionButton("删除") { exampleAudioCache.clearCache() }
+                    .disabled(exampleAudioCache.cachedCount == 0)
                 }
 
                 StorageRow(
@@ -176,6 +187,7 @@ struct StorageSettingsView: View {
         .readableFormWidth()
         .onAppear {
             paperCache.refresh()
+            exampleAudioCache.refreshStats()
             bumpAudioStat()
         }
         .confirmationDialog(
@@ -339,8 +351,9 @@ struct StorageSettingsView: View {
 
     /// 设置首页摘要用：本机已下载资源总占用。
     static var totalCachedText: String {
-        let total = AudioCache.shared.cachedBytes + ExamPaperCache.shared.cachedBytes
-            + ExamAudioCache.shared.cachedBytes + ExamClipCache.shared.cachedBytes
+        let total = AudioCache.shared.cachedBytes + ExampleAudioCache.shared.cachedBytes
+            + ExamPaperCache.shared.cachedBytes + ExamAudioCache.shared.cachedBytes
+            + ExamClipCache.shared.cachedBytes
         if total <= 0 { return "暂无离线资源" }
         let mb = Double(total) / 1_048_576
         if mb >= 1024 {

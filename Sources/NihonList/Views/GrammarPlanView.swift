@@ -1186,11 +1186,16 @@ struct GrammarPlanRow: View {
         pronouncePattern()
     }
 
-    /// 与记单词行点按发音一致：用系统 TTS 朗读句型；系统不支持日语 TTS 时静默不发音。
+    /// 优先播放句型的真实音频，未命中回退系统 TTS。
     private func pronouncePattern() {
-        guard let text = GrammarSpeech.patternText(point.pattern) else { return }
+        guard let speech = GrammarSpeech.patternText(point.pattern),
+              SpeechService.japaneseTTSAvailable || ExampleAudioCache.shared.hasAudio(for: point.pattern) else { return }
         ToolHaptic.tap()
-        SpeechService.shared.speak(text, language: "ja-JP", rate: Float(store.settings.speechRate))
+        SpeechService.shared.speakExample(
+            rawText: point.pattern,
+            fallbackSpeech: speech,
+            rate: Float(store.settings.speechRate)
+        )
     }
 }
 

@@ -20,8 +20,11 @@ struct DictionarySheet: View {
     private var ttsAvailable: Bool { SpeechService.japaneseTTSAvailable }
 
     private func speakExample(_ sentence: Sentence) {
-        guard let speech = exampleSpeech(sentence) else { return }
-        SpeechService.shared.speak(speech, language: "ja-JP", rate: Float(store.settings.speechRate))
+        SpeechService.shared.speakExample(
+            rawText: sentence.j,
+            fallbackSpeech: exampleSpeech(sentence),
+            rate: Float(store.settings.speechRate)
+        )
     }
 
     /// 例句朗读文本：优先用日文原句；纯汉字词条则取读音字段里的假名标注。
@@ -229,7 +232,7 @@ struct DictionarySheet: View {
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
                                     Spacer(minLength: 0)
-                                    if ttsAvailable, exampleSpeech(sentence) != nil {
+                                    if ttsAvailable || ExampleAudioCache.shared.hasAudio(for: sentence.j) {
                                         Button {
                                             speakExample(sentence)
                                         } label: {
