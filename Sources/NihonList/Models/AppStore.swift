@@ -250,6 +250,34 @@ final class AppStore: ObservableObject {
         scheduleSave()
     }
 
+    // MARK: 个人笔记
+
+    func note(for key: String) -> String {
+        state.notes?[key]?.content ?? ""
+    }
+
+    func hasNote(for key: String) -> Bool {
+        !(state.notes?[key]?.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func setNote(_ content: String, for key: String) {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        var map = state.notes ?? [:]
+        if trimmed.isEmpty {
+            map.removeValue(forKey: key)
+        } else {
+            let now = Date()
+            map[key] = UserNote(content: content, createdAt: map[key]?.createdAt ?? now, updatedAt: now)
+        }
+        state.notes = map.isEmpty ? nil : map
+        scheduleSave()
+    }
+
+    func allNotes() -> [(key: String, note: UserNote)] {
+        (state.notes ?? [:]).map { ($0.key, $0.value) }
+            .sorted { $0.note.updatedAt > $1.note.updatedAt }
+    }
+
     // MARK: 学习会话时长
 
     private var studySessionStart: Date? = nil

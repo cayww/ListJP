@@ -232,6 +232,9 @@ private struct WrongBookDetailView: View {
     @State private var aiError: String?
     @State private var aiLoading = false
     @State private var showRemoveConfirm = false
+    @State private var showNote = false
+
+    private var noteKey: String { "exam:\(entry.id)" }
 
     private var hasOptions: Bool { !(entry.options ?? []).isEmpty }
     private var hasAnalysis: Bool { !(entry.analysis ?? "").isEmpty }
@@ -269,6 +272,14 @@ private struct WrongBookDetailView: View {
                 aiText = store.cachedAIExplanation(kind: .examQuestion, id: aiCacheID)
             }
         }
+        .sheet(isPresented: $showNote) {
+            NoteEditorView(
+                noteKey: noteKey,
+                title: entry.examTitle ?? "真题题目",
+                subtitle: entry.stem,
+                initialText: store.note(for: noteKey)
+            )
+        }
         .alert("移除错题", isPresented: $showRemoveConfirm) {
             Button("移除", role: .destructive) {
                 store.removeWrongBookKeepingFavorite(id: entry.id)
@@ -299,6 +310,15 @@ private struct WrongBookDetailView: View {
                         .foregroundColor(.secondary)
                 }
                 Spacer(minLength: 0)
+                Button {
+                    showNote = true
+                } label: {
+                    Image(systemName: store.hasNote(for: noteKey) ? "note.text.badge.plus" : "note.text")
+                        .font(.system(size: 14))
+                        .foregroundColor(store.hasNote(for: noteKey) ? Color.brandAccent : .secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("笔记")
                 Button {
                     store.toggleFavorite(entry)
                 } label: {

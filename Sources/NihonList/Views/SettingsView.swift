@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var showWordbook = false
     @State private var showGrammarBook = false
     @State private var showWrongBook = false
+    @State private var showNotes = false
 
     private var enabledDictionaryCount: Int {
         store.settings.dictionaries.filter { $0.enabled }.count
@@ -101,6 +102,18 @@ struct SettingsView: View {
                             color: .red,
                             title: "错题本与收藏",
                             detail: "\(store.wrongBookEntries().count) 题 · \(store.favoriteCount()) 收藏",
+                            showsChevron: true
+                        )
+                    }
+                    .foregroundColor(.primary)
+                    Button {
+                        showNotes = true
+                    } label: {
+                        SettingsRow(
+                            icon: "note.text",
+                            color: .purple,
+                            title: "笔记",
+                            detail: "\(store.allNotes().count) 条笔记",
                             showsChevron: true
                         )
                     }
@@ -212,6 +225,7 @@ struct SettingsView: View {
             .sheet(isPresented: $showWordbook) { WordbookView() }
             .sheet(isPresented: $showGrammarBook) { GrammarBookView() }
             .sheet(isPresented: $showWrongBook) { WrongBookView() }
+            .sheet(isPresented: $showNotes) { NotesListView() }
         }
         .presentationDragIndicator(.visible)
     }

@@ -9,6 +9,7 @@ struct GrammarDetailView: View {
     @State private var aiText: String?
     @State private var aiError: String?
     @State private var aiLoading = false
+    @State private var showNote = false
 
     private var state: GrammarState { store.grammarState(point.id) }
 
@@ -189,8 +190,23 @@ struct GrammarDetailView: View {
         .onDisappear {
             SpeechService.shared.stop()
         }
+        .sheet(isPresented: $showNote) {
+            NoteEditorView(
+                noteKey: "grammar:\(point.id)",
+                title: point.pattern,
+                subtitle: point.displayMeaning,
+                initialText: store.note(for: "grammar:\(point.id)")
+            )
+        }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showNote = true
+                } label: {
+                    Image(systemName: store.hasNote(for: "grammar:\(point.id)") ? "note.text.badge.plus" : "note.text")
+                }
+                .accessibilityLabel("笔记")
+
                 Button {
                     store.toggleGrammarStarred(point.id)
                     ToolHaptic.tap()

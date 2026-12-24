@@ -10,6 +10,7 @@ struct DictionarySheet: View {
     var listIndex: Int? = nil
 
     @State private var showEditor = false
+    @State private var showNote = false
 
     @State private var aiText: String?
     @State private var aiError: String?
@@ -58,8 +59,23 @@ struct DictionarySheet: View {
             .sheet(isPresented: $showEditor) {
                 MeaningEditor(word: word)
             }
+            .sheet(isPresented: $showNote) {
+                NoteEditorView(
+                    noteKey: "word:\(word.id)",
+                    title: word.w,
+                    subtitle: word.m,
+                    initialText: store.note(for: "word:\(word.id)")
+                )
+            }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showNote = true
+                    } label: {
+                        Image(systemName: store.hasNote(for: "word:\(word.id)") ? "note.text.badge.plus" : "note.text")
+                    }
+                    .accessibilityLabel("笔记")
+
                     Button {
                         showEditor = true
                     } label: {
