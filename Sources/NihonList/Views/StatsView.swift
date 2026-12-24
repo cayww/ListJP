@@ -138,6 +138,7 @@ struct StatsView: View {
                         dailyGoalCard
                     }
                     summaryGrid
+                    studyReportCard
                     calendarCard
                     dayDetail
                 }
@@ -209,6 +210,7 @@ struct StatsView: View {
                 ("累计词次", "\(totalWords)", "词"),
                 ("累计语法", "\(totalGrammar)", "条"),
                 ("测试正确率", acc.value, acc.unit),
+                ("累计时长", Self.durationText(store.totalStudySeconds()), ""),
             ]
         case .words:
             let acc = accuracy(wordQuizCorrect, wordQuizTotal)
@@ -422,5 +424,100 @@ struct StatsView: View {
         c.firstWeekday = 2
         let comps = c.dateComponents([.year, .month], from: date)
         return c.date(from: comps) ?? date
+    }
+
+    // MARK: 学习时长与周 / 月报告
+
+    private enum ReportRange: String, CaseIterable, Identifiable {
+        case week
+        case month
+        var id: String { rawValue }
+        var title: String { self == .week ? "近 7 天" : "近 30 天" }
+        var days: Int { self == .week ? 7 : 30 }
+    }
+
+    @State private var reportRange: ReportRange = .week
+
+    private var studyReportCard: some View {
+        let days = reportRange.days
+        let byDay = store.studySecondsByDay(lastDays: days)
+        let totalSeconds = byDay.values.reduce(0, +)
+        let activeDays = byDay.values.filter { $0 > 0 }.count
+        let maxSeconds = byDay.values.max() ?? 0
+        let avgSeconds = activeDays > 0 ? totalSeconds / activeDays : 0
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("学习报告")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 0)
+                Picker("", selection: $reportRange) {
+                    ForEach(ReportRange.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 170)
+            }
+
+            HStack(spacing: 8) {
+                reportTile(title: "总时长", value: Self.durationText(totalSeconds))
+                reportTile(title: "学习天数", value: "\(activeDays) 天")
+                reportTile(title: "日均时长", value: Self.durationText(avgSeconds))
+            }
+
+            // 每日时长柱状图
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(0..<days, id: \.self) { offset in
+                    let date = calendar.date(byAdding: .day, value: -(days - 1 - offset), to: calendar.startOfDay(for: Date())) ?? Date()
+                    let key = AppStore.dayKey(date)
+                    let secs = byDay[key] ?? 0
+                    let ratio = maxSeconds > 0 ? Double(secs) / Double(maxSeconds) : 0
+                    VStack(spacing: 2) {
+                        Rectangle()
+                            .fill(secs > 0 ? Color.brandAccent : Color.secondary.opacity(0.15))
+                            .frame(height: max(4, 56 * ratio))
+                            .cornerRadius(2)
+                        if days == 7 || offset % 5 == 0 {
+                            Text(Self.shortDayLabel(date))
+                                .font(.system(size: 9))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 76)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+    }
+
+    private func reportTile(title: String, value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(.brandAccent)
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(.systemGroupedBackground)))
+    }
+
+    private static func durationText(_ seconds: Int) -> String {
+        let minutes = seconds / 60
+        let h = minutes / 60
+        let m = minutes % 60
+        if h > 0 { return "\(h)小时\(m)分" }
+        return "\(m) 分钟"
+    }
+
+    private static func shortDayLabel(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "d"
+        return f.string(from: date)
     }
 }

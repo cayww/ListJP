@@ -60,12 +60,15 @@ struct RootView: View {
                 )
             }
             SyncService.shared.handleForeground()
+            store.beginStudySession()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
                 SyncService.shared.handleForeground()
+                store.beginStudySession()
             case .background, .inactive:
+                store.endStudySession()
                 SyncService.shared.handleBackground()
             @unknown default:
                 break

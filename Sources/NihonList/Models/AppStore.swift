@@ -250,6 +250,60 @@ final class AppStore: ObservableObject {
         scheduleSave()
     }
 
+    // MARK: 学习会话时长
+
+    private var studySessionStart: Date? = nil
+
+    func beginStudySession() {
+        guard studySessionStart == nil else { return }
+        studySessionStart = Date()
+    }
+
+    /// 结束当前前台会话，时长 >= 15 秒才计入，避免短暂切屏误记。
+    func endStudySession() {
+        guard let start = studySessionStart else { return }
+        studySessionStart = nil
+        let end = Date()
+        let seconds = Int(end.timeIntervalSince(start))
+        guard seconds >= 15 else { return }
+        var list = state.studySessions ?? []
+        list.append(StudySession(
+            id: UUID().uuidString,
+            startedAt: start,
+            endedAt: end,
+            durationSeconds: seconds,
+            kind: "study"
+        ))
+        // 只保留最近 1000 段会话
+        if list.count > 1000 { list = Array(list.suffix(1000)) }
+        state.studySessions = list
+        scheduleSave()
+    }
+
+    /// 指定日期（dayKey）的学习时长（秒）。
+    func studySeconds(dayKey: String) -> Int {
+        (state.studySessions ?? []).reduce(0) { total, s in
+            total + (Self.dayKey(s.startedAt) == dayKey ? s.durationSeconds : 0)
+        }
+    }
+
+    /// 最近 N 天（含今天）的每日学习时长（秒），键为 dayKey。
+    func studySecondsByDay(lastDays: Int) -> [String: Int] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let start = cal.date(byAdding: .day, value: -(lastDays - 1), to: today) ?? today
+        var out: [String: Int] = [:]
+        for s in (state.studySessions ?? []) where s.startedAt >= start {
+            let key = Self.dayKey(s.startedAt)
+            out[key, default: 0] += s.durationSeconds
+        }
+        return out
+    }
+
+    func totalStudySeconds() -> Int {
+        (state.studySessions ?? []).reduce(0) { $0 + $1.durationSeconds }
+    }
+
     // MARK: 考试记录
 
     func examRecords() -> [ExamRecord] {
