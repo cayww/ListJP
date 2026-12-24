@@ -89,13 +89,13 @@ struct SettingsView: View {
 
                 Section("数据") {
                     NavigationLink {
-                        ExamSettingsView()
+                        StorageSettingsView()
                     } label: {
                         IconRow(
-                            icon: "headphones",
+                            icon: "internaldrive",
                             color: .pink,
-                            title: "真题与听力",
-                            detail: "音频与缓存 · \(ExamStore.shared.allExams.count) 套"
+                            title: "存储空间",
+                            detail: StorageSettingsView.totalCachedText
                         )
                     }
                     NavigationLink {

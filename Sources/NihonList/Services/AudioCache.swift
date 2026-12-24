@@ -383,6 +383,19 @@ final class AudioCache: ObservableObject {
         cachedCount(for: nil)
     }
 
+    /// 本机已缓存发音的总字节数（全部音源）。
+    var cachedBytes: Int64 {
+        guard let enumerator = FileManager.default.enumerator(
+            at: cacheRoot,
+            includingPropertiesForKeys: [.fileSizeKey]
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let url as URL in enumerator where url.pathExtension.lowercased() == "mp3" {
+            total += Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        return total
+    }
+
     /// 指定音源目录下已缓存的 mp3 数量；传 nil 统计全部音源。
     func cachedCount(for sourceID: String?) -> Int {
         let dir = sourceID.map { sourceDirectory(for: $0) } ?? cacheRoot
