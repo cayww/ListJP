@@ -418,6 +418,8 @@ private struct ExamAudioCardView: View {
     @ObservedObject var player: ExamAudioPlayer
     let onPlayPause: () -> Void
 
+    @State private var scrubTime: TimeInterval?
+
     private var examID: String { exam.examID ?? "" }
 
     var body: some View {
@@ -426,6 +428,7 @@ private struct ExamAudioCardView: View {
         let progressValue = cache.progress[examID] ?? 0
         let isCurrent = player.examID == examID
         let failed = cache.failed.contains(examID) && !local
+        let displayTime = scrubTime ?? (isCurrent ? player.currentTime : 0)
         return VStack(spacing: 10) {
             HStack(spacing: 12) {
                 Button(action: onPlayPause) {
@@ -453,7 +456,7 @@ private struct ExamAudioCardView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.primary)
                         .lineLimit(1)
-                    Text(examTimeText(isCurrent ? player.currentTime : 0) + " / " + examTimeText(isCurrent ? player.duration : 0))
+                    Text(examTimeText(displayTime) + " / " + examTimeText(isCurrent ? player.duration : 0))
                         .font(.system(size: 15))
                         .monospacedDigit()
                         .foregroundColor(.secondary)
@@ -468,12 +471,21 @@ private struct ExamAudioCardView: View {
                     .tint(.brandAccent)
             }
             if isCurrent && player.duration > 0 {
+                // 拖动期间只更新本地预览值，松手才真正 seek 一次，避免每帧重定位解码器造成卡顿。
                 Slider(
                     value: Binding(
-                        get: { min(player.currentTime, max(player.duration, 0.1)) },
-                        set: { player.seek(to: $0) }
+                        get: { scrubTime ?? min(player.currentTime, max(player.duration, 0.1)) },
+                        set: { scrubTime = $0 }
                     ),
-                    in: 0...max(player.duration, 0.1)
+                    in: 0...max(player.duration, 0.1),
+                    onEditingChanged: { editing in
+                        if editing {
+                            scrubTime = min(player.currentTime, max(player.duration, 0.1))
+                        } else {
+                            if let target = scrubTime { player.seek(to: target) }
+                            scrubTime = nil
+                        }
+                    }
                 )
                 .tint(.brandAccent)
                 HStack {
