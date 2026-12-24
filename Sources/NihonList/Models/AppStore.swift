@@ -172,6 +172,39 @@ final class AppStore: ObservableObject {
         scheduleSave()
     }
 
+    /// 只清空错题本：保留纯收藏条目；同时被收藏的错题去掉错题身份后留在收藏本。
+    func clearWrongBookOnly() {
+        guard let list = state.wrongBook, !list.isEmpty else { return }
+        var kept: [WrongBookEntry] = []
+        for var entry in list {
+            if entry.source == "收藏" {
+                kept.append(entry)
+            } else if entry.isFavorite ?? false {
+                entry.source = "收藏"
+                entry.selectedIndex = nil
+                kept.append(entry)
+            }
+        }
+        state.wrongBook = kept.isEmpty ? nil : kept
+        scheduleSave()
+    }
+
+    /// 只清空收藏本：保留错题条目；纯收藏条目移除。
+    func clearFavoritesOnly() {
+        guard let list = state.wrongBook, !list.isEmpty else { return }
+        var kept: [WrongBookEntry] = []
+        for var entry in list {
+            guard entry.isFavorite ?? false else {
+                kept.append(entry)
+                continue
+            }
+            entry.isFavorite = false
+            if entry.source != "收藏" { kept.append(entry) }
+        }
+        state.wrongBook = kept.isEmpty ? nil : kept
+        scheduleSave()
+    }
+
     // MARK: 收藏题目（与错题本共用条目，isFavorite 标记；做对想回看的题也能单独收藏）
 
     func wrongBookEntries(kind: WrongBookKind) -> [WrongBookEntry] {
@@ -269,6 +302,13 @@ final class AppStore: ObservableObject {
     func allNotes() -> [(key: String, note: UserNote)] {
         (state.notes ?? [:]).map { ($0.key, $0.value) }
             .sorted { $0.note.updatedAt > $1.note.updatedAt }
+    }
+
+    /// 清空笔记本（全部文字与手写笔记）。
+    func clearAllNotes() {
+        guard state.notes != nil else { return }
+        state.notes = nil
+        scheduleSave()
     }
 
     // MARK: 学习会话时长
@@ -387,13 +427,13 @@ final class AppStore: ObservableObject {
     var vocabLibrary: VocabLibrary { state.settings.vocabLibrary }
     var grammarLibrary: GrammarLibrary { state.settings.grammarLibrary }
 
-    /// 计划键是否属于指定词库（扩展库计划统一带 `ext:` 前缀）。
-    static func planKeyBelongs(_ key: String, to library: VocabLibrary) -> Bool {
-        library == .extended ? key.hasPrefix(extendedPrefix) : !key.hasPrefix(extendedPrefix)
+    /// 计划键所属的内置库（扩展库计划键统一带 `ext:` 前缀）。
+    static func library(forPlanKey key: String) -> VocabLibrary {
+        key.hasPrefix(extendedPrefix) ? .extended : .standard
     }
 
-    static func grammarPlanBelongs(_ key: String, to library: GrammarLibrary) -> Bool {
-        library == .extended ? key.hasPrefix(extendedPrefix) : !key.hasPrefix(extendedPrefix)
+    static func grammarLibrary(forPlanKey key: String) -> GrammarLibrary {
+        key.hasPrefix(extendedPrefix) ? .extended : .standard
     }
 
     static func levelPlanKey(level: JLPTLevel, library: VocabLibrary) -> String {
@@ -433,104 +473,83 @@ final class AppStore: ObservableObject {
     }
 
     /// 依据设置同步两个内置库的当前版本，并清理与当前词库/语法库不匹配的当前计划指针。
-    private func applyLibrarySettings() {
-        VocabStore.shared.selectLibrary(vocabLibrary)
-        GrammarStore.shared.selectLibrary(grammarLibrary)
-        if let raw = state.lastLevelRaw,
-           !raw.hasPrefix(Self.deckPrefix),
-           !Self.planKeyBelongs(raw, to: vocabLibrary) {
-            state.lastLevelRaw = nil
-        }
-        if let raw = state.grammarLastKeyRaw, !Self.grammarPlanBelongs(raw, to: grammarLibrary) {
-            state.grammarLastKeyRaw = nil
-        }
-    }
-
-    /// 切换内置词库版本：保留两套词库各自的计划，切到目标词库最近创建的计划（没有则进入计划设置页）。
-    func selectVocabLibrary(_ library: VocabLibrary) {
-        guard library != vocabLibrary else { return }
+    private func applySelectedVocabLibrary(_ library: VocabLibrary) {
         state.settings.vocabLibraryRaw = library == .standard ? nil : library.rawValue
         VocabStore.shared.selectLibrary(library)
-        let currentIsDeck: Bool = {
-            guard let raw = state.lastLevelRaw, raw.hasPrefix(Self.deckPrefix) else { return false }
-            return state.plans[raw] != nil
-        }()
-        if !currentIsDeck {
-            let candidates = state.plans.filter { entry in
-                !entry.key.hasPrefix(Self.deckPrefix) && Self.planKeyBelongs(entry.key, to: library)
-            }
-            if let next = candidates.max(by: { $0.value.config.createdAt < $1.value.config.createdAt }) {
-                state.lastLevelRaw = next.key
-                viewDay = min(max(1, next.value.currentDay), maxDay(next.value))
-            } else {
-                state.lastLevelRaw = nil
-                viewDay = 1
-            }
-            selectedTaskID = nil
-        }
-        saveNow()
     }
 
-    /// 切换内置语法库版本：保留两套语法库各自的计划，切到目标语法库最近创建的计划。
-    func selectGrammarLibrary(_ library: GrammarLibrary) {
-        guard library != grammarLibrary else { return }
+    private func applySelectedGrammarLibrary(_ library: GrammarLibrary) {
         state.settings.grammarLibraryRaw = library == .standard ? nil : library.rawValue
         GrammarStore.shared.selectLibrary(library)
-        let plans = state.grammarPlans ?? [:]
-        let candidates = plans.filter { entry in Self.grammarPlanBelongs(entry.key, to: library) }
-        if let next = candidates.max(by: { $0.value.config.createdAt < $1.value.config.createdAt }) {
-            state.grammarLastKeyRaw = next.key
-            grammarViewDay = min(max(1, next.value.currentDay), grammarMaxDay(next.value))
-        } else {
-            state.grammarLastKeyRaw = nil
-            grammarViewDay = 1
-        }
-        grammarSelectedTaskID = nil
-        saveNow()
     }
+
+    /// Align active library with current plan; drop removed custom-deck plans.
+    private func applyLibrarySettings() {
+        state.plans = state.plans.filter { !$0.key.hasPrefix(Self.deckPrefix) }
+        if let raw = state.lastLevelRaw, state.plans[raw] == nil {
+            state.lastLevelRaw = nil
+        }
+        if let raw = state.grammarLastKeyRaw, (state.grammarPlans ?? [:])[raw] == nil {
+            state.grammarLastKeyRaw = nil
+        }
+        if let raw = state.lastLevelRaw {
+            applySelectedVocabLibrary(Self.library(forPlanKey: raw))
+        } else {
+            VocabStore.shared.selectLibrary(vocabLibrary)
+        }
+        if let raw = state.grammarLastKeyRaw {
+            applySelectedGrammarLibrary(Self.grammarLibrary(forPlanKey: raw))
+        } else {
+            GrammarStore.shared.selectLibrary(grammarLibrary)
+        }
+    }
+
 
     // MARK: Plan access
 
     var activeLevel: JLPTLevel? {
-        guard let raw = state.lastLevelRaw, let parsed = Self.parseLevelPlanKey(raw) else { return nil }
-        return parsed.library == vocabLibrary ? parsed.level : nil
-    }
-
-    var activeDeckID: String? {
-        guard let raw = state.lastLevelRaw, raw.hasPrefix(Self.deckPrefix) else { return nil }
-        let id = String(raw.dropFirst(Self.deckPrefix.count))
-        return state.customDecks.contains(where: { $0.id == id }) ? id : nil
-    }
-
-    var activeDeck: CustomDeck? {
-        activeDeckID.flatMap { id in state.customDecks.first(where: { $0.id == id }) }
+        guard let key = activePlanKey, let parsed = Self.parseLevelPlanKey(key) else { return nil }
+        return parsed.level
     }
 
     var activeCollectionID: String? {
-        guard let raw = state.lastLevelRaw else { return nil }
-        let prefix = vocabLibrary.planKeyPrefix + Self.collectionPrefix
-        guard raw.hasPrefix(prefix) else { return nil }
-        let id = String(raw.dropFirst(prefix.count))
-        return VocabStore.shared.collection(id: id) != nil ? id : nil
+        guard let key = activePlanKey else { return nil }
+        let library = Self.library(forPlanKey: key)
+        let prefix = library.planKeyPrefix + Self.collectionPrefix
+        guard key.hasPrefix(prefix) else { return nil }
+        let id = String(key.dropFirst(prefix.count))
+        return VocabStore.shared.collection(id: id, library: library) != nil ? id : nil
     }
 
     var activeCollection: VocabCollection? {
-        activeCollectionID.flatMap { VocabStore.shared.collection(id: $0) }
+        guard let id = activeCollectionID, let key = activePlanKey else { return nil }
+        return VocabStore.shared.collection(id: id, library: Self.library(forPlanKey: key))
     }
 
     var activeTitle: String {
         if let collection = activeCollection { return collection.name }
-        if let deck = activeDeck { return deck.name }
         return activeLevel?.title ?? "—"
     }
 
-    var activePlanKey: String? {
-        if let collectionID = activeCollectionID {
-            return Self.collectionPlanKey(collectionID: collectionID, library: vocabLibrary)
+    /// 当前计划来源说明，如「标准词库 · 精选合集」「扩展词库 · 词书」「扩展词库 · JLPT 分级」。
+    var activeSourceNote: String {
+        guard let p = plan else { return "" }
+        return sourceNote(for: p.config)
+    }
+
+    func sourceNote(for config: PlanConfig) -> String {
+        let library = config.library
+        if let collectionID = config.collectionID,
+           let collection = VocabStore.shared.collection(id: collectionID, library: library) {
+            let kind = collection.id.hasPrefix("book:") ? "扩展词书" : (library == .standard ? "精选合集" : "词书")
+            return "\(library.title) · \(kind)"
         }
-        if let deckID = activeDeckID { return Self.deckPrefix + deckID }
-        if let level = activeLevel { return Self.levelPlanKey(level: level, library: vocabLibrary) }
-        return nil
+        return "\(library.title) · JLPT 分级"
+    }
+
+    var activePlanKey: String? {
+        guard let raw = state.lastLevelRaw, state.plans[raw] != nil else { return nil }
+        return raw
     }
 
     var plan: PlanProgress? {
@@ -538,14 +557,14 @@ final class AppStore: ObservableObject {
         return state.plans[key]
     }
 
-    func plan(for level: JLPTLevel) -> PlanProgress? {
-        state.plans[Self.levelPlanKey(level: level, library: vocabLibrary)]
+    func plan(for level: JLPTLevel, library: VocabLibrary? = nil) -> PlanProgress? {
+        let lib = library ?? vocabLibrary
+        return state.plans[Self.levelPlanKey(level: level, library: lib)]
     }
 
-    func plan(forDeck deckID: String) -> PlanProgress? { state.plans[Self.deckPrefix + deckID] }
-
-    func plan(forCollection collectionID: String) -> PlanProgress? {
-        state.plans[Self.collectionPlanKey(collectionID: collectionID, library: vocabLibrary)]
+    func plan(forCollection collectionID: String, library: VocabLibrary? = nil) -> PlanProgress? {
+        let lib = library ?? vocabLibrary
+        return state.plans[Self.collectionPlanKey(collectionID: collectionID, library: lib)]
     }
 
     func planKey(for config: PlanConfig) -> String {
@@ -553,26 +572,22 @@ final class AppStore: ObservableObject {
         if let collectionID = config.collectionID {
             return Self.collectionPlanKey(collectionID: collectionID, library: library)
         }
-        if let deckID = config.customDeckID { return Self.deckPrefix + deckID }
         return Self.levelPlanKey(level: config.level, library: library)
     }
 
     func planTitle(for config: PlanConfig) -> String {
         if let collectionID = config.collectionID,
-           let collection = VocabStore.shared.collection(id: collectionID) {
+           let collection = VocabStore.shared.collection(id: collectionID, library: config.library) {
             return collection.name
-        }
-        if let deckID = config.customDeckID,
-           let deck = state.customDecks.first(where: { $0.id == deckID }) {
-            return deck.name
         }
         return config.level.title
     }
 
-    /// 计划库中的单词计划条目（JLPT / 精选合集 / 自定义词单），切换不会删除其他计划。
+    /// 计划库中的单词计划条目：跨标准 / 扩展两套词库与全部词书合集。切换不会删除其他计划。
     struct WordPlanEntry: Identifiable {
         let key: String
         let title: String
+        let subtitle: String
         let plan: PlanProgress
         let order: Int
         var id: String { key }
@@ -581,51 +596,49 @@ final class AppStore: ObservableObject {
 
     func wordPlanEntries() -> [WordPlanEntry] {
         var entries: [WordPlanEntry] = []
-        let library = vocabLibrary
-        let levels = library.levels
-        for (idx, level) in levels.enumerated() {
-            let key = Self.levelPlanKey(level: level, library: library)
-            if let p = state.plans[key] {
-                entries.append(WordPlanEntry(key: key, title: level.title, plan: p, order: idx))
+        for (libIndex, library) in VocabLibrary.allCases.enumerated() {
+            let base = libIndex * 1000
+            for (idx, level) in library.levels.enumerated() {
+                let key = Self.levelPlanKey(level: level, library: library)
+                if let p = state.plans[key] {
+                    let subtitle = level == .unleveled
+                        ? "\(library.title) · 其他词汇"
+                        : "\(library.title) · JLPT 分级"
+                    entries.append(WordPlanEntry(key: key, title: level.title, subtitle: subtitle, plan: p, order: base + idx))
+                }
             }
-        }
-        for (idx, collection) in VocabStore.shared.collections.enumerated() {
-            let key = Self.collectionPlanKey(collectionID: collection.id, library: library)
-            if let p = state.plans[key] {
-                entries.append(WordPlanEntry(key: key, title: collection.name, plan: p, order: 100 + idx))
-            }
-        }
-        for (idx, deck) in state.customDecks.enumerated() {
-            let key = Self.deckPrefix + deck.id
-            if let p = state.plans[key] {
-                entries.append(WordPlanEntry(key: key, title: deck.name, plan: p, order: 200 + idx))
+            for (idx, collection) in VocabStore.shared.collections(for: library).enumerated() {
+                let key = Self.collectionPlanKey(collectionID: collection.id, library: library)
+                if let p = state.plans[key] {
+                    let kind = collection.id.hasPrefix("book:") ? "扩展词书" : (library == .standard ? "精选合集" : "词书")
+                    let subtitle = "\(library.title) · \(kind)"
+                    entries.append(WordPlanEntry(key: key, title: collection.name, subtitle: subtitle, plan: p, order: base + 100 + idx))
+                }
             }
         }
         return entries.sorted { $0.order < $1.order }
     }
 
-    /// 切换单词计划（保留所有计划的原有数据）。目标计划不存在时返回 false。
+    /// 切换单词计划（保留所有计划的原有数据），并同步浏览词库为该计划所属库。目标计划不存在时返回 false。
     @discardableResult
     func switchWordPlan(key: String) -> Bool {
         guard let p = state.plans[key] else { return false }
         state.lastLevelRaw = key
+        applySelectedVocabLibrary(Self.library(forPlanKey: key))
         viewDay = min(max(1, p.currentDay), maxDay(p))
         selectedTaskID = nil
         saveNow()
         return true
     }
 
-    /// 删除计划库中的指定单词计划；删除当前计划时自动切到最近创建的其他计划。
+    /// 删除计划库中的指定单词计划；删除当前计划时自动切到最近创建的其他计划（可跨库）。
     func deleteWordPlan(key: String) {
         guard state.plans[key] != nil else { return }
         state.plans.removeValue(forKey: key)
         if state.lastLevelRaw == key {
-            let library = vocabLibrary
-            let candidates = state.plans.filter { entry in
-                entry.key.hasPrefix(Self.deckPrefix) || Self.planKeyBelongs(entry.key, to: library)
-            }
-            if let next = candidates.max(by: { $0.value.config.createdAt < $1.value.config.createdAt }) {
+            if let next = state.plans.max(by: { $0.value.config.createdAt < $1.value.config.createdAt }) {
                 state.lastLevelRaw = next.key
+                applySelectedVocabLibrary(Self.library(forPlanKey: next.key))
                 viewDay = min(max(1, next.value.currentDay), maxDay(next.value))
             } else {
                 state.lastLevelRaw = nil
@@ -658,12 +671,6 @@ final class AppStore: ObservableObject {
         if id.hasPrefix("c-") {
             guard let c = state.customWords.first(where: { $0.id == id }) else { return nil }
             return VocabWord(id: c.id, w: c.w, k: c.k, m: c.m, l: "custom")
-        }
-        if id.hasPrefix("d-") {
-            for deck in state.customDecks {
-                if let w = deck.words.first(where: { $0.id == id }) { return w }
-            }
-            return nil
         }
         return VocabStore.shared.wordInAnyLibrary(id)
     }
@@ -747,57 +754,70 @@ final class AppStore: ObservableObject {
     // MARK: Creating plans
 
     @discardableResult
-    func startPlan(level: JLPTLevel, totalLists: Int, sequential: Bool, reviewOffsets: [Int]? = nil) -> Bool {
-        makePlan(
-            words: VocabStore.shared.words(for: level),
-            level: level,
-            totalLists: totalLists,
-            sequential: sequential,
-            customDeckID: nil,
-            reviewOffsets: reviewOffsets,
-            library: vocabLibrary
-        )
-    }
-
-    @discardableResult
-    func startCustomDeckPlan(deckID: String, totalLists: Int = 10, sequential: Bool = false, reviewOffsets: [Int]? = nil) -> Bool {
-        guard let deck = state.customDecks.first(where: { $0.id == deckID }) else { return false }
+    func startPlan(level: JLPTLevel, totalLists: Int, sequential: Bool, reviewOffsets: [Int]? = nil, library: VocabLibrary? = nil) -> Bool {
+        let lib = library ?? vocabLibrary
         return makePlan(
-            words: deck.words,
-            level: .n5,
+            words: VocabStore.shared.words(for: level, library: lib),
+            level: level,
+            collectionID: nil,
             totalLists: totalLists,
             sequential: sequential,
-            customDeckID: deckID,
-            reviewOffsets: reviewOffsets
+            reviewOffsets: reviewOffsets,
+            library: lib
         )
     }
 
-    /// 用词汇精选合集创建（或重开）单词计划；其他计划原样保留。
+    /// 用词书 / 精选合集创建（或重开）单词计划；其他计划原样保留。
     @discardableResult
-    func startCollectionPlan(collectionID: String, totalLists: Int = 15, sequential: Bool = false, reviewOffsets: [Int]? = nil) -> Bool {
-        guard let collection = VocabStore.shared.collection(id: collectionID) else { return false }
-        let words = VocabStore.shared.words(in: collection)
+    func startCollectionPlan(collectionID: String, totalLists: Int = 15, sequential: Bool = false, reviewOffsets: [Int]? = nil, library: VocabLibrary? = nil) -> Bool {
+        let lib = library ?? vocabLibrary
+        guard let collection = VocabStore.shared.collection(id: collectionID, library: lib) else { return false }
+        let words = VocabStore.shared.words(in: collection, library: lib)
         return makePlan(
             words: words,
             level: .n5,
+            collectionID: collectionID,
             totalLists: totalLists,
             sequential: sequential,
-            customDeckID: nil,
-            collectionID: collectionID,
             reviewOffsets: reviewOffsets,
-            library: vocabLibrary
+            library: lib
         )
+    }
+
+    /// 从统一来源选项创建计划：自动切换到该来源所属词库，并进入对应学习模式。
+    @discardableResult
+    func startPlan(from source: PlanSourceOption, totalLists: Int, sequential: Bool, reviewOffsets: [Int]?) -> Bool {
+        switch source.subject {
+        case .words:
+            state.settings.studyModeRaw = StudyMode.words.rawValue
+            let lib = VocabLibrary(rawValue: source.libraryRaw) ?? .standard
+            switch source.kind {
+            case .level(let raw):
+                guard let level = JLPTLevel(rawValue: raw) else { return false }
+                return startPlan(level: level, totalLists: totalLists, sequential: sequential, reviewOffsets: reviewOffsets, library: lib)
+            case .collection(let id):
+                return startCollectionPlan(collectionID: id, totalLists: totalLists, sequential: sequential, reviewOffsets: reviewOffsets, library: lib)
+            }
+        case .grammar:
+            state.settings.studyModeRaw = StudyMode.grammar.rawValue
+            let lib = GrammarLibrary(rawValue: source.libraryRaw) ?? .standard
+            switch source.kind {
+            case .level(let level):
+                return startGrammarPlan(level: level, totalLists: totalLists, sequential: sequential, reviewOffsets: reviewOffsets, library: lib)
+            case .collection(let id):
+                return startGrammarCollectionPlan(collectionID: id, totalLists: totalLists, sequential: sequential, reviewOffsets: reviewOffsets, library: lib)
+            }
+        }
     }
 
     private func makePlan(
         words all: [VocabWord],
         level: JLPTLevel,
+        collectionID: String? = nil,
         totalLists: Int,
         sequential: Bool,
-        customDeckID: String?,
-        collectionID: String? = nil,
         reviewOffsets: [Int]?,
-        library: VocabLibrary? = nil
+        library: VocabLibrary
     ) -> Bool {
         guard !all.isEmpty else { return false }
         let now = Date()
@@ -819,7 +839,6 @@ final class AppStore: ObservableObject {
             i = j
         }
         var config = PlanConfig(level: level, totalLists: n, sequential: sequential, seed: seed, createdAt: now)
-        config.customDeckID = customDeckID
         config.collectionID = collectionID
         config.libraryRaw = library == .extended ? VocabLibrary.extended.rawValue : nil
         if let reviewOffsets, !reviewOffsets.isEmpty {
@@ -837,6 +856,7 @@ final class AppStore: ObservableObject {
         let key = planKey(for: config)
         state.plans[key] = p
         state.lastLevelRaw = key
+        applySelectedVocabLibrary(library)
         viewDay = 1
         selectedTaskID = nil
         saveNow()
@@ -847,24 +867,6 @@ final class AppStore: ObservableObject {
         let key = Self.levelPlanKey(level: level, library: vocabLibrary)
         if state.plans[key] != nil {
             _ = switchWordPlan(key: key)
-        } else {
-            state.lastLevelRaw = key
-            viewDay = 1
-            selectedTaskID = nil
-            saveNow()
-        }
-    }
-
-    func switchDeck(_ deckID: String) {
-        guard state.customDecks.contains(where: { $0.id == deckID }) else { return }
-        let key = Self.deckPrefix + deckID
-        if state.plans[key] != nil {
-            _ = switchWordPlan(key: key)
-        } else {
-            state.lastLevelRaw = key
-            viewDay = 1
-            selectedTaskID = nil
-            saveNow()
         }
     }
 
@@ -873,92 +875,39 @@ final class AppStore: ObservableObject {
         let key = Self.collectionPlanKey(collectionID: collectionID, library: vocabLibrary)
         if state.plans[key] != nil {
             _ = switchWordPlan(key: key)
-        } else {
-            state.lastLevelRaw = key
-            viewDay = 1
-            selectedTaskID = nil
-            saveNow()
         }
-    }
-
-    /// 选中自定义词单但不创建计划，关闭设置后进入计划设置页。
-    func prepareDeck(_ deckID: String) {
-        guard state.customDecks.contains(where: { $0.id == deckID }) else { return }
-        state.lastLevelRaw = Self.deckPrefix + deckID
-        viewDay = 1
-        selectedTaskID = nil
-        saveNow()
-    }
-
-    func customDeckWords(forDeck deckID: String) -> [VocabWord] {
-        state.customDecks.first(where: { $0.id == deckID })?.words ?? []
-    }
-
-    @discardableResult
-    func addCustomDeck(name: String, rows: [(w: String, k: String, m: String)]) -> CustomDeck? {
-        let cleaned: [(w: String, k: String, m: String)] = rows.compactMap { row in
-            let w = row.w.trimmingCharacters(in: .whitespacesAndNewlines)
-            let k = row.k.trimmingCharacters(in: .whitespacesAndNewlines)
-            let m = row.m.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !w.isEmpty, !m.isEmpty else { return nil }
-            return (w, k.isEmpty ? w : k, m)
-        }
-        guard !cleaned.isEmpty else { return nil }
-        let deckID = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
-        let words = cleaned.enumerated().map { index, row in
-            VocabWord(id: "d-\(deckID)-\(index)", w: row.w, k: row.k, m: row.m, l: "custom")
-        }
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let deck = CustomDeck(id: deckID, name: title.isEmpty ? "自定义词单" : title, createdAt: Date(), words: words)
-        state.customDecks.append(deck)
-        scheduleSave()
-        return deck
-    }
-
-    func deleteCustomDeck(_ deckID: String) {
-        state.customDecks.removeAll { $0.id == deckID }
-        state.plans.removeValue(forKey: Self.deckPrefix + deckID)
-        if state.lastLevelRaw == Self.deckPrefix + deckID {
-            state.lastLevelRaw = nil
-            viewDay = 1
-            selectedTaskID = nil
-        }
-        saveNow()
     }
 
     func restartCurrentPlan() {
         guard let p = plan else { return }
+        let lib = p.config.library
         if let collectionID = p.config.collectionID {
             startCollectionPlan(
                 collectionID: collectionID,
                 totalLists: p.config.totalLists,
                 sequential: p.config.sequential,
-                reviewOffsets: p.config.customReviewOffsets
-            )
-        } else if let deckID = p.config.customDeckID {
-            startCustomDeckPlan(
-                deckID: deckID,
-                totalLists: p.config.totalLists,
-                sequential: p.config.sequential,
-                reviewOffsets: p.config.customReviewOffsets
+                reviewOffsets: p.config.customReviewOffsets,
+                library: lib
             )
         } else {
             startPlan(
                 level: p.config.level,
                 totalLists: p.config.totalLists,
                 sequential: p.config.sequential,
-                reviewOffsets: p.config.customReviewOffsets
+                reviewOffsets: p.config.customReviewOffsets,
+                library: lib
             )
         }
     }
 
-    /// 清除当前单词计划；若计划库中还有其他计划则自动切换过去，不删除其他计划。
+    /// 清除当前单词计划；若计划库中还有其他计划（可跨库）则自动切换过去。
     func clearCurrentPlan() {
         guard let p = plan else { return }
         let key = planKey(for: p.config)
         state.plans.removeValue(forKey: key)
         if let next = state.plans.max(by: { $0.value.config.createdAt < $1.value.config.createdAt }) {
             state.lastLevelRaw = next.key
+            applySelectedVocabLibrary(Self.library(forPlanKey: next.key))
             viewDay = min(max(1, next.value.currentDay), maxDay(next.value))
         } else {
             state.lastLevelRaw = nil
@@ -968,7 +917,32 @@ final class AppStore: ObservableObject {
         saveNow()
     }
 
-    /// 清除单词掌握与生词本记录（含手动添加的生词），保留学习计划与打卡。
+    /// 清除单词掌握记录（各计划中标记为已掌握的词单列表），保留生词本、不熟程度与计划进度。
+    func clearMasteredWords() {
+        var changed = false
+        for key in state.plans.keys {
+            guard var p = state.plans[key], !p.known.isEmpty else { continue }
+            p.known = [:]
+            state.plans[key] = p
+            changed = true
+        }
+        if changed { scheduleSave() }
+    }
+
+    /// 清空生词本：取消全部星标、恢复被改写释义并删除手动添加的单词；保留已掌握记录与不熟程度。
+    func clearWordbook() {
+        var states = state.wordStates
+        for (id, var s) in states {
+            guard s.starredAt != nil || s.meaningOverride != nil else { continue }
+            s.starredAt = nil
+            s.meaningOverride = nil
+            states[id] = s
+        }
+        state.wordStates = states
+        state.customWords = []
+        scheduleSave()
+    }
+
     func clearWordRecords() {
         state.wordStates = [:]
         state.customWords = []
@@ -1453,6 +1427,28 @@ final class AppStore: ObservableObject {
         scheduleSave()
     }
 
+    /// 只清除语法掌握记录，保留语法本与不熟次数。
+    func clearMasteredGrammar() {
+        guard var map = state.grammarStates else { return }
+        for (id, var s) in map where s.mastered {
+            s.mastered = false
+            map[id] = s
+        }
+        state.grammarStates = map
+        scheduleSave()
+    }
+
+    /// 只清空语法本（取消全部语法星标），保留掌握记录与不熟次数。
+    func clearGrammarBook() {
+        guard var map = state.grammarStates else { return }
+        for (id, var s) in map where s.starred {
+            s.starred = false
+            map[id] = s
+        }
+        state.grammarStates = map
+        scheduleSave()
+    }
+
     // MARK: Grammar plan (forgetting curve: day 1 learn + reviews at +1/+2/+4/+7/+15)
 
     static func grammarPlanKey(for config: GrammarPlanConfig) -> String {
@@ -1472,21 +1468,17 @@ final class AppStore: ObservableObject {
 
     var grammarActiveKey: String? {
         let plans = grammarPlans
-        let library = grammarLibrary
-        if let raw = state.grammarLastKeyRaw, plans[raw] != nil, Self.grammarPlanBelongs(raw, to: library) {
+        if let raw = state.grammarLastKeyRaw, plans[raw] != nil {
             return raw
         }
-        return plans
-            .filter { entry in Self.grammarPlanBelongs(entry.key, to: library) }
-            .max { $0.value.config.createdAt < $1.value.config.createdAt }?.key
+        return plans.max { $0.value.config.createdAt < $1.value.config.createdAt }?.key
     }
 
-    /// 当前激活的语法计划对应的 JLPT 级别（合集计划或未分级返回 nil）。
+    /// 当前激活的语法计划对应的 JLPT 级别（合集计划或无级别返回 nil）；键可跨标准 / 扩展库。
     var grammarActiveLevel: String? {
         guard let key = grammarActiveKey else { return nil }
-        let prefix = grammarLibrary.planKeyPrefix
-        guard key.hasPrefix(prefix) else { return nil }
-        let rest = String(key.dropFirst(prefix.count))
+        let prefix = Self.extendedPrefix
+        let rest = key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : key
         if rest.hasPrefix(Self.collectionPrefix) { return nil }
         return GrammarStore.shared.levels.contains(rest) ? rest : nil
     }
@@ -1498,40 +1490,66 @@ final class AppStore: ObservableObject {
 
     func grammarPlan(forKey key: String) -> GrammarPlanProgress? { state.grammarPlans?[key] }
 
-    func grammarPlan(forCollection collectionID: String) -> GrammarPlanProgress? {
-        grammarPlan(forKey: grammarCollectionKey(collectionID))
+    func grammarPlan(forCollection collectionID: String, library: GrammarLibrary? = nil) -> GrammarPlanProgress? {
+        let lib = library ?? grammarLibrary
+        return grammarPlan(forKey: Self.grammarCollectionPlanKey(collectionID: collectionID, library: lib))
     }
 
     func grammarPlanTitle(for config: GrammarPlanConfig) -> String {
+        let lib = GrammarLibrary(rawValue: config.libraryRaw ?? "") ?? .standard
         if let collectionID = config.collectionID,
-           let collection = GrammarStore.shared.collection(id: collectionID) {
+           let collection = GrammarStore.shared.collection(id: collectionID, library: lib) {
             return collection.name
         }
-        return "语法 \(config.level)"
+        return config.level == GrammarStore.unleveledTag ? "其他语法" : "语法 \(config.level)"
+    }
+
+    /// 当前语法计划来源说明。
+    var grammarActiveSourceNote: String {
+        guard let p = grammarPlan else { return "" }
+        return grammarSourceNote(for: p.config)
+    }
+
+    func grammarSourceNote(for config: GrammarPlanConfig) -> String {
+        let lib = GrammarLibrary(rawValue: config.libraryRaw ?? "") ?? .standard
+        if let collectionID = config.collectionID,
+           let collection = GrammarStore.shared.collection(id: collectionID, library: lib) {
+            let kind = collection.id.hasPrefix("book:") ? "扩展词书" : (lib == .standard ? "精选合集" : "词书")
+            return "\(lib.title) · \(kind)"
+        }
+        return "\(lib.title) · JLPT 分级"
     }
 
     struct GrammarPlanEntry: Identifiable {
         let key: String
         let title: String
+        let subtitle: String
         let plan: GrammarPlanProgress
         let order: Int
         var id: String { key }
         var pointCount: Int { plan.lists.reduce(0) { $0 + $1.count } }
     }
 
-    /// 计划库中的语法计划条目（JLPT / 精选合集），切换不会删除其他计划。
+    /// 计划库中的语法计划条目：跨标准 / 扩展两套语法库与全部词书合集。
     func grammarPlanEntries() -> [GrammarPlanEntry] {
         var entries: [GrammarPlanEntry] = []
-        for (idx, level) in GrammarStore.shared.levels.enumerated() {
-            let key = grammarLevelKey(level)
-            if let p = grammarPlans[key] {
-                entries.append(GrammarPlanEntry(key: key, title: "语法 \(level)", plan: p, order: idx))
+        for (libIndex, library) in GrammarLibrary.allCases.enumerated() {
+            let base = libIndex * 1000
+            for (idx, level) in library.levels.enumerated() {
+                let key = library.planKeyPrefix + level
+                if let p = grammarPlans[key] {
+                    let title = level == GrammarStore.unleveledTag ? "其他语法" : "语法 \(level)"
+                    let subtitle = "\(library.title) · JLPT 分级"
+                    entries.append(GrammarPlanEntry(key: key, title: title, subtitle: subtitle, plan: p, order: base + idx))
+                }
             }
-        }
-        for (idx, collection) in GrammarStore.shared.collections.enumerated() {
-            let key = grammarCollectionKey(collection.id)
-            if let p = grammarPlans[key] {
-                entries.append(GrammarPlanEntry(key: key, title: collection.name, plan: p, order: 100 + idx))
+            for (idx, collection) in GrammarStore.shared.collections(for: library).enumerated() {
+                let key = Self.grammarCollectionPlanKey(collectionID: collection.id, library: library)
+                if let p = grammarPlans[key] {
+                    let kind = collection.id.hasPrefix("book:") ? "扩展词书" : (library == .standard ? "精选合集" : "词书")
+                    let subtitle = "\(library.title) · \(kind)"
+                    entries.append(GrammarPlanEntry(key: key, title: collection.name, subtitle: subtitle, plan: p, order: base + 100 + idx))
+                }
             }
         }
         return entries.sorted { $0.order < $1.order }
@@ -1547,17 +1565,22 @@ final class AppStore: ObservableObject {
     func switchGrammarPlan(key: String) {
         guard let p = grammarPlans[key] else { return }
         state.grammarLastKeyRaw = key
+        applySelectedGrammarLibrary(Self.grammarLibrary(forPlanKey: key))
         grammarViewDay = min(max(1, p.currentDay), grammarMaxDay(p))
         grammarSelectedTaskID = nil
         saveNow()
     }
 
-    /// 删除指定语法计划；删除当前计划时自动切到最近创建的其他计划，其他计划保留。
+    /// 删除指定语法计划；删除当前计划时自动切到最近创建的其他计划（可跨库）。
     func deleteGrammarPlan(key: String) {
         guard var dict = state.grammarPlans, dict[key] != nil else { return }
         dict.removeValue(forKey: key)
         state.grammarPlans = dict
         if state.grammarLastKeyRaw == key { state.grammarLastKeyRaw = nil }
+        if let next = dict.max(by: { $0.value.config.createdAt < $1.value.config.createdAt }) {
+            state.grammarLastKeyRaw = next.key
+            applySelectedGrammarLibrary(Self.grammarLibrary(forPlanKey: next.key))
+        }
         if let active = grammarPlan {
             grammarViewDay = min(max(1, active.currentDay), grammarMaxDay(active))
         } else {
@@ -1572,27 +1595,25 @@ final class AppStore: ObservableObject {
     }
 
     @discardableResult
-    func startGrammarPlan(level: String, totalLists: Int, sequential: Bool, reviewOffsets: [Int]? = nil) -> Bool {
-        makeGrammarPlan(
-            points: GrammarStore.shared.points(level: level),
+    func startGrammarPlan(level: String, totalLists: Int, sequential: Bool, reviewOffsets: [Int]? = nil, library: GrammarLibrary? = nil) -> Bool {
+        let lib = library ?? grammarLibrary
+        return makeGrammarPlan(
+            points: GrammarStore.shared.points(level: level, library: lib),
             level: level,
             collectionID: nil,
             totalLists: totalLists,
             sequential: sequential,
             reviewOffsets: reviewOffsets,
-            library: grammarLibrary
+            library: lib
         )
     }
 
-    /// 用语法精选合集创建（或重开）语法计划；其他计划原样保留。
+    /// 用语法合集 / 词书创建（或重开）语法计划；其他计划原样保留。
     @discardableResult
-    func startGrammarCollectionPlan(collectionID: String, totalLists: Int = 15, sequential: Bool = false, reviewOffsets: [Int]? = nil) -> Bool {
-        guard let collection = GrammarStore.shared.collection(id: collectionID) else { return false }
-        var seen = Set<String>()
-        let points = collection.ids.compactMap { id -> GrammarPoint? in
-            guard seen.insert(id).inserted else { return nil }
-            return GrammarStore.shared.point(id: id)
-        }
+    func startGrammarCollectionPlan(collectionID: String, totalLists: Int = 15, sequential: Bool = false, reviewOffsets: [Int]? = nil, library: GrammarLibrary? = nil) -> Bool {
+        let lib = library ?? grammarLibrary
+        guard let collection = GrammarStore.shared.collection(id: collectionID, library: lib) else { return false }
+        let points = GrammarStore.shared.points(ids: collection.ids, library: lib)
         return makeGrammarPlan(
             points: points,
             level: GrammarStore.allLevelTag,
@@ -1600,7 +1621,7 @@ final class AppStore: ObservableObject {
             totalLists: totalLists,
             sequential: sequential,
             reviewOffsets: reviewOffsets,
-            library: grammarLibrary
+            library: lib
         )
     }
 
@@ -1653,6 +1674,7 @@ final class AppStore: ObservableObject {
             shuffleSeed: seed &+ 0x517CC1B727220A95
         )
         storeGrammarPlan(plan, key: Self.grammarPlanKey(for: config))
+        applySelectedGrammarLibrary(library)
         grammarViewDay = 1
         grammarSelectedTaskID = nil
         saveNow()
@@ -1661,19 +1683,22 @@ final class AppStore: ObservableObject {
 
     func restartGrammarPlan() {
         guard let p = grammarPlan else { return }
+        let lib = GrammarLibrary(rawValue: p.config.libraryRaw ?? "") ?? .standard
         if let collectionID = p.config.collectionID {
             startGrammarCollectionPlan(
                 collectionID: collectionID,
                 totalLists: p.config.totalLists,
                 sequential: p.config.sequential,
-                reviewOffsets: p.config.customReviewOffsets
+                reviewOffsets: p.config.customReviewOffsets,
+                library: lib
             )
         } else {
             startGrammarPlan(
                 level: p.config.level,
                 totalLists: p.config.totalLists,
                 sequential: p.config.sequential,
-                reviewOffsets: p.config.customReviewOffsets
+                reviewOffsets: p.config.customReviewOffsets,
+                library: lib
             )
         }
     }

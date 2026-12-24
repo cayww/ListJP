@@ -73,13 +73,6 @@ final class SQLiteDatabase {
             day_key TEXT PRIMARY KEY,
             json TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS custom_decks (
-            id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            created_at REAL NOT NULL,
-            words_json TEXT NOT NULL,
-            sort_order INTEGER NOT NULL DEFAULT 0
-        );
         CREATE TABLE IF NOT EXISTS ai_explanations (
             kind TEXT NOT NULL,
             item_id TEXT NOT NULL,
@@ -189,19 +182,6 @@ final class SQLiteDatabase {
                     }
                 }
                 sqlite3_finalize(stmt)
-            }
-
-            if let stmt = prepare("SELECT id, name, created_at, words_json FROM custom_decks ORDER BY sort_order ASC") {
-                var decks: [CustomDeck] = []
-                while sqlite3_step(stmt) == SQLITE_ROW {
-                    let id = columnText(stmt, 0) ?? ""
-                    let name = columnText(stmt, 1) ?? ""
-                    let createdAt = columnDate(stmt, 2) ?? Date()
-                    let words = decodeJSON([VocabWord].self, from: columnText(stmt, 3)) ?? []
-                    decks.append(CustomDeck(id: id, name: name, createdAt: createdAt, words: words))
-                }
-                sqlite3_finalize(stmt)
-                state.customDecks = decks
             }
 
             if let stmt = prepare("SELECT kind, item_id, content, provider, model, created_at, updated_at FROM ai_explanations") {
@@ -335,21 +315,6 @@ final class SQLiteDatabase {
                     sqlite3_clear_bindings(stmt)
                     bindText(stmt, 1, key)
                     bindText(stmt, 2, encodeJSON(record) ?? "{}")
-                    sqlite3_step(stmt)
-                }
-                sqlite3_finalize(stmt)
-            }
-
-            exec("DELETE FROM custom_decks;")
-            if let stmt = prepare("INSERT INTO custom_decks (id, name, created_at, words_json, sort_order) VALUES (?, ?, ?, ?, ?)") {
-                for (index, deck) in state.customDecks.enumerated() {
-                    sqlite3_reset(stmt)
-                    sqlite3_clear_bindings(stmt)
-                    bindText(stmt, 1, deck.id)
-                    bindText(stmt, 2, deck.name)
-                    bindDate(stmt, 3, deck.createdAt)
-                    bindText(stmt, 4, encodeJSON(deck.words) ?? "[]")
-                    bindInt(stmt, 5, index)
                     sqlite3_step(stmt)
                 }
                 sqlite3_finalize(stmt)

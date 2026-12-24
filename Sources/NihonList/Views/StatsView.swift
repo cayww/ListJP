@@ -525,7 +525,7 @@ struct StatsView: View {
                 }
             }
             guard total > 0 else { return nil }
-            let label = lv == "未分级" ? lv : "JLPT \(lv)"
+            let label = lv == "未分级" ? "其他词汇" : "JLPT \(lv)"
             return (label, lv, QuizBucket(correct: correct, total: total))
         }
         let ranked = rows.filter { $0.bucket.total >= 3 }.sorted { $0.bucket.accuracy < $1.bucket.accuracy }

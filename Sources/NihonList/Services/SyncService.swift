@@ -347,7 +347,6 @@ final class SyncService: ObservableObject {
             let grammarPlanRecords = try decodeMap(.grammarPlans, GrammarPlanProgress.self)
             let studyRecords = try decodeMap(.studyLog, StudyDayRecord.self)
             let customWordRecords = try decodeMap(.customWords, CustomWord.self)
-            let customDeckRecords = try decodeMap(.customDecks, CustomDeck.self)
             let aiRecords = try decodeMap(.aiExplanations, AIExplanation.self)
             let wrongBookRecords = try decodeMap(.wrongBook, WrongBookEntry.self)
             let metaRecords = try decodeMap(.meta, String.self)
@@ -357,7 +356,7 @@ final class SyncService: ObservableObject {
             }
             let hadRemoteEntries = hasEntries(prefRecords) || hasEntries(wordRecords) || hasEntries(grammarRecords)
                 || hasEntries(wordPlanRecords) || hasEntries(grammarPlanRecords) || hasEntries(studyRecords)
-                || hasEntries(customWordRecords) || hasEntries(customDeckRecords) || hasEntries(aiRecords)
+                || hasEntries(customWordRecords) || hasEntries(aiRecords)
                 || hasEntries(wrongBookRecords) || hasEntries(metaRecords)
 
             let pref = try SyncMergeEngine.mergePreferences(local: state.settings, known: knownMeta.preferences, records: prefRecords, clock: clock)
@@ -371,13 +370,6 @@ final class SyncService: ObservableObject {
                 localItems: Dictionary(state.customWords.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
                 known: knownMeta.known(for: .customWords),
                 records: customWordRecords,
-                clock: clock
-            )
-            let customDecks = try SyncMergeEngine.mergeCollection(
-                domain: .customDecks,
-                localItems: Dictionary(state.customDecks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
-                known: knownMeta.known(for: .customDecks),
-                records: customDeckRecords,
                 clock: clock
             )
             let ai = try SyncMergeEngine.mergeCollection(domain: .aiExplanations, localItems: state.aiExplanations ?? [:], known: knownMeta.known(for: .aiExplanations), records: aiRecords, clock: clock)
@@ -403,9 +395,6 @@ final class SyncService: ObservableObject {
             newState.customWords = customWords.items.values.sorted {
                 $0.addedAt == $1.addedAt ? $0.id < $1.id : $0.addedAt < $1.addedAt
             }
-            newState.customDecks = customDecks.items.values.sorted {
-                $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt < $1.createdAt
-            }
             newState.aiExplanations = ai.items
             newState.wrongBook = wrongBook.items.values.sorted { $0.addedAt > $1.addedAt }
             newState.lastLevelRaw = meta.items["lastLevelRaw"]
@@ -413,7 +402,7 @@ final class SyncService: ObservableObject {
 
             let anyLocalEdits = pref.localEdits || words.localEdits || grammar.localEdits || wordPlans.localEdits
                 || grammarPlans.localEdits || study.localEdits || customWords.localEdits
-                || customDecks.localEdits || ai.localEdits || wrongBook.localEdits || meta.localEdits
+                || ai.localEdits || wrongBook.localEdits || meta.localEdits
             let anyApplied = newState != local
 
             var writes: [(SyncDomain, Data)] = []
@@ -429,7 +418,6 @@ final class SyncService: ObservableObject {
             try appendWrite(.grammarPlans, grammarPlans.payload, grammarPlans.needsPublish)
             try appendWrite(.studyLog, study.payload, study.needsPublish)
             try appendWrite(.customWords, customWords.payload, customWords.needsPublish)
-            try appendWrite(.customDecks, customDecks.payload, customDecks.needsPublish)
             try appendWrite(.aiExplanations, ai.payload, ai.needsPublish)
             try appendWrite(.wrongBook, wrongBook.payload, wrongBook.needsPublish)
             try appendWrite(.meta, meta.payload, meta.needsPublish)
@@ -459,7 +447,6 @@ final class SyncService: ObservableObject {
             newKnown.setKnown(grammarPlans.known, for: .grammarPlans)
             newKnown.setKnown(study.known, for: .studyLog)
             newKnown.setKnown(customWords.known, for: .customWords)
-            newKnown.setKnown(customDecks.known, for: .customDecks)
             newKnown.setKnown(ai.known, for: .aiExplanations)
             newKnown.setKnown(wrongBook.known, for: .wrongBook)
             newKnown.setKnown(meta.known, for: .meta)

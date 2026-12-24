@@ -66,7 +66,7 @@ struct MainStudyView: View {
     @ViewBuilder
     private var wordsPage: some View {
         if store.plan == nil {
-            WordSetupView()
+            NewPlanFlowView(subject: .words, showsCancel: false)
         } else {
             StudyView()
         }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 拼句题库条目（由 `grammar_spelling_bank.json` 加载；`id` 对应 grammar.json 的语法条目）。
+/// 拼句题库条目（由 `grammar_spelling_bank.json` 加载；`id` 对应 grammar.json / grammar_ext.json 的语法条目）。
 struct GrammarSpellingItem: Codable, Identifiable, Hashable {
     let id: String
     let level: String

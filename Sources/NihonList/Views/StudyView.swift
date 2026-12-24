@@ -12,7 +12,7 @@ struct StudyView: View {
     @State private var showSearch = false
     @State private var showStats = false
     @State private var showQuiz = false
-    @State private var showCollections = false
+    @State private var showPlanCenter = false
     @State private var showWordbook = false
     @State private var showWordSettings = false
     @State private var wordFilter: WordFilter = .all
@@ -75,16 +75,8 @@ struct StudyView: View {
         .sheet(isPresented: $showStats) { StatsView() }
         .sheet(isPresented: $showQuiz) { QuizView() }
         .sheet(isPresented: $showWordbook) { WordbookView() }
-        .sheet(isPresented: $showCollections) {
-            NavigationStack {
-                VocabCollectionsView(onPlanStarted: { showCollections = false })
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("完成") { showCollections = false }
-                        }
-                    }
-            }
-            .presentationDragIndicator(.visible)
+        .sheet(isPresented: $showPlanCenter) {
+            PlanCenterView(subject: .words)
         }
         .sheet(isPresented: $showWordSettings) {
             NavigationStack {
@@ -309,9 +301,9 @@ struct StudyView: View {
             Label("生词本", systemImage: "star")
         }
         Button {
-            showCollections = true
+            showPlanCenter = true
         } label: {
-            Label("精选合集", systemImage: "square.stack.3d.up")
+            Label("学习计划", systemImage: "list.bullet.rectangle")
         }
         Button {
             showWordSettings = true
@@ -397,7 +389,7 @@ struct StudyView: View {
                     HStack(spacing: 0) {
                         sidebarIcon("magnifyingglass") { showSearch = true }
                         sidebarIcon("calendar") { showPlan = true }
-                        sidebarIcon("square.stack.3d.up") { showCollections = true }
+                        sidebarIcon("list.bullet.rectangle") { showPlanCenter = true }
                     }
                 }
 
@@ -467,7 +459,7 @@ struct StudyView: View {
                     Button { showQuiz = true } label: { Label("强化测试", systemImage: "checkmark.circle") }
                     Button { showStats = true } label: { Label("学习统计", systemImage: "chart.bar") }
                     Button { showWordbook = true } label: { Label("生词本", systemImage: "star") }
-                    Button { showCollections = true } label: { Label("精选合集", systemImage: "square.stack.3d.up") }
+                    Button { showPlanCenter = true } label: { Label("学习计划", systemImage: "list.bullet.rectangle") }
                     Button { showWordSettings = true } label: { Label("单词设置", systemImage: "gearshape") }
                 }
             }

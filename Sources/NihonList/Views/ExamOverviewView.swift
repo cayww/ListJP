@@ -8,6 +8,7 @@ struct ExamOverviewView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject private var audioCache = ExamAudioCache.shared
     @ObservedObject private var progress = ExamProgressStore.shared
+    @State private var showClearRecordConfirm = false
 
     private var examDuration: TimeInterval { ExamStore.durationSeconds(tag: exam.tag) }
     private var hasAudio: Bool { ExamStore.shared.audio(for: exam) != nil }
@@ -41,6 +42,12 @@ struct ExamOverviewView: View {
                     }
                 }
             }
+        }
+        .alert("清除本套答题记录？", isPresented: $showClearRecordConfirm) {
+            Button("清除", role: .destructive) { progress.reset(examID: examID) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清空本套试卷的作答进度，不影响其他试卷、错题本与收藏本。")
         }
     }
 
@@ -87,7 +94,7 @@ struct ExamOverviewView: View {
                         .font(.system(size: 14))
                         .foregroundColor(.secondary)
                     Spacer(minLength: 0)
-                    Button("清除记录") { progress.reset(examID: examID) }
+                    Button("清除记录") { showClearRecordConfirm = true }
                         .font(.system(size: 14))
                         .foregroundColor(.secondary)
                         .buttonStyle(.plain)

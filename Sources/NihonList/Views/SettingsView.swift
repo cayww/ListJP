@@ -10,16 +10,8 @@ struct SettingsView: View {
         store.settings.dictionaries.filter { $0.enabled }.count
     }
 
-    /// 与「单词设置」对称：当前语法计划 + 显示模式。
-    private var grammarSummary: String {
-        let title: String
-        if let plan = store.grammarPlan {
-            title = store.grammarPlanTitle(for: plan.config)
-        } else {
-            let level = store.settings.grammarDefaultLevel
-            title = GrammarStore.shared.levels.contains(level) ? GrammarStore.levelTitle(level) : level
-        }
-        return "\(title) · \(store.settings.grammarDisplayMode.title)"
+    private var learningDataSummary: String {
+        "\(store.starredWords().count) 词 · \(store.wrongBookEntries().count) 题 · \(store.allNotes().count) 篇"
     }
 
     var body: some View {
@@ -33,7 +25,7 @@ struct SettingsView: View {
                             icon: "book.closed.fill",
                             color: .blue,
                             title: "单词设置",
-                            detail: "\(store.activeTitle) · \(store.settings.displayMode.title)"
+                            detail: store.settings.displayMode.title
                         )
                     }
                     NavigationLink {
@@ -43,7 +35,7 @@ struct SettingsView: View {
                             icon: "character.book.closed",
                             color: .green,
                             title: "语法设置",
-                            detail: grammarSummary
+                            detail: store.settings.grammarDisplayMode.title
                         )
                     }
                 }
@@ -95,6 +87,16 @@ struct SettingsView: View {
                             color: .pink,
                             title: "存储空间",
                             detail: StorageSettingsView.totalCachedText
+                        )
+                    }
+                    NavigationLink {
+                        LearningDataSettingsView()
+                    } label: {
+                        IconRow(
+                            icon: "books.vertical.fill",
+                            color: .orange,
+                            title: "学习数据",
+                            detail: learningDataSummary
                         )
                     }
                     NavigationLink {

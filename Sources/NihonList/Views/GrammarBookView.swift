@@ -6,6 +6,7 @@ struct GrammarBookView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var detailPoint: GrammarPoint?
+    @State private var pendingRemove: GrammarPoint?
 
     private var points: [GrammarPoint] { store.starredGrammarPoints() }
 
@@ -41,8 +42,7 @@ struct GrammarBookView: View {
                             .buttonStyle(.plain)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) {
-                                    store.toggleGrammarStarred(point.id)
-                                    ToolHaptic.tap()
+                                    pendingRemove = point
                                 } label: {
                                     Label("移出", systemImage: "star.slash")
                                 }
@@ -73,5 +73,23 @@ struct GrammarBookView: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .confirmationDialog(
+            "移出语法本？",
+            isPresented: Binding(
+                get: { pendingRemove != nil },
+                set: { if !$0 { pendingRemove = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingRemove
+        ) { point in
+            Button("移出", role: .destructive) {
+                store.toggleGrammarStarred(point.id)
+                ToolHaptic.tap()
+                pendingRemove = nil
+            }
+            Button("取消", role: .cancel) { pendingRemove = nil }
+        } message: { point in
+            Text("「\(point.pattern)」将从语法本移除。")
+        }
     }
 }

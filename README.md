@@ -35,7 +35,7 @@ In short, NihonList is a focused **JLPT vocabulary and grammar app** and a ready
 | **Grammar** | 1,335 points — connection rules, Chinese explanations, notes, highlighted example sentences, similar-pattern comparisons |
 | **Review schedules** | Standard 1/2/4/7/15 days · Compact 1/2/4/7 days · Fast 1/3/7 days |
 | **Practice modes** | Dictation, kana spelling, sentence-pattern building, reinforcement tests |
-| **Curated collections** | 5 Kotoba core vocabulary lists · 13 textbook and exam grammar lists |
+| **Books & collections** | Standard: 5 Kotoba core lists · 13 textbook and exam grammar lists · Extended: 74 vocabulary books + Green Book / White Book / Kaoyan / Gaokao books + 11 grammar books |
 | **AI explanations** | Optional — DeepSeek, Qwen, Kimi, Zhipu GLM, SiliconFlow, OpenAI, custom OpenAI-compatible endpoint |
 | **Data & privacy** | Local-first · optional iCloud Drive folder sync · no account · JSON export/import · daily automatic backup |
 | **Online dictionaries** | Youdao, Weblio (日中中日 / 国語辞典), Jisho, Takoboto, Bing, custom URL template |
@@ -79,7 +79,7 @@ In short, NihonList is a focused **JLPT vocabulary and grammar app** and a ready
 - Grammar rows follow the same interaction model: tapping reads the pattern aloud with the system Japanese TTS voice and increases the “unfamiliar” count (tap behavior can be set to left-only speech, right-only speech, or speech only, mirroring the vocabulary options); swipe right to master, swipe left to add to the grammar book, long-press for full details.
 - **Furigana & frequency** — every grammar example carries a generated kana reading shown under the sentence, and 8,759 words have a frequency rank (most common first) you can sort by.
 - **Grammar TTS** — tapping a grammar row reads its pattern aloud, and the grammar detail page can read the pattern and each example sentence with the system Japanese TTS voice (using your speech-rate setting); if the device has no Japanese voice available, nothing is played and the speaker buttons in details are hidden.
-- Save **multiple study plans** (JLPT levels, curated collections, custom decks) and switch between them without losing progress.
+- Save **multiple study plans** (standard / extended JLPT levels, books and curated collections) and switch between them without losing progress; the active library follows the selected plan automatically.
 
 ### Ebbinghaus-style review schedules
 - Three built-in forgetting-curve presets: **Standard** (1/2/4/7/15 days), **Compact** (1/2/4/7 days) and **Fast** (1/3/7 days).
@@ -94,9 +94,10 @@ In short, NihonList is a focused **JLPT vocabulary and grammar app** and a ready
 - **Reinforcement tests** — word → meaning, meaning → word, audio → meaning for vocabulary; pattern → meaning and meaning → pattern for grammar. Distractors are drawn from the same level first, so difficulty stays balanced. Wrong answers raise an item's “unfamiliar” count, correct answers lower it. After each answer you can open the word or grammar details, and wrong items in the result list are tappable too.
 - **Filters** — review all items, only unmastered, only mastered, or only the notebook / grammar book.
 
-### Built-in JLPT content and curated collections
-- Complete N5–N1 vocabulary and grammar databases ship inside the app — nothing to download or import before you start.
-- **Curated collections** (5 vocabulary lists from Kotoba, 13 grammar lists from textbooks and past exams) can each generate their own study plan.
+### Built-in libraries, books and collections
+- Complete N5–N1 vocabulary and grammar databases ship inside the app — nothing to download or import before you start; choose the curated **Standard** library or the broader **Extended** library (50,672 words / 3,319 grammar points).
+- The standard library includes 5 Kotoba vocabulary lists and 13 grammar collections; the extended library includes 74 vocabulary books and 11 grammar books, and regroups the 31,533 words / 2,483 grammar points formerly shown as “unleveled” into named sources (Green Book, White Book, Kaoyan, Gaokao, etc.).
+- Creating a plan goes through one flow: pick the library, pick a JLPT level or a book / collection, then set grouping, order and review intervals.
 - Full-database **search** across kanji, kana and meaning, grouped by JLPT level.
 
 ### Optional AI explanations
@@ -114,15 +115,14 @@ In short, NihonList is a focused **JLPT vocabulary and grammar app** and a ready
 - Dedicated **iPad split layout** with a 300 pt sidebar for the day, progress, tasks and tools.
 - Display modes (bilingual, Japanese only, Chinese only) let you hide meanings for self-testing.
 
-### Pronunciation, online dictionaries, and custom decks
+### Pronunciation and online dictionaries
 - **Human pronunciation** (NHK announcer recordings from the source deck) is downloaded on demand and cached per audio source; a one-tap “download all audio” option enables fully offline listening. Falls back to system TTS when no recording exists.
 - **Online dictionaries** open in an in-app browser: Youdao, Weblio 日中中日, Weblio 国語辞典, Jisho, Takoboto and Bing, plus custom URL templates.
-- **Custom decks** can be imported from CSV / TSV files and mixed into your plans.
 
 ## How it works
 
 1. Choose **Vocabulary** or **Grammar** (or enable both during onboarding).
-2. Pick a JLPT level, the number of lists, order (sequential or shuffled) and a review schedule.
+2. Pick a library (Standard / Extended) and a source (JLPT level, book or collection), then set the number of lists, order (sequential or shuffled) and a review schedule.
 3. Each day, open the app and work through the day's tasks — the new list plus any reviews due that day: tap to listen, swipe to mark unknown / mastered, long-press to look up.
 4. Review weak items with dictation, spelling, sentence building and reinforcement tests.
 5. Optionally add an AI provider key for generated explanations, and keep backups on.
@@ -175,7 +175,7 @@ No. NihonList is a native iOS/iPadOS app (iOS 17+). There is no Android, Windows
 Yes. On iPad, NihonList uses a wide-screen split layout with a sidebar for the current day, progress, tasks and tools, and a main pane for the list.
 
 ### Can I import my own word lists?
-Yes. Custom decks can be imported from CSV / TSV files, and they can be used alongside the built-in JLPT decks and curated collections.
+Custom CSV / TSV deck import has been removed. You can still add individual words to the notebook from search or manually in the notebook; study content comes from the standard / extended libraries, books and collections.
 
 ### Where is my learning data stored? Is it private?
 Learning data stays in the app's local container on your device (`Application Support/NihonList/state.sqlite`). Nothing is uploaded to a NihonList server — there is no server. Backups are JSON files that you export and import yourself. AI API keys are stored in the system Keychain.

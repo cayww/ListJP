@@ -68,7 +68,7 @@ enum JLPTLevel: String, Codable, CaseIterable, Identifiable {
         case .n3: return "JLPT N3"
         case .n2: return "JLPT N2"
         case .n1: return "JLPT N1"
-        case .unleveled: return "未分级"
+        case .unleveled: return "其他词汇"
         }
     }
 
@@ -79,7 +79,7 @@ enum JLPTLevel: String, Codable, CaseIterable, Identifiable {
         case .n3: return "中级 · 进阶词汇"
         case .n2: return "中高级 · 实用词汇"
         case .n1: return "高级 · 综合词汇"
-        case .unleveled: return "通用 · 未标注级别"
+        case .unleveled: return "绿宝书 / 白宝书等 · 未标 JLPT 级别"
         }
     }
 
@@ -98,7 +98,7 @@ enum VocabLibrary: String, CaseIterable, Identifiable {
     }
 
     var detail: String {
-        self == .standard ? "10,654 词 · N5–N1" : "50,672 词 · N5–N1 与未分级"
+        self == .standard ? "10,654 词 · N5–N1" : "50,672 词 · N5–N1 与扩展词书"
     }
 
     var vocabResource: String {
@@ -131,7 +131,7 @@ enum GrammarLibrary: String, CaseIterable, Identifiable {
     }
 
     var detail: String {
-        self == .standard ? "1,335 条 · N5–N1" : "3,319 条 · N5–N1 与未分级"
+        self == .standard ? "1,335 条 · N5–N1" : "3,319 条 · N5–N1 与扩展词书"
     }
 
     var grammarResource: String {
@@ -405,9 +405,7 @@ struct PlanConfig: Codable, Equatable {
     var createdAt: Date
     /// 可选：自定义复习间隔（相对初次记忆的天数），nil 使用默认 15/7/4/2/1。
     var customReviewOffsets: [Int]? = nil
-    /// 可选：自定义词单牌组 ID；为 nil 表示 JLPT 词库。
-    var customDeckID: String? = nil
-    /// 可选：词汇精选合集 ID；为 nil 表示非合集计划。
+    /// 可选：词书 / 精选合集 ID；为 nil 表示按 JLPT 级别划分。
     var collectionID: String? = nil
     /// 可选：内置词库版本（nil 表示标准词库，兼容旧数据）。
     var libraryRaw: String? = nil
@@ -457,14 +455,6 @@ struct StudyDayRecord: Codable, Equatable {
         learned > 0 || reviewed > 0 || quizTotal > 0
             || (grammarLearned ?? 0) > 0 || (grammarReviewed ?? 0) > 0
     }
-}
-
-/// 自定义词单（CSV/TSV 导入）。
-struct CustomDeck: Codable, Identifiable, Hashable {
-    var id: String
-    var name: String
-    var createdAt: Date
-    var words: [VocabWord]
 }
 
 /// AI 释义缓存类型：单词 / 语法 / 真题题目。
@@ -520,8 +510,7 @@ struct PersistedState: Codable, Equatable {
     var plans: [String: PlanProgress] = [:]
     var lastLevelRaw: String?
     var studyLog: [String: StudyDayRecord] = [:]
-    var customDecks: [CustomDeck] = []
-    /// 语法掌握 / 语法本状态，键为 grammar.json 的条目 id。
+    /// 语法掌握 / 语法本状态，键为 grammar.json 或 grammar_ext.json 的条目 id。
     var grammarStates: [String: GrammarState]? = nil
     /// 语法学习计划库，键为 `N5…N1` 或 `collection:<合集ID>`；切换计划不会删除其他计划。
     var grammarPlans: [String: GrammarPlanProgress]? = nil

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 全部语法浏览：按级别筛选 / 搜索、掌握与语法本筛选、精选合集。
+/// 全部语法浏览：按级别筛选 / 搜索、掌握与语法本筛选。
 struct GrammarLibraryView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -8,13 +8,11 @@ struct GrammarLibraryView: View {
     let startSearch: Bool
     let initialFilter: GrammarFilter
     let initialLevel: String?
-    var onPlanStarted: (() -> Void)? = nil
 
-    init(startSearch: Bool = false, initialFilter: GrammarFilter = .all, initialLevel: String? = nil, onPlanStarted: (() -> Void)? = nil) {
+    init(startSearch: Bool = false, initialFilter: GrammarFilter = .all, initialLevel: String? = nil) {
         self.startSearch = startSearch
         self.initialFilter = initialFilter
         self.initialLevel = initialLevel
-        self.onPlanStarted = onPlanStarted
         _selectedLevel = State(initialValue: initialLevel ?? GrammarLibraryView.allTag)
         _filter = State(initialValue: initialFilter)
     }
@@ -23,7 +21,6 @@ struct GrammarLibraryView: View {
     @State private var query = ""
     @State private var filter: GrammarFilter
     @State private var showSearch = false
-    @State private var showCollections = false
     @State private var detailPoint: GrammarPoint?
 
     static let allTag = GrammarStore.allLevelTag
@@ -133,20 +130,6 @@ struct GrammarLibraryView: View {
                 }
                 .presentationDragIndicator(.visible)
             }
-            .sheet(isPresented: $showCollections) {
-                NavigationStack {
-                    GrammarCollectionsView(onPlanStarted: {
-                        showCollections = false
-                        if let onPlanStarted { onPlanStarted() } else { dismiss() }
-                    })
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button("完成") { showCollections = false }
-                            }
-                        }
-                }
-                .presentationDragIndicator(.visible)
-            }
             .onAppear {
                 selectedLevel = initialLevel ?? store.settings.grammarDefaultLevel
                 filter = initialFilter
@@ -188,17 +171,6 @@ struct GrammarLibraryView: View {
                     .accessibilityLabel(showSearch ? "关闭搜索" : "搜索语法")
 
                     filterMenu
-
-                    Button {
-                        showCollections = true
-                    } label: {
-                        Image(systemName: "square.stack.3d.up")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundColor(.primary)
-                            .frame(width: 36, height: 38)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("精选合集")
                 }
             }
             if showSearch {
@@ -362,132 +334,5 @@ struct GrammarRow: View {
             }
         }
         .padding(.vertical, 2)
-    }
-}
-
-/// 精选合集列表（教材 / 考点专题）。
-struct GrammarCollectionsView: View {
-    var onPlanStarted: (() -> Void)? = nil
-    private let collections = GrammarStore.shared.collections
-
-    var body: some View {
-        List {
-            ForEach(collections) { collection in
-                NavigationLink {
-                    GrammarCollectionDetailView(collection: collection, onPlanStarted: onPlanStarted)
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(collection.name)
-                            .font(.system(size: 16))
-                        Text("\(collection.ids.count) 条语法")
-                            .font(.system(size: 14))
-                            .foregroundColor(.secondary)
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-        }
-        .navigationTitle("精选合集")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/// 单个合集内的语法列表。
-struct GrammarCollectionDetailView: View {
-    @EnvironmentObject var store: AppStore
-    let collection: GrammarCollection
-    var onPlanStarted: (() -> Void)? = nil
-
-    @State private var showPlanSetup = false
-
-    private var points: [GrammarPoint] {
-        var seen = Set<String>()
-        return collection.ids.compactMap { id -> GrammarPoint? in
-            guard seen.insert(id).inserted else { return nil }
-            return GrammarStore.shared.point(id: id)
-        }
-    }
-
-    private var plan: GrammarPlanProgress? { store.grammarPlan(forCollection: collection.id) }
-
-    private var isActivePlan: Bool {
-        plan != nil && store.grammarActiveKey == store.grammarCollectionKey(collection.id)
-    }
-
-    private var studyTitle: String {
-        guard let plan else { return "用这个合集记语法" }
-        return isActivePlan ? "当前语法计划 · 第 \(plan.currentDay) 天" : "继续记语法 · 第 \(plan.currentDay) 天"
-    }
-
-    var body: some View {
-        List {
-            Section {
-                Button {
-                    studyAction()
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: plan == nil ? "character.book.closed" : "character.book.closed.fill")
-                            .font(.system(size: 17))
-                            .foregroundColor(.brandAccent)
-                        Text(studyTitle)
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundColor(.primary)
-                        Spacer(minLength: 6)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color.secondary.opacity(0.5))
-                    }
-                    .padding(.vertical, 3)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            if !collection.note.isEmpty {
-                Section {
-                    Text(collection.note)
-                        .font(.system(size: 14))
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Section("\(points.count) 条语法") {
-                ForEach(points) { point in
-                    NavigationLink {
-                        GrammarDetailView(point: point)
-                    } label: {
-                        GrammarRow(point: point, showsLevel: true)
-                    }
-                }
-            }
-        }
-        .navigationTitle(collection.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showPlanSetup) {
-            CollectionPlanSetupSheet(
-                kind: .grammar,
-                collectionName: collection.name,
-                total: points.count
-            ) { listCount, sequential, preset in
-                store.updateSettings { $0.studyModeRaw = StudyMode.grammar.rawValue }
-                _ = store.startGrammarCollectionPlan(
-                    collectionID: collection.id,
-                    totalLists: listCount,
-                    sequential: sequential,
-                    reviewOffsets: preset.offsets
-                )
-                onPlanStarted?()
-            }
-        }
-    }
-
-    private func studyAction() {
-        if plan != nil {
-            let key = store.grammarCollectionKey(collection.id)
-            store.updateSettings { $0.studyModeRaw = StudyMode.grammar.rawValue }
-            store.switchGrammarPlan(key: key)
-            onPlanStarted?()
-        } else {
-            showPlanSetup = true
-        }
     }
 }

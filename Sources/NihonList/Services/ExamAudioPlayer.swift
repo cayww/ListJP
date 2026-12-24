@@ -14,8 +14,13 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var timer: Timer?
 
+    /// 所有存活的播放器实例（弱引用）。任一实例开始播放时暂停其余实例，
+    /// 保证试卷「总语音」与「逐题片段」不会叠加播放。
+    private static let instances = NSHashTable<ExamAudioPlayer>.weakObjects()
+
     override init() {
         super.init()
+        Self.instances.add(self)
     }
 
     /// 载入某个考试的本地音频；同一考试重复调用不重置进度。
@@ -52,6 +57,10 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func play() {
         guard let player else { return }
+        // 互斥：暂停其他正在播放的试卷音频（总语音 / 逐题片段 / 不同题型播放器）。
+        for other in Self.instances.allObjects where other !== self && other.isPlaying {
+            other.pause()
+        }
         if player.currentTime >= player.duration - 0.05 {
             player.currentTime = 0
         }

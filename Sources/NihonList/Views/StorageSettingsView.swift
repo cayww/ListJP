@@ -1,16 +1,13 @@
 import SwiftUI
 
-/// 存储空间：一页管理所有离线资源与缓存。
-/// 每行一项：线性图标 + 标题 + 具体说明 + 右对齐占用大小 + 预下载 / 删除。
+/// 存储空间：一页管理所有离线资源与缓存（预下载 / 占用 / 删除）。
 /// 单词发音按词库区分：标准词为 NHK 真人发音，扩展词为 TTS 合成音频。
 struct StorageSettingsView: View {
-    @EnvironmentObject private var store: AppStore
     @ObservedObject private var audioCache = AudioCache.shared
     @ObservedObject private var exampleAudioCache = ExampleAudioCache.shared
     @ObservedObject private var paperCache = ExamPaperCache.shared
     @ObservedObject private var examAudioCache = ExamAudioCache.shared
     @ObservedObject private var clipCache = ExamClipCache.shared
-    @ObservedObject private var progress = ExamProgressStore.shared
 
     /// 真题预下载的级别，独立于真题首页的级别筛选。
     @AppStorage("examPreloadSelectedLevel") private var selectedLevel: String = "N1"
@@ -18,26 +15,38 @@ struct StorageSettingsView: View {
     /// 发音缓存数量与字节数不是 @Published，用刷新计数触发重算。
     @State private var audioStatVersion = 0
     @State private var confirmDownloadLibrary: VocabLibrary?
-    @State private var pendingDataClear: DataClear?
+    @State private var pendingClear: StorageClear?
 
-    private enum DataClear: Identifiable {
-        case answers
-        case wrongBook
+    private enum StorageClear: Identifiable {
+        case audio(VocabLibrary)
+        case exampleAudio
+        case paper
+        case examAudio
+        case clip
 
-        var id: Self { self }
+        var id: String {
+            switch self {
+            case .audio(let library): return "audio-\(library.rawValue)"
+            case .exampleAudio: return "exampleAudio"
+            case .paper: return "paper"
+            case .examAudio: return "examAudio"
+            case .clip: return "clip"
+            }
+        }
+
         var title: String {
             switch self {
-            case .answers: return "清除答题记录？"
-            case .wrongBook: return "清空错题本与收藏本？"
+            case .audio(let library): return "删除\(library == .standard ? "标准词" : "扩展词")发音缓存？"
+            case .exampleAudio: return "删除例句发音缓存？"
+            case .paper: return "删除试卷缓存？"
+            case .examAudio: return "删除整套听力缓存？"
+            case .clip: return "删除逐题听力片段缓存？"
             }
         }
+
         var message: String {
-            switch self {
-            case .answers: return "练习与模考的作答统计会被清空，且无法恢复。"
-            case .wrongBook: return "手动加入的错题与收藏的题目会被清空，且无法恢复。"
-            }
+            "删除后不影响学习计划与记录；再次用到时会自动按需重新下载。"
         }
-        var label: String { "清除" }
     }
 
     private let levels = ["N5", "N4", "N3", "N2", "N1"]
@@ -64,123 +73,11 @@ struct StorageSettingsView: View {
             + examAudioCache.cachedBytes + clipCache.cachedBytes
     }
 
-    private var audioDownloadedCount: Int {
-        allExams.filter { exam in
-            guard let id = exam.examID, ExamStore.shared.audio(for: exam) != nil else { return false }
-            return examAudioCache.hasLocal(id)
-        }.count
-    }
-
-    private var clipCachedCount: Int {
-        allExams.filter { exam in
-            guard let id = exam.examID else { return false }
-            return clipCache.hasLocal(id)
-        }.count
-    }
-
     var body: some View {
         Form {
-            Section {
-                StorageRow(
-                    icon: "arrow.down.circle",
-                    title: "已下载",
-                    detail: "单词发音、试卷与听力占用的本机空间",
-                    value: byteText(totalDownloadedBytes)
-                )
-            }
-
-            Section("预下载") {
-                Picker("级别", selection: $selectedLevel) {
-                    ForEach(levels, id: \.self) { Text($0).tag($0) }
-                }
-                .pickerStyle(.segmented)
-
-                wordAudioRow(for: .standard)
-                wordAudioRow(for: .extended)
-                paperRow
-                audioRow
-            }
-
-            Section("存储占用") {
-                ForEach(VocabLibrary.allCases, id: \.self) { library in
-                    StorageRow(
-                        icon: "speaker.wave.2",
-                        title: library == .standard ? "标准词发音" : "扩展词发音",
-                        detail: library == .standard
-                            ? "NHK 真人发音，点读时按需缓存，删除后联网可重新获取。"
-                            : "TTS 合成发音，点读时按需缓存，删除后联网可重新获取。",
-                        value: byteText(audioCache.cachedBytes(for: library))
-                    ) {
-                        actionButton("删除") {
-                            audioCache.clearCache(for: library)
-                            bumpAudioStat()
-                        }
-                        .disabled(audioCache.cachedCount(for: library) == 0 || isDownloading(library))
-                    }
-                }
-
-                StorageRow(
-                    icon: "quote.bubble",
-                    title: "例句发音",
-                    detail: "点读例句与语法句型时缓存的真人 / TTS 合成音频，删除后联网可重新获取。",
-                    value: byteText(exampleAudioCache.cachedBytes)
-                ) {
-                    actionButton("删除") { exampleAudioCache.clearCache() }
-                    .disabled(exampleAudioCache.cachedCount == 0)
-                }
-
-                StorageRow(
-                    icon: "doc.text",
-                    title: "试卷缓存",
-                    detail: "已下载的真题试卷正文，删除后打开试卷时联网重新获取。",
-                    value: byteText(paperCache.cachedBytes)
-                ) {
-                    actionButton("删除") { paperCache.clearAll() }
-                    .disabled(paperCache.cachedBytes == 0)
-                }
-
-                StorageRow(
-                    icon: "headphones",
-                    title: "听力音频",
-                    detail: "按级别下载的整套听力，删除后播放时联网重新获取。",
-                    value: byteText(examAudioCache.cachedBytes)
-                ) {
-                    actionButton("删除") { examAudioCache.clearAll() }
-                    .disabled(examAudioCache.cachedBytes == 0)
-                }
-
-                StorageRow(
-                    icon: "waveform.path.ecg",
-                    title: "逐题听力片段",
-                    detail: "逐题讲解时按需缓存的音频片段，删除后重新播放时获取。",
-                    value: byteText(clipCache.cachedBytes)
-                ) {
-                    actionButton("删除") { clipCache.clearAll() }
-                    .disabled(clipCache.cachedBytes == 0)
-                }
-            }
-
-            Section("学习数据") {
-                StorageRow(
-                    icon: "checkmark.circle",
-                    title: "答题记录",
-                    detail: "练习与模考的作答统计，清除后不可恢复。",
-                    value: "\(progress.totalAnswered) 题"
-                ) {
-                    actionButton("清除") { pendingDataClear = .answers }
-                    .disabled(progress.totalAnswered == 0)
-                }
-
-                StorageRow(
-                    icon: "bookmark",
-                    title: "错题本与收藏本",
-                    detail: "手动加入的错题与收藏的题目，清除后不可恢复。",
-                    value: "\(store.wrongBookEntries().count) 道"
-                ) {
-                    actionButton("清除") { pendingDataClear = .wrongBook }
-                    .disabled(store.wrongBookEntries().isEmpty)
-                }
-            }
+            topSection
+            preloadSection
+            cachedSection
         }
         .navigationTitle("存储空间")
         .navigationBarTitleDisplayMode(.inline)
@@ -191,7 +88,7 @@ struct StorageSettingsView: View {
             bumpAudioStat()
         }
         .confirmationDialog(
-            confirmDownloadLibrary.map { "下载\($0 == .standard ? "标准词" : "扩展词")发音？" } ?? "",
+            downloadDialogTitle,
             isPresented: Binding(
                 get: { confirmDownloadLibrary != nil },
                 set: { if !$0 { confirmDownloadLibrary = nil } }
@@ -205,31 +102,110 @@ struct StorageSettingsView: View {
             }
             Button("取消", role: .cancel) { confirmDownloadLibrary = nil }
         } message: { library in
-            Text("将下载\(library == .standard ? "标准词库" : "扩展词库")的全部\(library == .standard ? "NHK 真人" : "TTS 合成")发音，共 \(VocabStore.shared.wordIDs(for: library).count) 个，建议使用 Wi-Fi。")
+            Text("共 \(VocabStore.shared.wordIDs(for: library).count) 个\(library.title)发音，建议使用 Wi-Fi。")
         }
         .confirmationDialog(
-            pendingDataClear?.title ?? "",
+            pendingClear?.title ?? "",
             isPresented: Binding(
-                get: { pendingDataClear != nil },
-                set: { if !$0 { pendingDataClear = nil } }
+                get: { pendingClear != nil },
+                set: { if !$0 { pendingClear = nil } }
             ),
             titleVisibility: .visible,
-            presenting: pendingDataClear
+            presenting: pendingClear
         ) { item in
-            Button(item.label, role: .destructive) {
-                switch item {
-                case .answers: progress.resetAll()
-                case .wrongBook: store.clearWrongBook()
-                }
-                pendingDataClear = nil
+            Button("删除", role: .destructive) {
+                performClear(item)
+                pendingClear = nil
             }
-            Button("取消", role: .cancel) { pendingDataClear = nil }
+            Button("取消", role: .cancel) { pendingClear = nil }
         } message: { item in
             Text(item.message)
         }
     }
 
-    // MARK: - 资源行
+    @ViewBuilder
+    private var topSection: some View {
+        Section {
+            StorageRow(
+                icon: "arrow.down.circle",
+                title: "已下载资源",
+                value: byteText(totalDownloadedBytes)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var preloadSection: some View {
+        Section {
+            Picker("级别", selection: $selectedLevel) {
+                ForEach(levels, id: \.self) { Text($0).tag($0) }
+            }
+            .pickerStyle(.segmented)
+
+            wordAudioRow(for: .standard)
+            wordAudioRow(for: .extended)
+            paperRow
+            audioRow
+        } header: {
+            Text("预下载")
+        } footer: {
+            Text("不预下载也可以正常学习：点读发音、例句，或打开试卷 / 播放听力时，会自行按需下载并缓存。")
+        }
+    }
+
+    @ViewBuilder
+    private var cachedSection: some View {
+        Section("已缓存") {
+            ForEach(VocabLibrary.allCases, id: \.self) { library in
+                cachedAudioRow(for: library)
+            }
+            cachedRow(icon: "quote.bubble", title: "例句发音", value: byteText(exampleAudioCache.cachedBytes), clear: .exampleAudio, disabled: exampleAudioCache.cachedCount == 0)
+            cachedRow(icon: "doc.text", title: "试卷", value: byteText(paperCache.cachedBytes), clear: .paper, disabled: paperCache.cachedBytes == 0)
+            cachedRow(icon: "headphones", title: "整套听力", value: byteText(examAudioCache.cachedBytes), clear: .examAudio, disabled: examAudioCache.cachedBytes == 0)
+            cachedRow(icon: "waveform.path.ecg", title: "逐题听力片段", value: byteText(clipCache.cachedBytes), clear: .clip, disabled: clipCache.cachedBytes == 0)
+        }
+    }
+
+    private func cachedAudioRow(for library: VocabLibrary) -> some View {
+        _ = audioStatVersion
+        return cachedRow(
+            icon: "speaker.wave.2",
+            title: library == .standard ? "标准词发音" : "扩展词发音",
+            value: byteText(audioCache.cachedBytes(for: library)),
+            clear: .audio(library),
+            disabled: audioCache.cachedCount(for: library) == 0 || isDownloading(library)
+        )
+    }
+
+    private func cachedRow(icon: String, title: String, value: String, clear: StorageClear, disabled: Bool) -> some View {
+        StorageRow(icon: icon, title: title, value: value) {
+            actionButton("删除") { pendingClear = clear }
+                .disabled(disabled)
+        }
+    }
+
+    private var downloadDialogTitle: String {
+        guard let library = confirmDownloadLibrary else { return "" }
+        return "下载\(library == .standard ? "标准词" : "扩展词")发音？"
+    }
+
+    private func performClear(_ item: StorageClear) {
+        switch item {
+        case .audio(let library):
+            audioCache.clearCache(for: library)
+            bumpAudioStat()
+        case .exampleAudio:
+            exampleAudioCache.clearCache()
+        case .paper:
+            paperCache.clearAll()
+        case .examAudio:
+            examAudioCache.clearAll()
+        case .clip:
+            clipCache.clearAll()
+        }
+    }
+
+    // MARK: - 预下载行
 
     private func isDownloading(_ library: VocabLibrary) -> Bool {
         audioCache.isDownloadingAll && audioCache.downloadAllLibrary == library
@@ -245,8 +221,7 @@ struct StorageSettingsView: View {
             title: library == .standard ? "标准词发音" : "扩展词发音",
             detail: active
                 ? "正在下载 \(min(audioCache.downloadAllCompleted + 1, audioCache.downloadAllTotal)) / \(audioCache.downloadAllTotal) 个"
-                : "\(audioCache.audioLabel(for: library)) · 已下载 \(cached) / \(total) 个",
-            value: nil,
+                : "\(library == .standard ? "NHK 真人" : "TTS 合成") · 已下载 \(cached) / \(total) 个",
             trailing: {
                 if active {
                     HStack(spacing: 12) {
@@ -283,8 +258,7 @@ struct StorageSettingsView: View {
             title: "真题试卷",
             detail: active
                 ? "正在下载 \(min(paperCache.batchDone + 1, paperCache.batchTotal)) / \(paperCache.batchTotal) 套"
-                : "\(selectedLevel) · 共 \(exams.count) 套 · 已缓存 \(cached) 套",
-            value: nil,
+                : "\(selectedLevel) · 已缓存 \(cached) / \(exams.count) 套",
             trailing: {
                 if active {
                     HStack(spacing: 12) {
@@ -316,8 +290,7 @@ struct StorageSettingsView: View {
             title: "整套听力",
             detail: active
                 ? "正在下载 \(min(examAudioCache.batchDone + 1, examAudioCache.batchTotal)) / \(examAudioCache.batchTotal) 套"
-                : "\(selectedLevel) · 共 \(items.count) 套 · 已下载 \(downloaded) 套",
-            value: nil,
+                : "\(selectedLevel) · 已下载 \(downloaded) / \(items.count) 套",
             trailing: {
                 if active {
                     HStack(spacing: 12) {
@@ -378,18 +351,18 @@ struct StorageSettingsView: View {
     }
 }
 
-/// 存储空间行：图标列对齐、标题与说明在左、占用大小与操作在右。
+/// 存储空间行：图标 + 标题（可选说明）+ 右侧占用大小 / 操作。
 private struct StorageRow<Trailing: View>: View {
     let icon: String
     let title: String
-    let detail: String
+    var detail: String? = nil
     var value: String? = nil
     @ViewBuilder var trailing: () -> Trailing
 
     init(
         icon: String,
         title: String,
-        detail: String,
+        detail: String? = nil,
         value: String? = nil,
         @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
     ) {
@@ -401,14 +374,13 @@ private struct StorageRow<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .regular))
                 .foregroundColor(.brandAccent)
-                .frame(width: 24, alignment: .center)
-                .padding(.top, 2)
+                .frame(width: 22, alignment: .center)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(title)
                         .font(.system(size: 16, weight: .medium))
@@ -423,13 +395,15 @@ private struct StorageRow<Trailing: View>: View {
                     }
                     trailing()
                 }
-                Text(detail)
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
     }
 }

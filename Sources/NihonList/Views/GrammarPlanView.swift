@@ -1,263 +1,17 @@
 import SwiftUI
 
-/// 记语法入口：尚未创建语法计划时显示设置，已有计划时进入每日遗忘曲线学习。
 struct GrammarStudyView: View {
     @EnvironmentObject var store: AppStore
 
     var body: some View {
         if store.grammarPlan == nil {
-            GrammarSetupView()
+            NewPlanFlowView(subject: .grammar, showsCancel: false)
         } else {
             GrammarPlanStudyView()
         }
     }
 }
 
-/// 独立的语法计划设置页（仅创建单词计划后切到记语法且尚无语法计划时使用）。
-struct GrammarSetupView: View {
-    @EnvironmentObject var store: AppStore
-
-    @State private var level: String = GrammarStore.shared.levels.first ?? "N5"
-    @State private var selectedCollectionID: String? = nil
-    @State private var listCount: Int = 15
-    @State private var sequential: Bool = false
-    @State private var reviewPreset: ReviewPreset = .standard
-    @State private var didInit = false
-
-    private var selectedCollection: GrammarCollection? {
-        guard let selectedCollectionID else { return nil }
-        return GrammarStore.shared.collection(id: selectedCollectionID)
-    }
-    private var total: Int {
-        if let selectedCollection { return GrammarStore.shared.points(ids: selectedCollection.ids).count }
-        return GrammarStore.shared.points(level: level).count
-    }
-
-    var body: some View {
-        Form {
-            GrammarPlanSections(
-                level: $level,
-                selectedCollectionID: $selectedCollectionID,
-                listCount: $listCount,
-                sequential: $sequential,
-                reviewPreset: $reviewPreset
-            )
-        }
-        .readableFormWidth()
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack(alignment: .center) {
-                Text("语法学习计划")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(.primary)
-                Spacer(minLength: 8)
-                Button("开始") { start() }
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(total == 0 ? .secondary : .brandAccent)
-                    .disabled(total == 0)
-                    .accessibilityLabel("开始语法学习计划")
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(maxWidth: 700)
-            .frame(maxWidth: .infinity)
-            .background(.bar)
-        }
-        .onAppear {
-            guard !didInit else { return }
-            didInit = true
-            let preferred = store.settings.grammarDefaultLevel
-            if GrammarStore.shared.levels.contains(preferred) {
-                level = preferred
-            }
-        }
-    }
-
-    private func start() {
-        guard total > 0 else { return }
-        store.updateSettings { $0.studyModeRaw = StudyMode.grammar.rawValue }
-        if let collection = selectedCollection {
-            _ = store.startGrammarCollectionPlan(
-                collectionID: collection.id,
-                totalLists: listCount,
-                sequential: sequential,
-                reviewOffsets: reviewPreset.offsets
-            )
-        } else {
-            _ = store.startGrammarPlan(
-                level: level,
-                totalLists: listCount,
-                sequential: sequential,
-                reviewOffsets: reviewPreset.offsets
-            )
-        }
-    }
-}
-
-/// 可嵌入 Form 的语法计划设置分组：语法库、精选合集、分组划分与复习间隔。
-struct GrammarPlanSections: View {
-    @EnvironmentObject var store: AppStore
-    @Binding var level: String
-    @Binding var selectedCollectionID: String?
-    @Binding var listCount: Int
-    @Binding var sequential: Bool
-    @Binding var reviewPreset: ReviewPreset
-    var reviewHeader: String = "复习间隔"
-
-    private var selectedCollection: GrammarCollection? {
-        guard let selectedCollectionID else { return nil }
-        return GrammarStore.shared.collection(id: selectedCollectionID)
-    }
-    private var total: Int {
-        if let selectedCollection { return GrammarStore.shared.points(ids: selectedCollection.ids).count }
-        return GrammarStore.shared.points(level: level).count
-    }
-    private var perList: Int { max(1, Int(ceil(Double(total) / Double(max(1, listCount))))) }
-    private var actualLists: Int { total == 0 ? 0 : Int(ceil(Double(total) / Double(perList))) }
-    private var reviewOffsets: [Int] { reviewPreset.offsets }
-    private var totalDays: Int { actualLists + (reviewOffsets.max() ?? 15) }
-
-    var body: some View {
-        Section {
-            ForEach(GrammarLibrary.allCases) { lib in
-                Button {
-                    guard lib != store.grammarLibrary else { return }
-                    store.selectGrammarLibrary(lib)
-                    if !lib.levels.contains(level) { level = lib.levels.first ?? "N5" }
-                    selectedCollectionID = nil
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(lib.title)
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundColor(.primary)
-                            Text(lib.detail)
-                                .font(.system(size: 15))
-                                .foregroundColor(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: store.grammarLibrary == lib ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 20))
-                            .foregroundColor(store.grammarLibrary == lib ? .brandAccent : Color.secondary.opacity(0.35))
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        } header: {
-            Text("语法库版本")
-        }
-
-        Section {
-            ForEach(GrammarStore.shared.levels, id: \.self) { lv in
-                Button {
-                    level = lv
-                    selectedCollectionID = nil
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(GrammarStore.levelTitle(lv))
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundColor(.primary)
-                            Text("\(GrammarStore.shared.points(level: lv).count) 条语法")
-                                .font(.system(size: 15))
-                                .foregroundColor(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: (selectedCollectionID == nil && level == lv) ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 20))
-                            .foregroundColor((selectedCollectionID == nil && level == lv) ? .brandAccent : Color.secondary.opacity(0.35))
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        } header: {
-            Text("语法库")
-        }
-
-        Section("精选合集") {
-            ForEach(GrammarStore.shared.collections) { collection in
-                Button {
-                    selectedCollectionID = collection.id
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(collection.name)
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundColor(.primary)
-                                .multilineTextAlignment(.leading)
-                            Text("\(GrammarStore.shared.points(ids: collection.ids).count) 条语法")
-                                .font(.system(size: 15))
-                                .foregroundColor(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: selectedCollectionID == collection.id ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 20))
-                            .foregroundColor(selectedCollectionID == collection.id ? .brandAccent : Color.secondary.opacity(0.35))
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-
-        Section {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center, spacing: 16) {
-                    Picker("分组数量", selection: $listCount) {
-                        ForEach(Array(10...40), id: \.self) { n in
-                            Text("\(n)").tag(n)
-                        }
-                    }
-                    .pickerStyle(.wheel)
-                    .frame(width: 92, height: 110)
-                    .clipped()
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        summaryLine("语法共", "\(total) 条")
-                        summaryLine("每组约", "\(perList) 条")
-                        summaryLine("实际分为", "\(actualLists) 组")
-                        summaryLine("每组学", "\(1 + reviewOffsets.count) 次")
-                        summaryLine("计划天数", "\(totalDays) 天")
-                    }
-                    Spacer(minLength: 0)
-                }
-
-                Divider()
-
-                Picker("排序版本", selection: $sequential) {
-                    Text("乱序版").tag(false)
-                    Text("正序版").tag(true)
-                }
-                .pickerStyle(.segmented)
-            }
-            .padding(.vertical, 4)
-        } header: {
-            Text("语法分组")
-        }
-
-        Section {
-            Picker("复习间隔", selection: $reviewPreset) {
-                ForEach(ReviewPreset.allCases) { preset in
-                    Text(preset.title).tag(preset)
-                }
-            }
-        } header: {
-            Text(reviewHeader)
-        }
-    }
-
-    private func summaryLine(_ title: String, _ value: String) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-                .font(.system(size: 15))
-                .foregroundColor(.secondary)
-            Text(value)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(.primary)
-        }
-    }
-}
 
 /// 记语法主界面：按天学习新语法 + 按遗忘曲线复习，含进度、打卡与任务切换。
 struct GrammarPlanStudyView: View {
@@ -266,7 +20,7 @@ struct GrammarPlanStudyView: View {
 
     @State private var libraryTarget: LibraryTarget?
     @State private var showPlan = false
-    @State private var showCollections = false
+    @State private var showPlanCenter = false
     @State private var showGrammarBook = false
     @State private var showSettings = false
     @State private var showQuiz = false
@@ -354,7 +108,7 @@ struct GrammarPlanStudyView: View {
             if horizontalSizeClass != .regular { bottomBar }
         }
         .sheet(item: $libraryTarget) { target in
-            GrammarLibraryView(startSearch: target.startSearch, onPlanStarted: { libraryTarget = nil })
+            GrammarLibraryView(startSearch: target.startSearch)
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showPlan) {
@@ -372,16 +126,8 @@ struct GrammarPlanStudyView: View {
         .sheet(isPresented: $showGrammarBook) {
             GrammarBookView()
         }
-        .sheet(isPresented: $showCollections) {
-            NavigationStack {
-                GrammarCollectionsView(onPlanStarted: { showCollections = false })
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("完成") { showCollections = false }
-                        }
-                    }
-            }
-            .presentationDragIndicator(.visible)
+        .sheet(isPresented: $showPlanCenter) {
+            PlanCenterView(subject: .grammar)
         }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
@@ -632,8 +378,8 @@ struct GrammarPlanStudyView: View {
                         sidebarIcon("calendar") {
                             showPlan = true
                         }
-                        sidebarIcon("square.stack.3d.up") {
-                            showCollections = true
+                        sidebarIcon("list.bullet.rectangle") {
+                            showPlanCenter = true
                         }
                     }
                 }
@@ -724,9 +470,9 @@ struct GrammarPlanStudyView: View {
                         Label("语法本", systemImage: "star")
                     }
                     Button {
-                        showCollections = true
+                        showPlanCenter = true
                     } label: {
-                        Label("精选合集", systemImage: "square.stack.3d.up")
+                        Label("学习计划", systemImage: "list.bullet.rectangle")
                     }
                     Button {
                         showSettings = true
@@ -826,9 +572,9 @@ struct GrammarPlanStudyView: View {
             Label("语法本", systemImage: "star")
         }
         Button {
-            showCollections = true
+            showPlanCenter = true
         } label: {
-            Label("精选合集", systemImage: "square.stack.3d.up")
+            Label("学习计划", systemImage: "list.bullet.rectangle")
         }
         Button {
             showSettings = true

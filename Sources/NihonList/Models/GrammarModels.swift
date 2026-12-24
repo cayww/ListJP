@@ -35,6 +35,8 @@ struct GrammarPoint: Codable, Identifiable, Hashable {
     var similar: [String]
     var senses: [GrammarSense]
     var comparisons: [GrammarComparison]
+    /// 来源词书分类（扩展语法库中如 `lvbaoshu` 表示绿宝书），可选以兼容旧数据。
+    var t: [String]? = nil
 
     var displayMeaning: String {
         let trimmed = meaning.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -80,7 +82,7 @@ struct GrammarPlanConfig: Codable, Equatable {
     var seed: UInt64
     var createdAt: Date
     var customReviewOffsets: [Int]? = nil
-    /// 可选：语法精选合集 ID；为 nil 表示 JLPT 语法库。
+    /// 可选：语法合集 ID；为 nil 表示 JLPT 语法库分级。
     var collectionID: String? = nil
     /// 可选：内置语法库版本（nil 表示标准库，兼容旧数据）。
     var libraryRaw: String? = nil
@@ -127,7 +129,7 @@ struct GrammarState: Codable, Hashable {
 final class GrammarStore {
     static let shared = GrammarStore()
 
-    /// 未标注级别的通用语法（扩展语法库中 `level == ""`）。
+    /// 旧数据中未标注级别的通用语法（扩展语法库中 `level == ""`，实际主要来自绿宝书）。
     static let unleveledTag = "未分级"
     static let allLevelTag = "全部"
 
@@ -135,6 +137,8 @@ final class GrammarStore {
         let items: [GrammarPoint]
         let collections: [GrammarCollection]
         let byID: [String: GrammarPoint]
+        /// 合集 → 有效语法条数（去重、可解析）。
+        let collectionCounts: [String: Int]
     }
 
     private let data: [GrammarLibrary: LibraryData]
@@ -150,12 +154,12 @@ final class GrammarStore {
     var levels: [String] { library.levels }
 
     private var current: LibraryData {
-        data[library] ?? LibraryData(items: [], collections: [], byID: [:])
+        data[library] ?? LibraryData(items: [], collections: [], byID: [:], collectionCounts: [:])
     }
 
-    /// 级别显示名：JLPT 级别加前缀，未分级保持原样。
+    /// 级别显示名：JLPT 级别加前缀，未标级的旧条目归入「其他语法」。
     static func levelTitle(_ level: String) -> String {
-        level == unleveledTag ? unleveledTag : "JLPT \(level)"
+        level == unleveledTag ? "其他语法" : "JLPT \(level)"
     }
 
     private init() {
@@ -179,7 +183,7 @@ final class GrammarStore {
         } else {
             file = GrammarFile(version: 1, levels: library.levels, count: 0, items: [], collections: [])
         }
-        // 把空级别统一归入「未分级」，供级别筛选与学习计划使用。
+        // 把空级别统一归入「未分级」，供级别筛选、旧计划与统计使用。
         let normalized = file.items.map { item -> GrammarPoint in
             var p = item
             if p.level.isEmpty { p.level = GrammarStore.unleveledTag }
@@ -189,8 +193,34 @@ final class GrammarStore {
         for item in normalized {
             index[item.id] = item
         }
-        return LibraryData(items: normalized, collections: file.collections, byID: index)
+        var collections = file.collections
+        if library == .extended {
+            collections = derivedBookCollections(from: normalized) + collections
+        }
+        var counts: [String: Int] = [:]
+        for collection in collections {
+            var seen = Set<String>()
+            var count = 0
+            for id in collection.ids where index[id] != nil {
+                if seen.insert(id).inserted { count += 1 }
+            }
+            counts[collection.id] = count
+        }
+        return LibraryData(items: normalized, collections: collections, byID: index, collectionCounts: counts)
     }
+
+    /// 扩展语法库中未标级别、带 `lvbaoshu` 来源的条目归入「绿宝书语法」，其余未归类条目并入「其他扩展语法」。
+    private static func derivedBookCollections(from items: [GrammarPoint]) -> [GrammarCollection] {
+        let greenIDs = items.filter { ($0.t ?? []).contains("lvbaoshu") }.map(\.id)
+        let otherIDs = items.filter { $0.level == unleveledTag && ($0.t ?? []).isEmpty }.map(\.id)
+        let books: [GrammarCollection] = [
+            GrammarCollection(id: "book:lvbaoshu", name: "绿宝书语法", note: "扩展词书 · 绿宝书", ids: greenIDs),
+            GrammarCollection(id: "book:other", name: "其他扩展语法", note: "扩展词书 · 未归类", ids: otherIDs),
+        ]
+        return books.filter { !$0.ids.isEmpty }
+    }
+
+    // MARK: - Queries (current library)
 
     func point(id: String) -> GrammarPoint? {
         current.byID[id]
@@ -206,5 +236,40 @@ final class GrammarStore {
 
     func collection(id: String) -> GrammarCollection? {
         current.collections.first { $0.id == id }
+    }
+
+    func pointCount(in collection: GrammarCollection) -> Int {
+        current.collectionCounts[collection.id] ?? 0
+    }
+
+    // MARK: - Queries (explicit library)
+
+    func points(level: String, library lib: GrammarLibrary) -> [GrammarPoint] {
+        data[lib]?.items.filter { $0.level == level } ?? []
+    }
+
+    func pointCount(level: String, library lib: GrammarLibrary) -> Int {
+        data[lib]?.items.filter { $0.level == level }.count ?? 0
+    }
+
+    func collections(for lib: GrammarLibrary) -> [GrammarCollection] {
+        data[lib]?.collections ?? []
+    }
+
+    func collection(id: String, library lib: GrammarLibrary) -> GrammarCollection? {
+        data[lib]?.collections.first { $0.id == id }
+    }
+
+    func points(ids: [String], library lib: GrammarLibrary) -> [GrammarPoint] {
+        guard let byID = data[lib]?.byID else { return [] }
+        var seen = Set<String>()
+        return ids.compactMap { id in
+            guard seen.insert(id).inserted else { return nil }
+            return byID[id]
+        }
+    }
+
+    func pointCount(in collection: GrammarCollection, library lib: GrammarLibrary) -> Int {
+        data[lib]?.collectionCounts[collection.id] ?? 0
     }
 }

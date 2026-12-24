@@ -12,7 +12,6 @@ struct SearchView: View {
     @State private var filter: WordSearchFilter = .all
     @State private var showSearch = true
     @State private var query = ""
-    @State private var showCollections = false
     @State private var detailWord: VocabWord?
 
     private var levelOptions: [String] { [Self.allTag] + VocabStore.shared.levels.map(\.title) }
@@ -74,20 +73,6 @@ struct SearchView: View {
             }
             .sheet(item: $detailWord) { word in
                 DictionarySheet(word: word)
-            }
-            .sheet(isPresented: $showCollections) {
-                NavigationStack {
-                    VocabCollectionsView(onPlanStarted: {
-                        showCollections = false
-                        dismiss()
-                    })
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button("完成") { showCollections = false }
-                            }
-                        }
-                }
-                .presentationDragIndicator(.visible)
             }
         }
         .presentationDragIndicator(.visible)
@@ -158,17 +143,6 @@ struct SearchView: View {
                     .accessibilityLabel(showSearch ? "关闭搜索" : "搜索单词")
 
                     filterMenu
-
-                    Button {
-                        showCollections = true
-                    } label: {
-                        Image(systemName: "square.stack.3d.up")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundColor(.primary)
-                            .frame(width: 36, height: 38)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("精选合集")
                 }
             }
             if showSearch {
