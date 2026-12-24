@@ -14,22 +14,6 @@ struct SearchView: View {
     @State private var query = ""
     @State private var showCollections = false
     @State private var detailWord: VocabWord?
-    @State private var searchTab: SearchTab = .words
-
-    private enum SearchTab: String, CaseIterable, Identifiable {
-        case words
-        case examples
-        case examQuestions
-
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .words: return "单词"
-            case .examples: return "例句"
-            case .examQuestions: return "真题"
-            }
-        }
-    }
 
     private var levelOptions: [String] { [Self.allTag] + VocabStore.shared.levels.map(\.title) }
 
@@ -80,25 +64,8 @@ struct SearchView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Picker("搜索范围", selection: $searchTab) {
-                    ForEach(SearchTab.allCases) { tab in
-                        Text(tab.title).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-
-                if searchTab == .examples {
-                    ExampleSearchView()
-                } else if searchTab == .examQuestions {
-                    ExamQuestionSearchView()
-                } else {
-                    wordSearchContent
-                }
-            }
-            .navigationTitle("搜索")
+            wordSearchContent
+            .navigationTitle("搜索单词")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

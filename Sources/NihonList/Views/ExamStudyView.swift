@@ -10,6 +10,7 @@ struct ExamStudyView: View {
     @State private var showWrongBook = false
     @State private var showFavoriteBook = false
     @State private var showRecords = false
+    @State private var showSearch = false
 
     private let levels = ["N5", "N4", "N3", "N2", "N1"]
 
@@ -31,13 +32,14 @@ struct ExamStudyView: View {
         .sheet(isPresented: $showWrongBook) { WrongBookView(kind: .wrong) }
         .sheet(isPresented: $showFavoriteBook) { WrongBookView(kind: .favorite) }
         .sheet(isPresented: $showRecords) { ExamRecordsView() }
+        .sheet(isPresented: $showSearch) { ExamPaperSearchView() }
     }
 
     // MARK: - iPhone
 
     private var compactLayout: some View {
         VStack(spacing: 0) {
-            levelPicker
+            levelRow
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
                 .padding(.bottom, 8)
@@ -101,7 +103,7 @@ struct ExamStudyView: View {
                     headerAction("错题本", icon: "bookmark") { showWrongBook = true }
                     headerAction("收藏本", icon: "star") { showFavoriteBook = true }
                 }
-                levelPicker
+                levelRow
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -156,6 +158,25 @@ struct ExamStudyView: View {
             }
         }
         .pickerStyle(.segmented)
+    }
+
+    /// 级别分段 + 搜索试卷按钮。
+    private var levelRow: some View {
+        HStack(spacing: 8) {
+            levelPicker
+            Button {
+                showSearch = true
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(.primary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+                    .background(Circle().fill(Color.card))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("搜索试卷")
+        }
     }
 
     private var emptyRow: some View {

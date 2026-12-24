@@ -107,13 +107,8 @@ struct ExamRecordsView: View {
             .navigationTitle("考试记录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Label("返回", systemImage: "chevron.left")
-                            .font(.system(size: 15))
-                    }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
                 }
             }
             .alert("清空考试记录", isPresented: $showClearConfirm) {

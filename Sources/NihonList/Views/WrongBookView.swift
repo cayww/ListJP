@@ -69,6 +69,7 @@ struct WrongBookView: View {
                             .foregroundColor(.secondary)
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                     }
 
                     ForEach(groups) { group in
@@ -99,6 +100,7 @@ struct WrongBookView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(8)
             .background(AppBackground())
             .navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline)
