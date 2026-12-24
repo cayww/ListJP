@@ -158,8 +158,8 @@ enum StudyMode: String, CaseIterable, Identifiable, Hashable {
 
     var title: String {
         switch self {
-        case .words: return "记单词"
-        case .grammar: return "记语法"
+        case .words: return "单词"
+        case .grammar: return "语法"
         case .exam: return "真题"
         }
     }

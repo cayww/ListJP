@@ -82,7 +82,7 @@ struct MainStudyView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: mode == .exam ? 214 : 170)
+            .frame(width: 170)
 
             HStack {
                 Button {
