@@ -377,14 +377,7 @@ extension AppSettings {
         if let raw = grammarTapBehaviorRaw, let behavior = GrammarTapBehavior(rawValue: raw) {
             return behavior
         }
-        // 兼容旧版取值：hardness / detail 迁移为默认行为；
-        // 中间版本的 rightOnly（仅右侧 +1）→ 左侧仅发音，leftOnly → 右侧仅发音，noCount → 仅发音。
-        switch grammarTapBehaviorRaw {
-        case "rightOnly", "leftDetailOnly": return .leftSpeakOnly
-        case "leftOnly", "rightDetailOnly": return .rightSpeakOnly
-        case "noCount", "detailOnly": return .speakOnly
-        default: return .default
-        }
+        return .default
     }
 }
 
@@ -530,8 +523,6 @@ struct PersistedState: Codable, Equatable {
     var customDecks: [CustomDeck] = []
     /// 语法掌握 / 语法本状态，键为 grammar.json 的条目 id。
     var grammarStates: [String: GrammarState]? = nil
-    /// 语法遗忘曲线学习计划（旧版单计划字段，只用于读取旧数据，迁移到 grammarPlans）。
-    var grammarPlan: GrammarPlanProgress? = nil
     /// 语法学习计划库，键为 `N5…N1` 或 `collection:<合集ID>`；切换计划不会删除其他计划。
     var grammarPlans: [String: GrammarPlanProgress]? = nil
     /// 当前激活的语法计划键。

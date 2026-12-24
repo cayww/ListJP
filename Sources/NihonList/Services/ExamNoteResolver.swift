@@ -59,13 +59,11 @@ enum ExamNoteResolver {
         fullPaperCache.removeAll()
     }
 
-    /// 兼容 `exam:<examID>:<questionID>` 与旧键名 `exam:exam:<examID>:<questionID>`。
+    /// 解析 `exam:<examID>:<questionID>`。
     static func parseKey(_ key: String) -> (examID: String, questionID: String)? {
         let parts = key.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
         guard parts.first == "exam", parts.count >= 3 else { return nil }
-        var comps = Array(parts.dropFirst())
-        if comps.first == "exam", comps.count >= 3 { comps.removeFirst() }
-        guard comps.count >= 2 else { return nil }
+        let comps = Array(parts.dropFirst())
         let examID = comps[0]
         let questionID = comps[1...].joined(separator: ":")
         guard !examID.isEmpty, !questionID.isEmpty else { return nil }

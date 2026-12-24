@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 音源列表：展示从 Gitee 仓库自动发现的音源文件夹，可切换当前使用的音源。
+/// 音源列表：展示从 R2 音源清单读取的文件夹，可切换当前使用的音源。
 struct AudioSourcesView: View {
     @ObservedObject private var cache = AudioCache.shared
 

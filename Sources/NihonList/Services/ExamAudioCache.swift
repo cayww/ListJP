@@ -2,7 +2,7 @@ import Foundation
 import Combine
 
 /// 真题听力音频的按需下载与本地缓存：
-/// 音频以 Gitee 发行版附件直链提供（会 302 跳转到实际存储），下载后保存在
+/// 音频以 R2 公共域名直链提供，下载后保存在
 /// `Application Support/NihonList/exam-audio/<examId>.mp3`，之后可离线播放。
 final class ExamAudioCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     static let shared = ExamAudioCache()

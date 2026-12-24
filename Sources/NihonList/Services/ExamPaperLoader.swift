@@ -2,7 +2,7 @@ import Foundation
 import Compression
 import Combine
 
-/// 试卷加载器：按需从 Gitee raw 下载 `<tag>/<examId>.json.gz`，解压后缓存到
+/// 试卷加载器：按需从 R2 下载 `exams/<examId>.json.gz`，解压后缓存到
 /// `Application Support/NihonList/exam-papers/<examId>.json`。
 final class ExamPaperLoader: ObservableObject {
     @Published private(set) var paper: ExamPaper?

@@ -28,14 +28,7 @@ final class AppStore: ObservableObject {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let database = SQLiteDatabase(url: dir.appendingPathComponent("state.sqlite"))
         self.database = database
-        var loaded = database.loadState() ?? PersistedState()
-        Self.migrateLegacyGrammarPlan(in: &loaded)
-        // 错题本只保留真题题目，清理旧版收录的单词 / 语法条目。
-        if let wrong = loaded.wrongBook {
-            let filtered = wrong.filter { $0.id.hasPrefix("exam:") }
-            loaded.wrongBook = filtered.isEmpty ? nil : filtered
-        }
-        self.state = loaded
+        self.state = database.loadState() ?? PersistedState()
         applyLibrarySettings()
         if let p = self.plan {
             self.viewDay = min(max(1, p.currentDay), self.maxDay(p))
@@ -48,16 +41,6 @@ final class AppStore: ObservableObject {
             applyState: { [weak self] newState in self?.applySyncedState(newState) }
         )
         SyncService.shared.start()
-    }
-
-    /// 旧版只有单一 grammarPlan，读取时并入计划库并设为当前计划。
-    private static func migrateLegacyGrammarPlan(in state: inout PersistedState) {
-        guard state.grammarPlans == nil || state.grammarPlans?.isEmpty == true else { return }
-        guard let legacy = state.grammarPlan else { return }
-        let key = grammarPlanKey(for: legacy.config)
-        state.grammarPlans = [key: legacy]
-        state.grammarLastKeyRaw = key
-        state.grammarPlan = nil
     }
 
     // MARK: Persistence
@@ -92,12 +75,7 @@ final class AppStore: ObservableObject {
 
     /// 应用同步合并后的状态：更新界面并仅写入本机，不触发再次同步。
     func applySyncedState(_ newState: PersistedState) {
-        var merged = newState
-        Self.migrateLegacyGrammarPlan(in: &merged)
-        if let wrong = merged.wrongBook {
-            let filtered = wrong.filter { $0.id.hasPrefix("exam:") }
-            merged.wrongBook = filtered.isEmpty ? nil : filtered
-        }
+        let merged = newState
         guard merged != state else { return }
         state = merged
         applyLibrarySettings()
@@ -147,11 +125,9 @@ final class AppStore: ObservableObject {
 
     // MARK: 错题本
 
-    /// 仅返回真题错题（兼容忽略旧版收录的单词 / 语法条目）。
+    /// 全部错题 / 收藏条目，按加入时间倒序。
     func wrongBookEntries() -> [WrongBookEntry] {
-        (state.wrongBook ?? [])
-            .filter { $0.id.hasPrefix("exam:") }
-            .sorted { $0.addedAt > $1.addedAt }
+        (state.wrongBook ?? []).sorted { $0.addedAt > $1.addedAt }
     }
 
     /// 是否作为错题收录（纯收藏条目不算错题）。
@@ -383,10 +359,9 @@ final class AppStore: ObservableObject {
 
     /// 从备份 JSON 恢复全部数据。成功返回 true；文件格式不对返回 false 且不改动现有数据。
     func importBackup(from data: Data) -> Bool {
-        guard var decoded = try? JSONDecoder().decode(PersistedState.self, from: data) else {
+        guard let decoded = try? JSONDecoder().decode(PersistedState.self, from: data) else {
             return false
         }
-        Self.migrateLegacyGrammarPlan(in: &decoded)
         state = decoded
         applyLibrarySettings()
         if let p = plan {
@@ -395,7 +370,7 @@ final class AppStore: ObservableObject {
             viewDay = 1
         }
         selectedTaskID = nil
-        if let g = decoded.grammarPlan {
+        if let g = grammarPlan {
             grammarViewDay = min(max(1, g.currentDay), grammarMaxDay(g))
         } else {
             grammarViewDay = 1

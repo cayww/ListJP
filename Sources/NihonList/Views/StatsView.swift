@@ -50,28 +50,18 @@ struct StatsView: View {
     private var grammarQuizTotal: Int { log.values.reduce(0) { $0 + ($1.grammarQuizTotal ?? 0) } }
     private var grammarQuizCorrect: Int { log.values.reduce(0) { $0 + ($1.grammarQuizCorrect ?? 0) } }
 
-    /// 兼容旧记录：没有分项且只有 quizTotal 时，旧测试全部归入单词测试。
     private func wordQuizCount(_ rec: StudyDayRecord) -> (total: Int, correct: Int) {
-        if let total = rec.wordQuizTotal {
-            return (total, rec.wordQuizCorrect ?? 0)
-        }
-        if rec.grammarQuizTotal == nil {
-            return (rec.quizTotal, rec.quizCorrect)
-        }
-        return (0, 0)
+        (rec.wordQuizTotal ?? 0, rec.wordQuizCorrect ?? 0)
     }
 
     /// 单词视角当天是否打卡成功：需要当天全部词单任务（新学 + 当天所有复习）都完成。
-    /// 旧版记录没有打卡标记（nil），回退到按学习量判断，避免升级后历史打卡丢失。
     private func wordCheckedIn(_ rec: StudyDayRecord) -> Bool {
-        if let checked = rec.wordCheckedIn { return checked }
-        return rec.learned > 0 || rec.reviewed > 0 || wordQuizCount(rec).total > 0
+        rec.wordCheckedIn ?? false
     }
 
     /// 语法视角当天是否打卡成功：需要当天全部语法任务（新学 + 当天所有复习）都完成。
     private func grammarCheckedIn(_ rec: StudyDayRecord) -> Bool {
-        if let checked = rec.grammarCheckedIn { return checked }
-        return (rec.grammarLearned ?? 0) > 0 || (rec.grammarReviewed ?? 0) > 0 || (rec.grammarQuizTotal ?? 0) > 0
+        rec.grammarCheckedIn ?? false
     }
 
     private func isActive(_ rec: StudyDayRecord) -> Bool {
@@ -529,13 +519,9 @@ struct StatsView: View {
             var correct = 0
             var total = 0
             for kind in kinds {
-                // 兼容旧数据：空级别曾分别以未分级 / "" 记录
-                let keys = lv == "未分级" ? ["\(kind):未分级", "\(kind):"] : ["\(kind):\(lv)"]
-                for key in keys {
-                    if let b = allBuckets[key] {
-                        correct += b.correct
-                        total += b.total
-                    }
+                if let b = allBuckets["\(kind):\(lv)"] {
+                    correct += b.correct
+                    total += b.total
                 }
             }
             guard total > 0 else { return nil }

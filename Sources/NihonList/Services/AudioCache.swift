@@ -1,15 +1,15 @@
 import Foundation
 import Combine
 
-/// 一个音源：Gitee 仓库根目录下的一个文件夹，存放 `<id>.mp3` 以及描述文件 `source.json`。
+/// 一个音源：R2 上的文件夹，存放 `<id>.mp3` 以及清单描述。
 struct AudioSource: Codable, Identifiable, Hashable {
-    /// 仓库中的文件夹名，例如 `audio`
+    /// 文件夹名，例如 `nhk`
     var id: String
-    /// `source.json` 中的 `name`，用于界面显示
+    /// 清单中的 `name`，用于界面显示
     var name: String
-    /// `source.json` 中的 `description`（可选）
+    /// 清单中的 `description`（可选）
     var detail: String?
-    /// `source.json` 中的 `order`（可选，数字越小越靠前）
+    /// 清单中的 `order`（可选，数字越小越靠前）
     var order: Int?
     /// 该文件夹对应的 raw 目录前缀（以 `/` 结尾）
     var baseURL: String
@@ -95,8 +95,6 @@ final class AudioCache: ObservableObject {
             selectedSourceID = initial[0].id
             defaults.set(selectedSourceID, forKey: Self.selectedSourceKey)
         }
-
-        migrateLegacyCacheIfNeeded()
     }
 
     // MARK: - Source selection
@@ -115,7 +113,7 @@ final class AudioCache: ObservableObject {
 
     // MARK: - Source discovery
 
-    /// 启动时最多每 6 小时检查一次，避免频繁请求 Gitee 接口；手动「重新检查音源」不受限制。
+    /// 启动时最多每 6 小时检查一次，避免频繁请求 R2 清单；手动「重新检查音源」不受限制。
     func refreshSourcesIfNeeded() {
         if let last = defaults.object(forKey: Self.lastRefreshAttemptKey) as? Date,
            Date().timeIntervalSince(last) < 6 * 3600 {
@@ -396,37 +394,5 @@ final class AudioCache: ObservableObject {
         return count
     }
 
-    /// 旧版本缓存兼容：根目录下的散装 mp3 归入 `nhk/`，且旧的 `audio/` 缓存目录重命名为 `nhk/`。
-    private func migrateLegacyCacheIfNeeded() {
-        let fm = FileManager.default
-        let currentDir = sourceDirectory(for: Self.fallbackSource.id)
-        try? fm.createDirectory(at: currentDir, withIntermediateDirectories: true)
-
-        let legacyDir = sourceDirectory(for: "audio")
-        if fm.fileExists(atPath: legacyDir.path) {
-            if let files = try? fm.contentsOfDirectory(at: legacyDir, includingPropertiesForKeys: nil) {
-                for file in files {
-                    let dest = currentDir.appendingPathComponent(file.lastPathComponent)
-                    if fm.fileExists(atPath: dest.path) {
-                        try? fm.removeItem(at: file)
-                    } else {
-                        try? fm.moveItem(at: file, to: dest)
-                    }
-                }
-            }
-            try? fm.removeItem(at: legacyDir)
-        }
-
-        guard let items = try? fm.contentsOfDirectory(at: cacheRoot, includingPropertiesForKeys: nil) else { return }
-        let looseFiles = items.filter { $0.pathExtension.lowercased() == "mp3" }
-        for file in looseFiles {
-            let dest = currentDir.appendingPathComponent(file.lastPathComponent)
-            if fm.fileExists(atPath: dest.path) {
-                try? fm.removeItem(at: file)
-            } else {
-                try? fm.moveItem(at: file, to: dest)
-            }
-        }
-    }
 }
 

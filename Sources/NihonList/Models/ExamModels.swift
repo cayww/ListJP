@@ -50,7 +50,7 @@ struct ExamIndexEntry: Decodable, Identifiable, Hashable {
     }
 }
 
-/// audio_index.json 中的一条音频记录，`url` 为 Gitee 发行版附件的公开直链。
+/// audio_index.json 中的一条音频记录，`url` 为 R2 公共域名直链。
 struct ExamAudioEntry: Codable, Hashable {
     var title: String?
     var tag: String?
