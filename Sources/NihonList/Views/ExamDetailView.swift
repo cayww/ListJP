@@ -18,6 +18,8 @@ struct ExamDetailView: View {
     @State private var practicePlayer = ExamAudioPlayer()
     @State private var examPlayer = ExamAudioPlayer()
     @State private var expandedCategories: Set<ExamCategory> = []
+    /// 原文 / 译文展开状态由父视图持有，避免 LazyVStack 重建 cell 时丢失。
+    @State private var expandedTextKeys: Set<String> = []
     @State private var examAnswers: [String: Int] = [:]
     @State private var examRemaining: Int = 0
     @State private var examStarted = false
@@ -217,6 +219,15 @@ struct ExamDetailView: View {
         }
     }
 
+    private func textBinding(key: String) -> Binding<Bool> {
+        Binding(
+            get: { expandedTextKeys.contains(key) },
+            set: { value in
+                if value { expandedTextKeys.insert(key) } else { expandedTextKeys.remove(key) }
+            }
+        )
+    }
+
     private var audioPauseBinding: Binding<Bool> {
         Binding(
             get: { examPaused },
@@ -312,7 +323,9 @@ struct ExamDetailView: View {
         case .material(let material):
             ExamMaterialCard(
                 material: material,
-                text: paper.texts[material.id]
+                text: paper.texts[material.id],
+                showScript: textBinding(key: "\(material.id):script"),
+                showTranslation: textBinding(key: "\(material.id):translation")
             )
         case .listeningGroup(let material, let questions):
             ExamListeningGroupCard(
@@ -324,7 +337,9 @@ struct ExamDetailView: View {
                 examFinished: examTimeUp,
                 locked: isExam && (!examStarted || examTimeUp || examPaused),
                 selectedFor: { qid in isExam ? examAnswers[qid] : progress.answer(examID: examID, questionID: qid) },
-                onChoose: { index, question in choose(index, for: question) }
+                onChoose: { index, question in choose(index, for: question) },
+                showScript: textBinding(key: "\(material.id):script"),
+                showTranslation: textBinding(key: "\(material.id):translation")
             )
         case .question(let question, let selected, let correct, let text, let material):
             ExamQuestionCard(
@@ -656,9 +671,8 @@ private struct ExamAudioCardView: View {
 private struct ExamMaterialCard: View {
     let material: ExamMaterial
     let text: ExamBlockText?
-
-    @State private var showScript = false
-    @State private var showTranslation = false
+    @Binding var showScript: Bool
+    @Binding var showTranslation: Bool
 
     var body: some View {
         let isListening = material.category == .listening
@@ -730,9 +744,8 @@ private struct ExamListeningGroupCard: View {
     let locked: Bool
     let selectedFor: (String) -> Int?
     let onChoose: (Int, ExamQuestion) -> Void
-
-    @State private var showScript = false
-    @State private var showTranslation = false
+    @Binding var showScript: Bool
+    @Binding var showTranslation: Bool
 
     private var script: String { paper.texts[material.id]?.plainSubtitle ?? "" }
     private var translation: String { paper.texts[material.id]?.plainTranslation ?? "" }
