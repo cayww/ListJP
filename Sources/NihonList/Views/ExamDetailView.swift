@@ -6,6 +6,7 @@ struct ExamDetailView: View {
     let exam: ExamIndexEntry
 
     @StateObject private var loader = ExamPaperLoader()
+    @State private var expandedCategories: Set<ExamCategory> = []
     @ObservedObject private var audioCache = ExamAudioCache.shared
     @ObservedObject private var player = ExamAudioPlayer.shared
     @ObservedObject private var progress = ExamProgressStore.shared
@@ -59,13 +60,44 @@ struct ExamDetailView: View {
                     ForEach(ExamCategory.allCases) { category in
                         let catSections = sections.filter { $0.category == category }
                         if !catSections.isEmpty {
-                            Text(category.title)
-                                .font(.system(size: 20, weight: .bold))
-                                .foregroundColor(.primary)
-                                .padding(.top, 6)
-                            ForEach(catSections) { section in
-                                sectionView(section)
+                            let catCount = catSections.reduce(0) { acc, sec in
+                                acc + sec.items.reduce(0) { count, item in
+                                    if case .question = item { return count + 1 }
+                                    return count
+                                }
                             }
+                            VStack(alignment: .leading, spacing: 12) {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        if expandedCategories.contains(category) {
+                                            expandedCategories.remove(category)
+                                        } else {
+                                            expandedCategories.insert(category)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Text(category.title)
+                                            .font(.system(size: 20, weight: .bold))
+                                            .foregroundColor(.primary)
+                                        Text("\(catCount) 题")
+                                            .font(.system(size: 14))
+                                            .foregroundColor(.secondary)
+                                        Spacer(minLength: 0)
+                                        Image(systemName: expandedCategories.contains(category) ? "chevron.up" : "chevron.down")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundColor(.secondary)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                if expandedCategories.contains(category) {
+                                    ForEach(catSections) { section in
+                                        sectionView(section)
+                                    }
+                                }
+                            }
+                            .padding(.top, 6)
                         }
                     }
                 }
@@ -128,10 +160,6 @@ struct ExamDetailView: View {
     private func summaryText(paper: ExamPaper, total: Int, answered: Int) -> String {
         var parts: [String] = ["JLPT \(exam.tag ?? "")", "共 \(total) 题"]
         if answered > 0 { parts.append("已答 \(answered) 题") }
-        if let duration = paper.meta?.duration {
-            if let r = duration.languageKnowledgeReading { parts.append("语言知识・阅读 \(r) 分钟") }
-            if let l = duration.listening { parts.append("听力 \(l) 分钟") }
-        }
         return parts.joined(separator: " · ")
     }
 
