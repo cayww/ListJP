@@ -8,7 +8,7 @@ struct ExamDetailView: View {
     @StateObject private var loader = ExamPaperLoader()
     @State private var expandedCategories: Set<ExamCategory> = []
     @ObservedObject private var audioCache = ExamAudioCache.shared
-    @ObservedObject private var player = ExamAudioPlayer.shared
+    private var player: ExamAudioPlayer { ExamAudioPlayer.shared }
     @ObservedObject private var progress = ExamProgressStore.shared
 
     private var examID: String { exam.examID ?? "" }
@@ -45,7 +45,7 @@ struct ExamDetailView: View {
                 exam: exam,
                 audioEntry: ExamStore.shared.audio(for: exam),
                 cache: audioCache,
-                player: player,
+                player: ExamAudioPlayer.shared,
                 onPlayPause: { handlePlayPause() }
             )
             .padding(.horizontal, 16)
@@ -53,51 +53,54 @@ struct ExamDetailView: View {
             .padding(.bottom, 8)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    Text(summaryText(paper: paper, total: total, answered: answered))
-                        .font(.system(size: 15))
-                        .foregroundColor(.secondary)
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    examHeader(total: total, answered: answered)
                     ForEach(ExamCategory.allCases) { category in
                         let catSections = sections.filter { $0.category == category }
                         if !catSections.isEmpty {
-                            let catCount = catSections.reduce(0) { acc, sec in
-                                acc + sec.items.reduce(0) { count, item in
-                                    if case .question = item { return count + 1 }
-                                    return count
-                                }
-                            }
-                            VStack(alignment: .leading, spacing: 12) {
+                            let stat = categoryStats(catSections, category: category)
+                            let isExpanded = expandedCategories.contains(category)
+                            VStack(alignment: .leading, spacing: 10) {
                                 Button {
                                     withAnimation(.easeInOut(duration: 0.2)) {
-                                        if expandedCategories.contains(category) {
+                                        if isExpanded {
                                             expandedCategories.remove(category)
                                         } else {
                                             expandedCategories.insert(category)
                                         }
                                     }
                                 } label: {
-                                    HStack(spacing: 8) {
-                                        Text(category.title)
-                                            .font(.system(size: 20, weight: .bold))
-                                            .foregroundColor(.primary)
-                                        Text("\(catCount) 题")
-                                            .font(.system(size: 14))
-                                            .foregroundColor(.secondary)
+                                    HStack(spacing: 12) {
+                                        Image(systemName: category.icon)
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundColor(isExpanded ? .brandAccent : .secondary)
+                                            .frame(width: 32, height: 32)
+                                            .background(Circle().fill(isExpanded ? Color.brandAccent.opacity(0.14) : Color.softFill))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(category.title)
+                                                .font(.system(size: 17, weight: .semibold))
+                                                .foregroundColor(.primary)
+                                            Text("\(stat.answered) / \(stat.total) 题")
+                                                .font(.system(size: 13))
+                                                .monospacedDigit()
+                                                .foregroundColor(.secondary)
+                                        }
                                         Spacer(minLength: 0)
-                                        Image(systemName: expandedCategories.contains(category) ? "chevron.up" : "chevron.down")
+                                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                                             .font(.system(size: 14, weight: .semibold))
                                             .foregroundColor(.secondary)
                                     }
+                                    .padding(14)
                                     .contentShape(Rectangle())
+                                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
                                 }
                                 .buttonStyle(.plain)
-                                if expandedCategories.contains(category) {
+                                if isExpanded {
                                     ForEach(catSections) { section in
                                         sectionView(section)
                                     }
                                 }
                             }
-                            .padding(.top, 6)
                         }
                     }
                 }
@@ -105,6 +108,45 @@ struct ExamDetailView: View {
                 .padding(.bottom, 28)
             }
         }
+    }
+
+    private func examHeader(total: Int, answered: Int) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(exam.title)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundColor(.primary)
+                Text("JLPT \(exam.tag ?? "")")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.brandAccent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule(style: .continuous).fill(Color.brandAccent.opacity(0.12)))
+                Spacer(minLength: 0)
+                Text("已答 \(answered) / \(total)")
+                    .font(.system(size: 14, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundColor(.secondary)
+            }
+            ProgressView(value: total > 0 ? Double(answered) / Double(total) : 0)
+                .tint(.brandAccent)
+        }
+        .padding(.top, 2)
+        .padding(.bottom, 4)
+    }
+
+    private func categoryStats(_ sections: [ExamOutlineSection], category: ExamCategory) -> (answered: Int, total: Int) {
+        var total = 0
+        var answered = 0
+        for section in sections where section.category == category {
+            for item in section.items {
+                if case .question(let q) = item {
+                    total += 1
+                    if progress.answer(examID: examID, questionID: q.id) != nil { answered += 1 }
+                }
+            }
+        }
+        return (answered, total)
     }
 
     private var loadingView: some View {
@@ -555,4 +597,15 @@ private func examRateText(_ value: Double) -> String {
         return "\(Int(value.rounded()))×"
     }
     return String(format: "%g×", value)
+}
+
+private extension ExamCategory {
+    var icon: String {
+        switch self {
+        case .vocabulary: return "book"
+        case .grammar: return "list.bullet"
+        case .reading: return "doc.text"
+        case .listening: return "headphones"
+        }
+    }
 }

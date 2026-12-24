@@ -59,7 +59,7 @@ struct ExamStudyView: View {
                         }
                     }
             }
-            .presentationDragIndicator(.visible)
+            .interactiveDismissDisabled(true)
         }
     }
 
