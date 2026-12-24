@@ -30,6 +30,11 @@ final class AppStore: ObservableObject {
         self.database = database
         var loaded = database.loadState() ?? PersistedState()
         Self.migrateLegacyGrammarPlan(in: &loaded)
+        // 错题本只保留真题题目，清理旧版收录的单词 / 语法条目。
+        if let wrong = loaded.wrongBook {
+            let filtered = wrong.filter { $0.id.hasPrefix("exam:") }
+            loaded.wrongBook = filtered.isEmpty ? nil : filtered
+        }
         self.state = loaded
         applyLibrarySettings()
         if let p = self.plan {
@@ -89,6 +94,10 @@ final class AppStore: ObservableObject {
     func applySyncedState(_ newState: PersistedState) {
         var merged = newState
         Self.migrateLegacyGrammarPlan(in: &merged)
+        if let wrong = merged.wrongBook {
+            let filtered = wrong.filter { $0.id.hasPrefix("exam:") }
+            merged.wrongBook = filtered.isEmpty ? nil : filtered
+        }
         guard merged != state else { return }
         state = merged
         applyLibrarySettings()
@@ -138,8 +147,11 @@ final class AppStore: ObservableObject {
 
     // MARK: 错题本
 
+    /// 仅返回真题错题（兼容忽略旧版收录的单词 / 语法条目）。
     func wrongBookEntries() -> [WrongBookEntry] {
-        (state.wrongBook ?? []).sorted { $0.addedAt > $1.addedAt }
+        (state.wrongBook ?? [])
+            .filter { $0.id.hasPrefix("exam:") }
+            .sorted { $0.addedAt > $1.addedAt }
     }
 
     func isInWrongBook(_ id: String) -> Bool {

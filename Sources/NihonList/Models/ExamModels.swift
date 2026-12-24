@@ -507,66 +507,96 @@ struct ExamSession: Codable, Equatable {
 
 // MARK: - 错题本
 
-enum WrongBookKind: String, Codable, CaseIterable, Identifiable {
-    case examQuestion
-    case word
-    case grammar
+/// 某道题在试卷中的上下文（所属大题、阅读文章 / 听力原文、译文）。
+struct ExamQuestionContext {
+    var sectionTitle: String
+    var material: String?
+    var materialTranslation: String?
+}
 
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .examQuestion: return "真题题目"
-        case .word: return "单词"
-        case .grammar: return "语法"
+extension ExamPaper {
+    /// 题目所属大题标题与最近的材料（阅读文章 / 听力原文）。
+    func context(forQuestionID questionID: String) -> ExamQuestionContext? {
+        for section in outline {
+            var lastMaterial: ExamMaterial?
+            for item in section.items {
+                switch item {
+                case .material(let material):
+                    lastMaterial = material
+                case .question(let question) where question.id == questionID:
+                    let mt = lastMaterial.flatMap { texts[$0.id] }
+                    let materialText = mt.map {
+                        [$0.plainTitle, $0.plainSubtitle].filter { !$0.isEmpty }.joined(separator: "\n")
+                    }
+                    let translation = mt?.plainTranslation
+                    return ExamQuestionContext(
+                        sectionTitle: examPlainText(section.title),
+                        material: (materialText ?? "").isEmpty ? nil : materialText,
+                        materialTranslation: (translation ?? "").isEmpty ? nil : translation
+                    )
+                default:
+                    break
+                }
+            }
         }
+        return nil
     }
 }
 
-/// 错题本条目：可来自真题练习 / 考试、平时测试与拼词拼句，或手动添加。
+/// 错题本条目：仅收录真题题目，并保存题干、选项、答案与所属材料上下文，便于离线复习与定位。
 struct WrongBookEntry: Codable, Hashable, Identifiable {
-    /// 唯一键：`exam:<examID>:<questionID>` / `word:<wordID>` / `grammar:<pointID>`
+    /// 唯一键：`exam:<examID>:<questionID>`
     var id: String
-    var kind: WrongBookKind
     var examID: String?
     var examKey: String?
     var examTitle: String?
     var examTag: String?
     var questionID: String?
     var questionNumber: Int?
+    /// 所属板块（文字・語彙 / 文法 / 読解 / 聴解）
+    var categoryTitle: String?
+    /// 所属大题标题
+    var sectionTitle: String?
     var stem: String?
-    var wordID: String?
-    var grammarID: String?
+    /// 阅读文章或听力原文
+    var material: String?
+    var materialTranslation: String?
+    var options: [String]?
+    var correctIndex: Int?
+    var selectedIndex: Int?
+    var analysis: String?
     var source: String
     var addedAt: Date
 
     static func exam(
         exam: ExamIndexEntry,
         question: ExamQuestion,
-        stem: String,
+        paper: ExamPaper,
+        selected: Int?,
         source: String
     ) -> WrongBookEntry {
         let eid = exam.examID ?? exam.key
+        let text = paper.texts[question.id]
+        let ctx = paper.context(forQuestionID: question.id)
         return WrongBookEntry(
             id: "exam:\(eid):\(question.id)",
-            kind: .examQuestion,
             examID: eid,
             examKey: exam.key,
             examTitle: exam.title,
             examTag: exam.tag,
             questionID: question.id,
             questionNumber: question.number,
-            stem: stem.isEmpty ? nil : String(stem.prefix(120)),
+            categoryTitle: question.category.title,
+            sectionTitle: (ctx?.sectionTitle ?? "").isEmpty ? nil : ctx?.sectionTitle,
+            stem: text?.lineTitle,
+            material: ctx?.material,
+            materialTranslation: ctx?.materialTranslation,
+            options: text?.optionLines,
+            correctIndex: Int(question.block.rightAnswer ?? ""),
+            selectedIndex: selected,
+            analysis: (text?.plainAnalysis ?? "").isEmpty ? nil : text?.plainAnalysis,
             source: source,
             addedAt: Date()
         )
-    }
-
-    static func word(id: String, source: String) -> WrongBookEntry {
-        WrongBookEntry(id: "word:\(id)", kind: .word, wordID: id, source: source, addedAt: Date())
-    }
-
-    static func grammar(id: String, source: String) -> WrongBookEntry {
-        WrongBookEntry(id: "grammar:\(id)", kind: .grammar, grammarID: id, source: source, addedAt: Date())
     }
 }

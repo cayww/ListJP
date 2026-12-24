@@ -7,6 +7,7 @@ struct ExamStudyView: View {
     @EnvironmentObject private var store: AppStore
     @State private var selectedExam: ExamIndexEntry?
     @State private var showWrongBook = false
+    @State private var examRunning = false
 
     private let levels = ["N5", "N4", "N3", "N2", "N1"]
 
@@ -80,14 +81,18 @@ struct ExamStudyView: View {
         }
         .sheet(item: $selectedExam) { exam in
             NavigationStack {
-                ExamDetailView(exam: exam)
+                ExamDetailView(exam: exam, examRunning: $examRunning)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
-                            Button("完成") { selectedExam = nil }
+                            Button(examRunning ? "请先暂停" : "完成") { selectedExam = nil }
+                                .disabled(examRunning)
                         }
                     }
             }
             .interactiveDismissDisabled(true)
+        }
+        .onChange(of: selectedExam) { _, new in
+            if new == nil { examRunning = false }
         }
     }
 

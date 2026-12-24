@@ -42,7 +42,6 @@ struct DictionarySheet: View {
             List {
                 localSections
                 aiSection
-                wrongBookSection
                 onlineDictionariesSection
             }
             .listStyle(.insetGrouped)
@@ -276,18 +275,6 @@ struct DictionarySheet: View {
                     }
                 }
                 .disabled(aiLoading)
-            }
-        }
-    }
-
-    private var wrongBookSection: some View {
-        Section {
-            Button {
-                store.toggleWrongBook(.word(id: word.id, source: "手动添加"))
-            } label: {
-                let added = store.isInWrongBook("word:\(word.id)")
-                Label(added ? "移出错题本" : "加入错题本", systemImage: added ? "bookmark.fill" : "bookmark")
-                    .foregroundColor(added ? Color.brandAccent : .primary)
             }
         }
     }

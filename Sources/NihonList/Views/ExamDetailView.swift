@@ -9,6 +9,8 @@ private enum ExamMode: String {
 /// 听力播放器放在「聴解」模块内，按需下载并离线缓存。
 struct ExamDetailView: View {
     let exam: ExamIndexEntry
+    /// 供外层「完成」按钮判断考试是否正在进行（进行中需先暂停才能退出）。
+    @Binding var examRunning: Bool
 
     @EnvironmentObject private var store: AppStore
     @Environment(\.scenePhase) private var scenePhase
@@ -33,6 +35,8 @@ struct ExamDetailView: View {
     private var examID: String { exam.examID ?? "" }
     private var isExam: Bool { mode == .exam }
     private var player: ExamAudioPlayer { isExam ? examPlayer : practicePlayer }
+    /// 考试进行中（已开始、未暂停、未交卷/到时）：此时禁止退出，需先暂停。
+    private var isExamRunning: Bool { isExam && examStarted && !examTimeUp && !examPaused }
 
     private var examDurationSeconds: TimeInterval {
         switch exam.tag {
@@ -61,17 +65,25 @@ struct ExamDetailView: View {
         .onAppear {
             loader.load(exam: exam)
             restoreExamSession()
+            examRunning = isExamRunning
         }
         .onDisappear {
+            // 兜底：即使以其它方式离开，也在暂停状态下保存，避免再次进入时自行继续计时。
+            if isExamRunning {
+                examPaused = true
+            }
             saveExamSession()
+            examRunning = false
             practicePlayer.stop()
             examPlayer.stop()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive {
+                if isExamRunning { examPaused = true }
                 saveExamSession()
             }
         }
+        .onChange(of: isExamRunning) { _, running in examRunning = running }
         .onChange(of: examAnswers) { _, _ in saveExamSession() }
         .onChange(of: examRemaining) { _, _ in saveExamSession() }
         .onChange(of: examPaused) { _, _ in saveExamSession() }
@@ -91,6 +103,7 @@ struct ExamDetailView: View {
                 if examStarted {
                     ExamCountdownView(
                         remaining: $examRemaining,
+                        unanswered: max(0, (loader.paper?.totalQuestions ?? 0) - examAnswers.count),
                         onExpire: { finishExam() },
                         onSubmit: { finishExam() },
                         onRestart: { restartExam() },
@@ -222,7 +235,8 @@ struct ExamDetailView: View {
                     store.addWrongBook(.exam(
                         exam: exam,
                         question: q,
-                        stem: paper.texts[q.id]?.lineTitle ?? "",
+                        paper: paper,
+                        selected: selected,
                         source: "考试"
                     ))
                     wrongCount += 1
@@ -340,6 +354,7 @@ struct ExamDetailView: View {
         case .question(let question, let selected, let correct, let text, let material):
             ExamQuestionCard(
                 exam: exam,
+                paper: paper,
                 question: question,
                 selected: selected,
                 correct: correct,
@@ -403,12 +418,15 @@ struct ExamDetailView: View {
             ToolHaptic.success()
         } else {
             ToolHaptic.warning()
-            store.addWrongBook(.exam(
-                exam: exam,
-                question: question,
-                stem: paperText(for: question),
-                source: "真题练习"
-            ))
+            if let paper = loader.paper {
+                store.addWrongBook(.exam(
+                    exam: exam,
+                    question: question,
+                    paper: paper,
+                    selected: index,
+                    source: "真题练习"
+                ))
+            }
         }
         progress.setAnswer(examID: examID, questionID: question.id, option: index)
     }
@@ -438,10 +456,6 @@ struct ExamDetailView: View {
         }
         .padding(.top, 2)
         .padding(.bottom, 4)
-    }
-
-    private func paperText(for question: ExamQuestion) -> String {
-        loader.paper?.texts[question.id]?.lineTitle ?? ""
     }
 
     private func categoryStats(_ sections: [ExamOutlineSection], category: ExamCategory) -> (answered: Int, total: Int) {
@@ -732,6 +746,7 @@ private struct ExamQuestionCard: View {
     @EnvironmentObject private var store: AppStore
 
     let exam: ExamIndexEntry
+    let paper: ExamPaper
     let question: ExamQuestion
     let selected: Int?
     let correct: Int
@@ -745,12 +760,13 @@ private struct ExamQuestionCard: View {
     @State private var aiText: String?
     @State private var aiError: String?
     @State private var aiLoading = false
+    @State private var aiExpanded = false
 
     private var examID: String { exam.examID ?? exam.key }
     private var aiCacheID: String { "\(examID):\(question.id)" }
     private var showAnswers: Bool { !isExam || examFinished }
     private var wrongBookEntry: WrongBookEntry {
-        .exam(exam: exam, question: question, stem: text?.lineTitle ?? "", source: "手动添加")
+        .exam(exam: exam, question: question, paper: paper, selected: selected, source: "手动添加")
     }
 
     var body: some View {
@@ -823,27 +839,9 @@ private struct ExamQuestionCard: View {
         }
     }
 
+    /// AI 解析默认收起，点按展开后再生成 / 查看内容。
     private var aiSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let aiText {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("AI 解析")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.secondary)
-                    MarkdownContentView(source: aiText)
-                        .textSelection(.enabled)
-                    Text("AI 生成，仅供参考")
-                        .font(.system(size: 13))
-                        .foregroundColor(.secondary)
-                }
-                .padding(.top, 2)
-            }
-            if let aiError {
-                Text(aiError)
-                    .font(.system(size: 14))
-                    .foregroundColor(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             if !AIService.isConfigured(store.settings) {
                 NavigationLink {
                     AISettingsView()
@@ -853,19 +851,54 @@ private struct ExamQuestionCard: View {
                 }
             } else {
                 Button {
-                    generateAIExplanation()
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        aiExpanded.toggle()
+                    }
                 } label: {
-                    HStack(spacing: 8) {
-                        Text(aiText == nil ? "AI 解析" : "重新生成 AI 解析")
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 13))
+                        Text("AI 解析")
                             .font(.system(size: 14, weight: .medium))
-                        Spacer(minLength: 8)
-                        ZStack { if aiLoading { ProgressView().controlSize(.small) } }
-                            .frame(width: 18, height: 18)
+                        Image(systemName: aiExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 12, weight: .semibold))
                     }
                 }
                 .buttonStyle(.plain)
                 .foregroundColor(.brandAccent)
-                .disabled(aiLoading)
+
+                if aiExpanded {
+                    if let aiText {
+                        VStack(alignment: .leading, spacing: 4) {
+                            MarkdownContentView(source: aiText)
+                                .textSelection(.enabled)
+                            Text("AI 生成，仅供参考")
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.top, 2)
+                    }
+                    if let aiError {
+                        Text(aiError)
+                            .font(.system(size: 14))
+                            .foregroundColor(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button {
+                        generateAIExplanation()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(aiText == nil ? "生成 AI 解析" : "重新生成")
+                                .font(.system(size: 14, weight: .medium))
+                            Spacer(minLength: 8)
+                            ZStack { if aiLoading { ProgressView().controlSize(.small) } }
+                                .frame(width: 18, height: 18)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(.brandAccent)
+                    .disabled(aiLoading)
+                }
             }
         }
         .padding(.top, 2)
@@ -1006,6 +1039,7 @@ private extension ExamCategory {
 
 private struct ExamCountdownView: View {
     @Binding var remaining: Int
+    let unanswered: Int
     let onExpire: () -> Void
     let onSubmit: () -> Void
     let onRestart: () -> Void
@@ -1014,6 +1048,7 @@ private struct ExamCountdownView: View {
     @State private var showRestartConfirm = false
 
     private var expired: Bool { remaining <= 0 }
+    private var canSubmit: Bool { unanswered == 0 }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -1032,14 +1067,15 @@ private struct ExamCountdownView: View {
                 Button {
                     showSubmitConfirm = true
                 } label: {
-                    Text("交卷")
+                    Text(canSubmit ? "交卷" : "还剩 \(unanswered) 题")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(.brandAccent)
+                        .foregroundColor(canSubmit ? Color.brandAccent : .secondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Capsule(style: .continuous).fill(Color.brandAccent.opacity(0.12)))
+                        .background(Capsule(style: .continuous).fill(canSubmit ? Color.brandAccent.opacity(0.12) : Color.softFill))
                 }
                 .buttonStyle(.plain)
+                .disabled(!canSubmit)
                 Button {
                     isPaused.toggle()
                 } label: {

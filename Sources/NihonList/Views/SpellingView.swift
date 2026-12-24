@@ -323,9 +323,6 @@ struct SpellingView: View {
             }
         } else {
             wrongCount += 1
-            if let w = current {
-                store.addWrongBook(.word(id: w.id, source: "拼词"))
-            }
             ToolHaptic.warning()
             wrongTileID = tile.id
             let tid = tile.id

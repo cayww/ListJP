@@ -446,9 +446,6 @@ struct GrammarSpellingView: View {
             }
         } else {
             wrongCount += 1
-            if let item = current {
-                store.addWrongBook(.grammar(id: item.id, source: "拼句"))
-            }
             ToolHaptic.warning()
             wrongTileID = tile.id
             let tid = tile.id
