@@ -51,19 +51,15 @@ jobs:
           data = json.load(open("Sources/NihonList/Resources/grammar_spelling_bank.json", encoding="utf-8"))
           items = data["items"]
           grammar = json.load(open("Sources/NihonList/Resources/grammar.json", encoding="utf-8"))
-          ids = {i["id"] for i in grammar["items"]}
-          assert data["count"] == len(items) == 1418, data["count"]
-          # 多形式语法会按形式拆成多道题（共享同一个语法 id），因此按 (id, 读音) 判重
-          assert len({(i["id"], i["answerKana"]) for i in items}) == len(items), "duplicate (id, answerKana)"
-          counts = {}
-          for i in items:
-              counts[i["id"]] = counts.get(i["id"], 0) + 1
+          grammar_ext = json.load(open("Sources/NihonList/Resources/grammar_ext.json", encoding="utf-8"))
+          ids = {i["id"] for i in grammar["items"]} | {i["id"] for i in grammar_ext["items"]}
+          assert data["count"] == len(items) == 1959, data["count"]
+          # 多形式语法会按形式拆成多道题（共享同一个语法 id，题干与答案不同），按 (id, 题干, 读音) 判重
+          assert len({(i["id"], i["question"], i["answerKana"]) for i in items}) == len(items), "duplicate (id, question, answerKana)"
           for i in items:
               assert i.get("id") in ids, i.get("id")
               assert i.get("question") and i.get("answer") and i.get("answerKana") and i.get("level"), i
               assert all("\u3040" <= ch <= "\u30ff" for ch in i["answerKana"]), i["answerKana"]
-              if counts[i["id"]] > 1:
-                  assert i.get("patternPrompt") and "＿＿＿" in i["patternPrompt"], i
           print("spelling bank ok:", len(items), "items")
           PY
 

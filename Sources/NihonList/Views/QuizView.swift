@@ -466,6 +466,7 @@ struct QuizView: View {
             if !wrongWords.contains(where: { $0.id == q.word.id }) {
                 wrongWords.append(q.word)
             }
+            store.addWrongBook(.word(id: q.word.id, source: "单词测试"))
             ToolHaptic.tap()
         }
         store.recordQuizAnswer(wordID: q.word.id, correct: correct)

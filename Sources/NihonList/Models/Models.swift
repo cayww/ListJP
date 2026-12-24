@@ -474,10 +474,11 @@ struct CustomDeck: Codable, Identifiable, Hashable {
     var words: [VocabWord]
 }
 
-/// AI 释义缓存类型：单词 / 语法。
+/// AI 释义缓存类型：单词 / 语法 / 真题题目。
 enum AIExplanationKind: String {
     case word
     case grammar
+    case examQuestion
 }
 
 /// AI 释义缓存条目：生成成功后保存，重新生成时覆盖 content 与 updatedAt（保留 createdAt）。
@@ -505,8 +506,10 @@ struct PersistedState: Codable, Equatable {
     var grammarPlans: [String: GrammarPlanProgress]? = nil
     /// 当前激活的语法计划键。
     var grammarLastKeyRaw: String? = nil
-    /// AI 释义缓存，键为 `word:<id>` / `grammar:<id>`。
+    /// AI 释义缓存，键为 `word:<id>` / `grammar:<id>` / `examQuestion:<examID>:<questionID>`。
     var aiExplanations: [String: AIExplanation]? = nil
+    /// 错题本：真题错题、平时练习错题与手动添加的题目。
+    var wrongBook: [WrongBookEntry]? = nil
 }
 
 // MARK: - Learning tasks

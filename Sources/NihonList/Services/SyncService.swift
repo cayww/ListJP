@@ -349,6 +349,7 @@ final class SyncService: ObservableObject {
             let customWordRecords = try decodeMap(.customWords, CustomWord.self)
             let customDeckRecords = try decodeMap(.customDecks, CustomDeck.self)
             let aiRecords = try decodeMap(.aiExplanations, AIExplanation.self)
+            let wrongBookRecords = try decodeMap(.wrongBook, WrongBookEntry.self)
             let metaRecords = try decodeMap(.meta, String.self)
 
             func hasEntries<T: Codable & Equatable>(_ records: [SyncRecord<SyncedMap<T>>]) -> Bool {
@@ -357,7 +358,7 @@ final class SyncService: ObservableObject {
             let hadRemoteEntries = hasEntries(prefRecords) || hasEntries(wordRecords) || hasEntries(grammarRecords)
                 || hasEntries(wordPlanRecords) || hasEntries(grammarPlanRecords) || hasEntries(studyRecords)
                 || hasEntries(customWordRecords) || hasEntries(customDeckRecords) || hasEntries(aiRecords)
-                || hasEntries(metaRecords)
+                || hasEntries(wrongBookRecords) || hasEntries(metaRecords)
 
             let pref = try SyncMergeEngine.mergePreferences(local: state.settings, known: knownMeta.preferences, records: prefRecords, clock: clock)
             let words = try SyncMergeEngine.mergeCollection(domain: .wordStates, localItems: state.wordStates, known: knownMeta.known(for: .wordStates), records: wordRecords, clock: clock)
@@ -380,6 +381,13 @@ final class SyncService: ObservableObject {
                 clock: clock
             )
             let ai = try SyncMergeEngine.mergeCollection(domain: .aiExplanations, localItems: state.aiExplanations ?? [:], known: knownMeta.known(for: .aiExplanations), records: aiRecords, clock: clock)
+            let wrongBook = try SyncMergeEngine.mergeCollection(
+                domain: .wrongBook,
+                localItems: Dictionary((state.wrongBook ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
+                known: knownMeta.known(for: .wrongBook),
+                records: wrongBookRecords,
+                clock: clock
+            )
             var localMetaItems: [String: String] = [:]
             if let v = state.lastLevelRaw { localMetaItems["lastLevelRaw"] = v }
             if let v = state.grammarLastKeyRaw { localMetaItems["grammarLastKeyRaw"] = v }
@@ -399,12 +407,13 @@ final class SyncService: ObservableObject {
                 $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt < $1.createdAt
             }
             newState.aiExplanations = ai.items
+            newState.wrongBook = wrongBook.items.values.sorted { $0.addedAt > $1.addedAt }
             newState.lastLevelRaw = meta.items["lastLevelRaw"]
             newState.grammarLastKeyRaw = meta.items["grammarLastKeyRaw"]
 
             let anyLocalEdits = pref.localEdits || words.localEdits || grammar.localEdits || wordPlans.localEdits
                 || grammarPlans.localEdits || study.localEdits || customWords.localEdits
-                || customDecks.localEdits || ai.localEdits || meta.localEdits
+                || customDecks.localEdits || ai.localEdits || wrongBook.localEdits || meta.localEdits
             let anyApplied = newState != local
 
             var writes: [(SyncDomain, Data)] = []
@@ -422,6 +431,7 @@ final class SyncService: ObservableObject {
             try appendWrite(.customWords, customWords.payload, customWords.needsPublish)
             try appendWrite(.customDecks, customDecks.payload, customDecks.needsPublish)
             try appendWrite(.aiExplanations, ai.payload, ai.needsPublish)
+            try appendWrite(.wrongBook, wrongBook.payload, wrongBook.needsPublish)
             try appendWrite(.meta, meta.payload, meta.needsPublish)
 
             let deviceID = self.deviceID
@@ -451,6 +461,7 @@ final class SyncService: ObservableObject {
             newKnown.setKnown(customWords.known, for: .customWords)
             newKnown.setKnown(customDecks.known, for: .customDecks)
             newKnown.setKnown(ai.known, for: .aiExplanations)
+            newKnown.setKnown(wrongBook.known, for: .wrongBook)
             newKnown.setKnown(meta.known, for: .meta)
             let knownToSave = newKnown
             try await Task.detached(priority: .utility) {

@@ -90,6 +90,11 @@ final class SQLiteDatabase {
             updated_at REAL NOT NULL,
             PRIMARY KEY (kind, item_id)
         );
+        CREATE TABLE IF NOT EXISTS wrong_book (
+            id TEXT PRIMARY KEY,
+            json TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0
+        );
         """
         exec(sql)
     }
@@ -217,6 +222,17 @@ final class SQLiteDatabase {
                 }
                 sqlite3_finalize(stmt)
                 if !map.isEmpty { state.aiExplanations = map }
+            }
+
+            if let stmt = prepare("SELECT json FROM wrong_book ORDER BY sort_order ASC") {
+                var entries: [WrongBookEntry] = []
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    if let entry = decodeJSON(WrongBookEntry.self, from: columnText(stmt, 0)) {
+                        entries.append(entry)
+                    }
+                }
+                sqlite3_finalize(stmt)
+                if !entries.isEmpty { state.wrongBook = entries }
             }
 
             return state
@@ -355,6 +371,20 @@ final class SQLiteDatabase {
                     bindText(stmt, 5, item.model)
                     bindDate(stmt, 6, item.createdAt)
                     bindDate(stmt, 7, item.updatedAt)
+                    sqlite3_step(stmt)
+                }
+                sqlite3_finalize(stmt)
+            }
+
+            exec("DELETE FROM wrong_book;")
+            if let stmt = prepare("INSERT INTO wrong_book (id, json, sort_order) VALUES (?, ?, ?)"),
+               let entries = state.wrongBook {
+                for (index, entry) in entries.enumerated() {
+                    sqlite3_reset(stmt)
+                    sqlite3_clear_bindings(stmt)
+                    bindText(stmt, 1, entry.id)
+                    bindText(stmt, 2, encodeJSON(entry) ?? "{}")
+                    bindInt(stmt, 3, index)
                     sqlite3_step(stmt)
                 }
                 sqlite3_finalize(stmt)

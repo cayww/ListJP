@@ -62,6 +62,16 @@ struct GrammarDetailView: View {
 
             aiSection
 
+            Section {
+                Button {
+                    store.toggleWrongBook(.grammar(id: point.id, source: "手动添加"))
+                } label: {
+                    let added = store.isInWrongBook("grammar:\(point.id)")
+                    Label(added ? "移出错题本" : "加入错题本", systemImage: added ? "bookmark.fill" : "bookmark")
+                        .foregroundColor(added ? Color.brandAccent : .primary)
+                }
+            }
+
             ForEach(Array(point.senses.enumerated()), id: \.offset) { index, sense in
                 Section {
                     if !sense.meaning.isEmpty {

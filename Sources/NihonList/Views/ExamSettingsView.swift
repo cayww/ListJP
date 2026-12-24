@@ -4,6 +4,7 @@ import SwiftUI
 struct ExamSettingsView: View {
     @ObservedObject private var audioCache = ExamAudioCache.shared
     @ObservedObject private var progress = ExamProgressStore.shared
+    @EnvironmentObject private var store: AppStore
     @State private var paperBytes: Int64 = ExamPaperLoader.cachedBytes()
     @AppStorage("examSelectedLevel") private var selectedLevel: String = "N1"
 
@@ -34,6 +35,14 @@ struct ExamSettingsView: View {
                     progress.resetAll()
                 }
                 .disabled(progress.totalAnswered == 0)
+                Button("清除进行中的考试状态", role: .destructive) {
+                    progress.clearAllSessions()
+                }
+                .disabled(progress.sessions.isEmpty)
+                Button("清空错题本", role: .destructive) {
+                    store.clearWrongBook()
+                }
+                .disabled(store.wrongBookEntries().isEmpty)
             }
             Section {
                 Text("真题听力与试卷首次使用时从 Gitee 按需下载，下载后可离线使用；答题记录仅保存在本机。")

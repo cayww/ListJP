@@ -10,6 +10,10 @@ enum AIService {
     你是日语语法助手。请用简体中文简洁解释用户给出的日语语法。只返回 Markdown 正文（可用 ## 小标题、无序列表、加粗），不要用代码块围栏包裹，不要输出 Markdown 之外的任何开场白或结语。内容包含：核心含义、接续方式、使用条件与注意点、1-2 个简短例句（附中文翻译）、容易混淆的相近语法。控制在 300 字以内，不确定的内容请明说，不要编造。
     """
 
+    private static let examSystemPrompt = """
+    你是 JLPT 真题解析助手。请用简体中文简洁解析用户给出的日语考试题目。只返回 Markdown 正文（可用 ## 小标题、无序列表、加粗），不要用代码块围栏包裹，不要输出 Markdown 之外的任何开场白或结语。内容包含：正确答案与中文意思、解题思路、涉及的重点词汇或语法、容易出错的地方；若题目附有材料或听力原文，请结合内容说明。控制在 300 字以内，不确定的内容请明说，不要编造。
+    """
+
     static func isConfigured(_ settings: AppSettings) -> Bool {
         let endpoint = settings.aiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = settings.aiModel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -61,6 +65,44 @@ enum AIService {
         }
         let prompt = parts.joined(separator: "\n")
         return try await chatCompletion(instructions: grammarSystemPrompt, prompt: prompt, settings: settings)
+    }
+
+    /// 针对 JLPT 真题单题的 AI 解析（练习模式或考试交卷后使用）。
+    static func explain(
+        exam: ExamIndexEntry,
+        question: ExamQuestion,
+        material: String? = nil,
+        selected: Int? = nil,
+        correct: Int,
+        settings: AppSettings
+    ) async throws -> String {
+        var parts = [
+            "试卷：\(exam.title)",
+            "级别：JLPT \(exam.tag ?? "")",
+            "板块：\(question.category.title)",
+            "题号：\(question.number)",
+        ]
+        let text = examPlainText(question.block.title ?? "")
+        if !text.isEmpty { parts.append("题干：\(text)") }
+        let options = (question.block.options ?? []).map { examSingleLine($0) }
+        for (idx, option) in options.enumerated() {
+            parts.append("选项 \(idx + 1)：\(option)")
+        }
+        if let material, !material.isEmpty {
+            parts.append("相关材料/原文：\(String(material.prefix(1200)))")
+        }
+        if let selected, selected >= 0, selected < options.count {
+            parts.append("用户选择：选项 \(selected + 1)")
+        }
+        if correct >= 0, correct < options.count {
+            parts.append("正确答案：选项 \(correct + 1)（\(options[correct])）")
+        }
+        let analysis = examPlainText(question.block.analysis ?? "")
+        if !analysis.isEmpty {
+            parts.append("现有解析：\(String(analysis.prefix(600)))")
+        }
+        let prompt = parts.joined(separator: "\n")
+        return try await chatCompletion(instructions: examSystemPrompt, prompt: prompt, settings: settings)
     }
 
     /// 设置页「测试连接」：用最小请求验证地址、模型与 Key。

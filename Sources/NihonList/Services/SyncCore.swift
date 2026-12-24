@@ -228,6 +228,7 @@ enum SyncDomain: String, CaseIterable {
     case customWords = "custom-words"
     case customDecks = "custom-decks"
     case aiExplanations = "ai-explanations"
+    case wrongBook = "wrong-book"
     case meta
 
     var fileName: String { rawValue + ".json" }

@@ -408,7 +408,10 @@ final class ExamProgressStore: ObservableObject {
     static let shared = ExamProgressStore()
 
     @Published private(set) var answers: [String: [String: Int]] = [:]
+    /// 进行中/已暂停的考试会话：按 examID 持久化，退出页面或重启 App 后可继续。
+    @Published private(set) var sessions: [String: ExamSession] = [:]
     private let fileURL: URL
+    private let sessionURL: URL
 
     private init() {
         let fm = FileManager.default
@@ -416,9 +419,14 @@ final class ExamProgressStore: ObservableObject {
         let dir = support.appendingPathComponent("NihonList", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("exam-answers.json")
+        sessionURL = dir.appendingPathComponent("exam-sessions.json")
         if let data = try? Data(contentsOf: fileURL),
            let decoded = try? JSONDecoder().decode([String: [String: Int]].self, from: data) {
             answers = decoded
+        }
+        if let data = try? Data(contentsOf: sessionURL),
+           let decoded = try? JSONDecoder().decode([String: ExamSession].self, from: data) {
+            sessions = decoded
         }
     }
 
@@ -452,9 +460,113 @@ final class ExamProgressStore: ObservableObject {
         save()
     }
 
+    func session(examID: String) -> ExamSession? {
+        guard !examID.isEmpty else { return nil }
+        return sessions[examID]
+    }
+
+    func saveSession(_ session: ExamSession) {
+        guard !session.examID.isEmpty else { return }
+        sessions[session.examID] = session
+        if let data = try? JSONEncoder().encode(sessions) {
+            try? data.write(to: sessionURL, options: .atomic)
+        }
+    }
+
+    func clearSession(examID: String) {
+        guard sessions.removeValue(forKey: examID) != nil else { return }
+        if let data = try? JSONEncoder().encode(sessions) {
+            try? data.write(to: sessionURL, options: .atomic)
+        }
+    }
+
+    func clearAllSessions() {
+        guard !sessions.isEmpty else { return }
+        sessions = [:]
+        if let data = try? JSONEncoder().encode(sessions) {
+            try? data.write(to: sessionURL, options: .atomic)
+        }
+    }
+
     private func save() {
         if let data = try? JSONEncoder().encode(answers) {
             try? data.write(to: fileURL, options: .atomic)
         }
+    }
+}
+
+/// 单套试卷的考试进度快照（暂停 / 剩余时间 / 作答 / 是否交卷或到时）。
+struct ExamSession: Codable, Equatable {
+    var examID: String
+    var answers: [String: Int]
+    var remaining: Int
+    var paused: Bool
+    var timeUp: Bool
+    var updatedAt: Date
+}
+
+// MARK: - 错题本
+
+enum WrongBookKind: String, Codable, CaseIterable, Identifiable {
+    case examQuestion
+    case word
+    case grammar
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .examQuestion: return "真题题目"
+        case .word: return "单词"
+        case .grammar: return "语法"
+        }
+    }
+}
+
+/// 错题本条目：可来自真题练习 / 考试、平时测试与拼词拼句，或手动添加。
+struct WrongBookEntry: Codable, Hashable, Identifiable {
+    /// 唯一键：`exam:<examID>:<questionID>` / `word:<wordID>` / `grammar:<pointID>`
+    var id: String
+    var kind: WrongBookKind
+    var examID: String?
+    var examKey: String?
+    var examTitle: String?
+    var examTag: String?
+    var questionID: String?
+    var questionNumber: Int?
+    var stem: String?
+    var wordID: String?
+    var grammarID: String?
+    var source: String
+    var addedAt: Date
+
+    static func exam(
+        exam: ExamIndexEntry,
+        question: ExamQuestion,
+        stem: String,
+        source: String
+    ) -> WrongBookEntry {
+        let eid = exam.examID ?? exam.key
+        return WrongBookEntry(
+            id: "exam:\(eid):\(question.id)",
+            kind: .examQuestion,
+            examID: eid,
+            examKey: exam.key,
+            examTitle: exam.title,
+            examTag: exam.tag,
+            questionID: question.id,
+            questionNumber: question.number,
+            stem: stem.isEmpty ? nil : String(stem.prefix(120)),
+            source: source,
+            addedAt: Date()
+        )
+    }
+
+    static func word(id: String, source: String) -> WrongBookEntry {
+        WrongBookEntry(id: "word:\(id)", kind: .word, wordID: id, source: source, addedAt: Date())
+    }
+
+    static func grammar(id: String, source: String) -> WrongBookEntry {
+        WrongBookEntry(id: "grammar:\(id)", kind: .grammar, grammarID: id, source: source, addedAt: Date())
     }
 }

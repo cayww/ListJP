@@ -8,6 +8,7 @@ struct SettingsView: View {
 
     @State private var showWordbook = false
     @State private var showGrammarBook = false
+    @State private var showWrongBook = false
 
     private var enabledDictionaryCount: Int {
         store.settings.dictionaries.filter { $0.enabled }.count
@@ -86,6 +87,18 @@ struct SettingsView: View {
                         )
                     }
                     .foregroundColor(.primary)
+                    Button {
+                        showWrongBook = true
+                    } label: {
+                        SettingsRow(
+                            icon: "bookmark.fill",
+                            color: .red,
+                            title: "错题本",
+                            detail: "\(store.wrongBookEntries().count) 道题",
+                            showsChevron: true
+                        )
+                    }
+                    .foregroundColor(.primary)
                 }
 
                 ReminderSettingsSection()
@@ -160,6 +173,7 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showWordbook) { WordbookView() }
             .sheet(isPresented: $showGrammarBook) { GrammarBookView() }
+            .sheet(isPresented: $showWrongBook) { WrongBookView() }
         }
         .presentationDragIndicator(.visible)
     }

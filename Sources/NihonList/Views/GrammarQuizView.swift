@@ -452,6 +452,7 @@ struct GrammarQuizView: View {
             if !wrongPoints.contains(where: { $0.id == q.point.id }) {
                 wrongPoints.append(q.point)
             }
+            store.addWrongBook(.grammar(id: q.point.id, source: "语法测试"))
             ToolHaptic.tap()
         }
         store.recordGrammarQuizAnswer(pointID: q.point.id, correct: correct)

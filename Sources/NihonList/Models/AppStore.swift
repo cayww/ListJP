@@ -136,6 +136,45 @@ final class AppStore: ObservableObject {
         saveNow()
     }
 
+    // MARK: 错题本
+
+    func wrongBookEntries() -> [WrongBookEntry] {
+        (state.wrongBook ?? []).sorted { $0.addedAt > $1.addedAt }
+    }
+
+    func isInWrongBook(_ id: String) -> Bool {
+        state.wrongBook?.contains { $0.id == id } ?? false
+    }
+
+    func addWrongBook(_ entry: WrongBookEntry) {
+        var list = state.wrongBook ?? []
+        guard !list.contains(where: { $0.id == entry.id }) else { return }
+        list.insert(entry, at: 0)
+        state.wrongBook = list
+        scheduleSave()
+    }
+
+    func removeWrongBook(id: String) {
+        guard var list = state.wrongBook, list.contains(where: { $0.id == id }) else { return }
+        list.removeAll { $0.id == id }
+        state.wrongBook = list
+        scheduleSave()
+    }
+
+    func toggleWrongBook(_ entry: WrongBookEntry) {
+        if isInWrongBook(entry.id) {
+            removeWrongBook(id: entry.id)
+        } else {
+            addWrongBook(entry)
+        }
+    }
+
+    func clearWrongBook() {
+        guard state.wrongBook != nil else { return }
+        state.wrongBook = nil
+        scheduleSave()
+    }
+
     // MARK: Backup (export / import)
 
     /// 导出全部学习数据（计划、打卡、不会程度、生词本、已掌握记录、设置）为 JSON。

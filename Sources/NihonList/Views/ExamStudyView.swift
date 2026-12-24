@@ -4,8 +4,9 @@ import SwiftUI
 struct ExamStudyView: View {
     @AppStorage("examSelectedLevel") private var selectedLevel: String = "N1"
     @ObservedObject private var audioCache = ExamAudioCache.shared
-    @ObservedObject private var progress = ExamProgressStore.shared
+    @EnvironmentObject private var store: AppStore
     @State private var selectedExam: ExamIndexEntry?
+    @State private var showWrongBook = false
 
     private let levels = ["N5", "N4", "N3", "N2", "N1"]
 
@@ -41,15 +42,42 @@ struct ExamStudyView: View {
                         }
                     }
                 } header: {
-                    Text("\(selectedLevel) · \(exams.count) 套真题")
-                        .font(.system(size: 15))
-                        .foregroundColor(.secondary)
-                        .textCase(nil)
+                    HStack(spacing: 8) {
+                        Text("\(selectedLevel) · \(exams.count) 套真题")
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
+                            .textCase(nil)
+                        Spacer(minLength: 8)
+                        Button {
+                            showWrongBook = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "bookmark")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text("错题本")
+                                    .font(.system(size: 14, weight: .medium))
+                                let count = store.wrongBookEntries().count
+                                if count > 0 {
+                                    Text("\(count)")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Capsule().fill(Color.brandAccent))
+                                }
+                            }
+                            .foregroundColor(.brandAccent)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
             .listStyle(.insetGrouped)
         }
         .background(AppBackground())
+        .sheet(isPresented: $showWrongBook) {
+            WrongBookView()
+        }
         .sheet(item: $selectedExam) { exam in
             NavigationStack {
                 ExamDetailView(exam: exam)
@@ -77,7 +105,6 @@ struct ExamStudyView: View {
 
     private func examRow(_ exam: ExamIndexEntry) -> some View {
         let examID = exam.examID ?? ""
-        let answered = progress.answeredCount(examID: examID)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(exam.title)
@@ -85,9 +112,6 @@ struct ExamStudyView: View {
                     .foregroundColor(.primary)
                 HStack(spacing: 6) {
                     Text("JLPT \(exam.tag ?? "") · 真题")
-                    if answered > 0 {
-                        Text("· 已答 \(answered) 题")
-                    }
                     if !examID.isEmpty, audioCache.hasLocal(examID) {
                         Image(systemName: "arrow.down.circle.fill")
                             .foregroundColor(.doneGreen)

@@ -10,6 +10,8 @@ private enum ExamMode: String {
 struct ExamDetailView: View {
     let exam: ExamIndexEntry
 
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var loader = ExamPaperLoader()
     // 用 @State 持有引用（而非 @StateObject），避免播放器每 0.25 秒的进度更新带动整个试卷页重算；
     // 只有听力卡片自己 @ObservedObject 订阅播放器。
@@ -18,6 +20,7 @@ struct ExamDetailView: View {
     @State private var expandedCategories: Set<ExamCategory> = []
     @State private var mode: ExamMode = .practice
     @State private var examAnswers: [String: Int] = [:]
+    @State private var examRemaining: Int = 0
     @State private var examStarted = false
     @State private var examPaused = false
     @State private var examTimeUp = false
@@ -57,11 +60,22 @@ struct ExamDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             loader.load(exam: exam)
+            restoreExamSession()
         }
         .onDisappear {
+            saveExamSession()
             practicePlayer.stop()
             examPlayer.stop()
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background || phase == .inactive {
+                saveExamSession()
+            }
+        }
+        .onChange(of: examAnswers) { _, _ in saveExamSession() }
+        .onChange(of: examRemaining) { _, _ in saveExamSession() }
+        .onChange(of: examPaused) { _, _ in saveExamSession() }
+        .onChange(of: examTimeUp) { _, _ in saveExamSession() }
     }
 
     // MARK: - 页面
@@ -76,11 +90,12 @@ struct ExamDetailView: View {
             if isExam {
                 if examStarted {
                     ExamCountdownView(
-                        duration: examDurationSeconds,
-                        onExpire: { examTimeUp = true },
+                        remaining: $examRemaining,
+                        onExpire: { finishExam() },
+                        onSubmit: { finishExam() },
+                        onRestart: { restartExam() },
                         isPaused: $examPaused
                     )
-                    .id(examSession)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
                 } else {
@@ -143,6 +158,7 @@ struct ExamDetailView: View {
 
     private func startExam() {
         examAnswers = [:]
+        examRemaining = Int(examDurationSeconds)
         examTimeUp = false
         examPaused = false
         examWasPlaying = false
@@ -150,6 +166,75 @@ struct ExamDetailView: View {
         examSession = UUID()
         examPlayer.stop()
         loadedRowLimit = max(loadedRowLimit, 120)
+        saveExamSession()
+    }
+
+    private func restartExam() {
+        progress.clearSession(examID: examID)
+        startExam()
+    }
+
+    /// 从本机恢复考试进度（作答、剩余时间、暂停与时间到状态）。
+    private func restoreExamSession() {
+        examRemaining = Int(examDurationSeconds)
+        guard let saved = progress.session(examID: examID) else {
+            examAnswers = [:]
+            examStarted = false
+            examPaused = false
+            examTimeUp = false
+            return
+        }
+        examAnswers = saved.answers
+        examRemaining = max(0, saved.remaining)
+        examStarted = true
+        examPaused = saved.paused && !saved.timeUp
+        examTimeUp = saved.timeUp || saved.remaining <= 0
+        examWasPlaying = false
+    }
+
+    private func saveExamSession() {
+        guard examStarted, !examID.isEmpty else { return }
+        progress.saveSession(ExamSession(
+            examID: examID,
+            answers: examAnswers,
+            remaining: max(0, examRemaining),
+            paused: examPaused,
+            timeUp: examTimeUp,
+            updatedAt: Date()
+        ))
+    }
+
+    /// 交卷或时间到：锁定答案，并把本次答错的真题收入错题本。
+    private func finishExam() {
+        guard !examTimeUp else { return }
+        examTimeUp = true
+        examPaused = false
+        examWasPlaying = false
+        examPlayer.stop()
+        var wrongCount = 0
+        if let paper = loader.paper {
+            for section in paper.outline {
+                for item in section.items {
+                    guard case .question(let q) = item,
+                          let selected = examAnswers[q.id] else { continue }
+                    let correct = Int(q.block.rightAnswer ?? "") ?? -1
+                    guard selected != correct else { continue }
+                    store.addWrongBook(.exam(
+                        exam: exam,
+                        question: q,
+                        stem: paper.texts[q.id]?.lineTitle ?? "",
+                        source: "考试"
+                    ))
+                    wrongCount += 1
+                }
+            }
+        }
+        saveExamSession()
+        if wrongCount > 0 {
+            store.toast = "已交卷，\(wrongCount) 道错题已收入错题本"
+        } else {
+            store.toast = "已交卷"
+        }
     }
 
     private var modeBar: some View {
@@ -162,19 +247,19 @@ struct ExamDetailView: View {
         .padding(.top, 4)
         .padding(.bottom, 8)
         .onChange(of: mode) { _, newMode in
-            examPaused = false
             examWasPlaying = false
             if newMode == .exam {
                 practicePlayer.pause()
                 examPlayer.stop()
-                examAnswers = [:]
-                examStarted = false
-                examTimeUp = false
+                restoreExamSession()
                 expandedCategories = []
             } else {
                 examPlayer.stop()
-                examStarted = false
-                examTimeUp = false
+                // 离开考试页时自动暂停倒计时，回来后需手动继续，进度已持久化。
+                if examStarted && !examTimeUp && !examPaused {
+                    examPaused = true
+                }
+                saveExamSession()
                 expandedCategories = []
             }
         }
@@ -208,14 +293,19 @@ struct ExamDetailView: View {
                 if !section.title.isEmpty {
                     rows.append(.sectionTitle(id: section.id, title: section.title))
                 }
+                var currentMaterial: String? = nil
                 for item in section.items {
                     switch item {
                     case .material(let material):
+                        let text = paper.texts[material.id]
+                        currentMaterial = [text?.plainTitle, text?.plainSubtitle]
+                            .compactMap { $0 }.filter { !$0.isEmpty }
+                            .joined(separator: "\n")
                         rows.append(.material(material))
                     case .question(let question):
                         let selected = isExam ? examAnswers[question.id] : progress.answer(examID: examID, questionID: question.id)
                         let correct = Int(question.block.rightAnswer ?? "") ?? -1
-                        rows.append(.question(question, selected: selected, correct: correct, text: paper.texts[question.id]))
+                        rows.append(.question(question, selected: selected, correct: correct, text: paper.texts[question.id], material: currentMaterial))
                     }
                 }
             }
@@ -247,13 +337,16 @@ struct ExamDetailView: View {
                 material: material,
                 text: paper.texts[material.id]
             )
-        case .question(let question, let selected, let correct, let text):
+        case .question(let question, let selected, let correct, let text, let material):
             ExamQuestionCard(
+                exam: exam,
                 question: question,
                 selected: selected,
                 correct: correct,
                 text: text,
+                material: material,
                 isExam: isExam,
+                examFinished: examTimeUp,
                 locked: isExam && (!examStarted || examTimeUp || examPaused),
                 onChoose: { index in choose(index, for: question) }
             )
@@ -310,6 +403,12 @@ struct ExamDetailView: View {
             ToolHaptic.success()
         } else {
             ToolHaptic.warning()
+            store.addWrongBook(.exam(
+                exam: exam,
+                question: question,
+                stem: paperText(for: question),
+                source: "真题练习"
+            ))
         }
         progress.setAnswer(examID: examID, questionID: question.id, option: index)
     }
@@ -339,6 +438,10 @@ struct ExamDetailView: View {
         }
         .padding(.top, 2)
         .padding(.bottom, 4)
+    }
+
+    private func paperText(for question: ExamQuestion) -> String {
+        loader.paper?.texts[question.id]?.lineTitle ?? ""
     }
 
     private func categoryStats(_ sections: [ExamOutlineSection], category: ExamCategory) -> (answered: Int, total: Int) {
@@ -626,19 +729,49 @@ private struct ExamMaterialCard: View {
 // MARK: - 题目卡片
 
 private struct ExamQuestionCard: View {
+    @EnvironmentObject private var store: AppStore
+
+    let exam: ExamIndexEntry
     let question: ExamQuestion
     let selected: Int?
     let correct: Int
     let text: ExamBlockText?
+    let material: String?
     let isExam: Bool
+    let examFinished: Bool
     let locked: Bool
     let onChoose: (Int) -> Void
+
+    @State private var aiText: String?
+    @State private var aiError: String?
+    @State private var aiLoading = false
+
+    private var examID: String { exam.examID ?? exam.key }
+    private var aiCacheID: String { "\(examID):\(question.id)" }
+    private var showAnswers: Bool { !isExam || examFinished }
+    private var wrongBookEntry: WrongBookEntry {
+        .exam(exam: exam, question: question, stem: text?.lineTitle ?? "", source: "手动添加")
+    }
 
     var body: some View {
         let stem = text?.lineTitle ?? ""
         let options = text?.optionLines ?? []
         let analysis = text?.plainAnalysis ?? ""
         return VStack(alignment: .leading, spacing: 10) {
+            if showAnswers {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button {
+                        store.toggleWrongBook(wrongBookEntry)
+                    } label: {
+                        let added = store.isInWrongBook(wrongBookEntry.id)
+                        Label(added ? "已收录" : "加入错题本", systemImage: added ? "bookmark.fill" : "bookmark")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(added ? Color.brandAccent : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
             HStack(alignment: .top, spacing: 8) {
                 Text("\(question.number)")
                     .font(.system(size: 15, weight: .bold))
@@ -663,7 +796,7 @@ private struct ExamQuestionCard: View {
                     }
                 }
             }
-            if !isExam, selected != nil, !analysis.isEmpty {
+            if showAnswers, selected != nil, !analysis.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("解析")
                         .font(.system(size: 15, weight: .semibold))
@@ -676,10 +809,96 @@ private struct ExamQuestionCard: View {
                 }
                 .padding(.top, 2)
             }
+            if showAnswers {
+                aiSection
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+        .onAppear {
+            if aiText == nil {
+                aiText = store.cachedAIExplanation(kind: .examQuestion, id: aiCacheID)
+            }
+        }
+    }
+
+    private var aiSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let aiText {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("AI 解析")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.secondary)
+                    MarkdownContentView(source: aiText)
+                        .textSelection(.enabled)
+                    Text("AI 生成，仅供参考")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                }
+                .padding(.top, 2)
+            }
+            if let aiError {
+                Text(aiError)
+                    .font(.system(size: 14))
+                    .foregroundColor(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !AIService.isConfigured(store.settings) {
+                NavigationLink {
+                    AISettingsView()
+                } label: {
+                    Label("配置 AI 解析", systemImage: "key")
+                        .font(.system(size: 14))
+                }
+            } else {
+                Button {
+                    generateAIExplanation()
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(aiText == nil ? "AI 解析" : "重新生成 AI 解析")
+                            .font(.system(size: 14, weight: .medium))
+                        Spacer(minLength: 8)
+                        ZStack { if aiLoading { ProgressView().controlSize(.small) } }
+                            .frame(width: 18, height: 18)
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundColor(.brandAccent)
+                .disabled(aiLoading)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func generateAIExplanation() {
+        aiLoading = true
+        aiError = nil
+        let selected = self.selected
+        let correct = self.correct
+        let settings = store.settings
+        let exam = self.exam
+        let question = self.question
+        let material = self.material
+        let cacheID = self.aiCacheID
+        Task {
+            do {
+                let result = try await AIService.explain(
+                    exam: exam,
+                    question: question,
+                    material: material,
+                    selected: selected,
+                    correct: correct,
+                    settings: settings
+                )
+                store.saveAIExplanation(kind: .examQuestion, id: cacheID, content: result)
+                aiText = result
+                aiLoading = false
+            } catch {
+                aiError = error.localizedDescription
+                aiLoading = false
+            }
+        }
     }
 
     private func optionRow(index: Int, text: String) -> some View {
@@ -737,7 +956,7 @@ private enum ExamRow: Identifiable {
     case sectionTitle(id: String, title: String)
     case audio
     case material(ExamMaterial)
-    case question(ExamQuestion, selected: Int?, correct: Int, text: ExamBlockText?)
+    case question(ExamQuestion, selected: Int?, correct: Int, text: ExamBlockText?, material: String?)
 
     var id: String {
         switch self {
@@ -745,7 +964,7 @@ private enum ExamRow: Identifiable {
         case .sectionTitle(let id, _): return "st-\(id)"
         case .audio: return "audio"
         case .material(let m): return "m-\(m.id)"
-        case .question(let q, _, _, _): return "q-\(q.id)"
+        case .question(let q, _, _, _, _): return "q-\(q.id)"
         }
     }
 }
@@ -786,18 +1005,15 @@ private extension ExamCategory {
 // MARK: - 考试倒计时
 
 private struct ExamCountdownView: View {
-    let duration: TimeInterval
+    @Binding var remaining: Int
     let onExpire: () -> Void
+    let onSubmit: () -> Void
+    let onRestart: () -> Void
     @Binding var isPaused: Bool
-    @State private var remaining: Int
-    @State private var expired = false
+    @State private var showSubmitConfirm = false
+    @State private var showRestartConfirm = false
 
-    init(duration: TimeInterval, onExpire: @escaping () -> Void, isPaused: Binding<Bool>) {
-        self.duration = duration
-        self.onExpire = onExpire
-        self._isPaused = isPaused
-        _remaining = State(initialValue: Int(duration))
-    }
+    private var expired: Bool { remaining <= 0 }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -814,6 +1030,17 @@ private struct ExamCountdownView: View {
             Spacer(minLength: 0)
             if !expired {
                 Button {
+                    showSubmitConfirm = true
+                } label: {
+                    Text("交卷")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.brandAccent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule(style: .continuous).fill(Color.brandAccent.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                Button {
                     isPaused.toggle()
                 } label: {
                     Image(systemName: isPaused ? "play.fill" : "pause.fill")
@@ -825,15 +1052,37 @@ private struct ExamCountdownView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(isPaused ? "继续考试" : "暂停考试")
             }
+            Button {
+                showRestartConfirm = true
+            } label: {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Color.softFill))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("重新开始考试")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
+        .alert("交卷", isPresented: $showSubmitConfirm) {
+            Button("交卷", role: .destructive) { onSubmit() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("交卷后将锁定答案，并把答错的题目收入错题本。")
+        }
+        .alert("重新开始考试", isPresented: $showRestartConfirm) {
+            Button("重新开始", role: .destructive) { onRestart() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清空本次作答与剩余时间并重新开始，现有作答不会收入错题本。")
+        }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             guard !expired, !isPaused, remaining > 0 else { return }
             remaining -= 1
             if remaining == 0 {
-                expired = true
                 onExpire()
             }
         }
