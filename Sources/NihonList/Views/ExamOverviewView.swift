@@ -19,6 +19,7 @@ struct ExamOverviewView: View {
             VStack(alignment: .leading, spacing: 20) {
                 hero
                 infoGrid
+                sectionList
                 modeSection
             }
             .padding(.horizontal, 16)
@@ -113,6 +114,38 @@ struct ExamOverviewView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
+    }
+
+    /// 考核板块（纯信息展示，不做专项跳转）。
+    private var sectionList: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("考核板块")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.secondary)
+            VStack(spacing: 0) {
+                ForEach(ExamCategory.allCases, id: \.self) { category in
+                    HStack(spacing: 10) {
+                        Image(systemName: category.icon)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(.brandAccent)
+                            .frame(width: 22)
+                        Text(category.title)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(.primary)
+                        Spacer(minLength: 0)
+                        Text(category.subtitle)
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    if category != ExamCategory.allCases.last {
+                        Divider().padding(.leading, 46)
+                    }
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
+        }
     }
 
     /// 两种做题模式入口。

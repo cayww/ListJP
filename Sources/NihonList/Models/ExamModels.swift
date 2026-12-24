@@ -336,6 +336,24 @@ enum ExamCategory: String, CaseIterable, Identifiable {
         }
     }
 
+    var subtitle: String {
+        switch self {
+        case .vocabulary: return "读音、词义与用法"
+        case .grammar: return "句型接续与辨析"
+        case .reading: return "文章理解与主旨"
+        case .listening: return "会话与独白听力"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .vocabulary: return "book"
+        case .grammar: return "list.bullet"
+        case .reading: return "doc.text"
+        case .listening: return "headphones"
+        }
+    }
+
     static func from(questionType: Int?) -> ExamCategory {
         switch questionType ?? 0 {
         case 11...16: return .vocabulary

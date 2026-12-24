@@ -1006,18 +1006,6 @@ private func examRateText(_ value: Double) -> String {
     return String(format: "%g×", value)
 }
 
-private extension ExamCategory {
-    var icon: String {
-        switch self {
-        case .vocabulary: return "book"
-        case .grammar: return "list.bullet"
-        case .reading: return "doc.text"
-        case .listening: return "headphones"
-        }
-    }
-}
-
-
 // MARK: - 考试倒计时
 
 private struct ExamCountdownView: View {
