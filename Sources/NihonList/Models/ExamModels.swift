@@ -205,10 +205,26 @@ struct ExamBlock: Decodable, Hashable {
     }
 }
 
+/// 单个 block 预计算好的纯文本，滚动时直接读取，避免每次重算都跑正则。
+struct ExamBlockText {
+    let plainTitle: String
+    let lineTitle: String
+    let plainSubtitle: String
+    let plainTranslation: String
+    let plainAnalysis: String
+    let optionLines: [String]
+    let firstStartTime: TimeInterval?
+    let lastEndTime: TimeInterval?
+}
+
 /// 单份试卷：顶层为 `670`（试卷元信息数组）、`671`（题目块数组）与 `analysis`（富文本解析，未使用）。
 struct ExamPaper: Decodable {
     var meta: ExamMeta?
     var blocks: [ExamBlock]
+    /// 解码时一次性算好的大纲、题数与每个 block 的纯文本，供视图直接读取。
+    let outline: [ExamOutlineSection]
+    let totalQuestions: Int
+    let texts: [String: ExamBlockText]
 
     private enum CodingKeys: String, CodingKey {
         case s670 = "670"
@@ -219,6 +235,62 @@ struct ExamPaper: Decodable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.meta = ((try? container.decode([ExamMeta].self, forKey: .s670)) ?? []).first
         self.blocks = (try? container.decode([ExamBlock].self, forKey: .s671)) ?? []
+
+        var texts: [String: ExamBlockText] = [:]
+        texts.reserveCapacity(blocks.count)
+        for b in blocks {
+            let title = b.title ?? ""
+            let subtitle = b.subtitle ?? ""
+            texts[b.objectId] = ExamBlockText(
+                plainTitle: examPlainText(title),
+                lineTitle: examSingleLine(title),
+                plainSubtitle: examPlainText(subtitle),
+                plainTranslation: examPlainText(b.translation ?? ""),
+                plainAnalysis: examPlainText(b.analysis ?? ""),
+                optionLines: (b.options ?? []).map { examSingleLine($0) },
+                firstStartTime: examFirstStartTime(in: subtitle),
+                lastEndTime: examLastEndTime(in: subtitle)
+            )
+        }
+        self.texts = texts
+        let built = Self.buildOutline(from: blocks)
+        self.outline = built.0
+        self.totalQuestions = built.1
+    }
+
+    private static func buildOutline(from blocks: [ExamBlock]) -> ([ExamOutlineSection], Int) {
+        var byID: [String: ExamBlock] = [:]
+        for block in blocks where !block.objectId.isEmpty {
+            byID[block.objectId] = block
+        }
+        let headers = blocks.filter { $0.dataType == 20 }
+        var result: [ExamOutlineSection] = []
+        var number = 0
+        for category in ExamCategory.allCases {
+            let catHeaders = headers
+                .filter { ExamCategory.from(questionType: $0.questionType) == category }
+                .sorted { ($0.index ?? 0) < ($1.index ?? 0) }
+            for header in catHeaders {
+                var items: [ExamOutlineItem] = []
+                for childID in header.items ?? [] {
+                    guard let child = byID[childID] else { continue }
+                    if child.dataType == 22 {
+                        number += 1
+                        items.append(.question(ExamQuestion(id: child.objectId, number: number, block: child, category: category)))
+                    } else if child.dataType == 21 {
+                        items.append(.material(ExamMaterial(id: child.objectId, block: child, category: category)))
+                        for qid in child.items ?? [] {
+                            guard let q = byID[qid], q.dataType == 22 else { continue }
+                            number += 1
+                            items.append(.question(ExamQuestion(id: q.objectId, number: number, block: q, category: category)))
+                        }
+                    }
+                }
+                let title = examPlainText(header.title ?? "")
+                result.append(ExamOutlineSection(id: header.objectId, title: title, category: category, items: items))
+            }
+        }
+        return (result, number)
     }
 }
 
@@ -287,55 +359,6 @@ struct ExamOutlineSection: Identifiable {
     let title: String
     let category: ExamCategory
     let items: [ExamOutlineItem]
-}
-
-extension ExamPaper {
-    /// 按「文字・語彙 → 文法 → 読解 → 聴解」重排大题，并展开大题 → 材料 → 小题的层级。
-    var outline: [ExamOutlineSection] {
-        var byID: [String: ExamBlock] = [:]
-        for block in blocks where !block.objectId.isEmpty {
-            byID[block.objectId] = block
-        }
-        let headers = blocks.filter { $0.dataType == 20 }
-        var result: [ExamOutlineSection] = []
-        var number = 0
-
-        for category in ExamCategory.allCases {
-            let catHeaders = headers
-                .filter { ExamCategory.from(questionType: $0.questionType) == category }
-                .sorted { ($0.index ?? 0) < ($1.index ?? 0) }
-            for header in catHeaders {
-                var items: [ExamOutlineItem] = []
-                for childID in header.items ?? [] {
-                    guard let child = byID[childID] else { continue }
-                    if child.dataType == 22 {
-                        number += 1
-                        items.append(.question(ExamQuestion(id: child.objectId, number: number, block: child, category: category)))
-                    } else if child.dataType == 21 {
-                        items.append(.material(ExamMaterial(id: child.objectId, block: child, category: category)))
-                        for qid in child.items ?? [] {
-                            guard let q = byID[qid], q.dataType == 22 else { continue }
-                            number += 1
-                            items.append(.question(ExamQuestion(id: q.objectId, number: number, block: q, category: category)))
-                        }
-                    }
-                }
-                let title = examPlainText(header.title ?? "")
-                result.append(ExamOutlineSection(id: header.objectId, title: title, category: category, items: items))
-            }
-        }
-        return result
-    }
-
-    var totalQuestions: Int {
-        var count = 0
-        for section in outline {
-            for item in section.items {
-                if case .question = item { count += 1 }
-            }
-        }
-        return count
-    }
 }
 
 // MARK: - 文本工具
@@ -433,7 +456,7 @@ extension ExamPaper {
             }
         }
         guard !materials.isEmpty else { return [:] }
-        let durations = materials.map { examLastEndTime(in: $0.block.subtitle ?? "") ?? 0 }
+        let durations = materials.map { texts[$0.id]?.lastEndTime ?? 0 }
         let captionTotal = durations.reduce(0, +)
         let pause = captionTotal > 0 ? max(0, audioDuration - captionTotal) / TimeInterval(materials.count) : 0
         var result: [String: TimeInterval] = [:]
