@@ -14,6 +14,22 @@ struct SearchView: View {
     @State private var query = ""
     @State private var showCollections = false
     @State private var detailWord: VocabWord?
+    @State private var searchTab: SearchTab = .words
+
+    private enum SearchTab: String, CaseIterable, Identifiable {
+        case words
+        case examples
+        case examQuestions
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .words: return "单词"
+            case .examples: return "例句"
+            case .examQuestions: return "真题"
+            }
+        }
+    }
 
     private var levelOptions: [String] { [Self.allTag] + VocabStore.shared.levels.map(\.title) }
 
@@ -65,36 +81,24 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                header
-                List {
-                    if groups.isEmpty {
-                        Section {
-                            VStack(spacing: 10) {
-                                Image(systemName: "text.magnifyingglass")
-                                    .font(.system(size: 32))
-                                    .foregroundColor(.secondary)
-                                Text(emptyMessage)
-                                    .font(.system(size: 15))
-                                    .foregroundColor(.secondary)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 28)
-                            .listRowSeparator(.hidden)
-                        }
-                    } else {
-                        ForEach(groups, id: \.level) { group in
-                            Section("\(group.level.title) · \(group.items.count) 词") {
-                                ForEach(group.items) { word in
-                                    row(word)
-                                }
-                            }
-                        }
+                Picker("搜索范围", selection: $searchTab) {
+                    ForEach(SearchTab.allCases) { tab in
+                        Text(tab.title).tag(tab)
                     }
                 }
-                .listStyle(.insetGrouped)
-                .scrollDismissesKeyboard(.interactively)
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+
+                if searchTab == .examples {
+                    ExampleSearchView()
+                } else if searchTab == .examQuestions {
+                    ExamQuestionSearchView()
+                } else {
+                    wordSearchContent
+                }
             }
-            .navigationTitle("全部单词")
+            .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -120,6 +124,39 @@ struct SearchView: View {
             }
         }
         .presentationDragIndicator(.visible)
+    }
+
+    private var wordSearchContent: some View {
+        VStack(spacing: 0) {
+            header
+            List {
+                    if groups.isEmpty {
+                        Section {
+                            VStack(spacing: 10) {
+                                Image(systemName: "text.magnifyingglass")
+                                    .font(.system(size: 32))
+                                    .foregroundColor(.secondary)
+                                Text(emptyMessage)
+                                    .font(.system(size: 15))
+                                    .foregroundColor(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 28)
+                            .listRowSeparator(.hidden)
+                        }
+                    } else {
+                        ForEach(groups, id: \.level) { group in
+                            Section("\(group.level.title) · \(group.items.count) 词") {
+                                ForEach(group.items) { word in
+                                    row(word)
+                                }
+                            }
+                        }
+                    }
+                }
+            .listStyle(.insetGrouped)
+            .scrollDismissesKeyboard(.interactively)
+        }
     }
 
     // MARK: - Header
