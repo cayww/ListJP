@@ -198,10 +198,9 @@ final class AppStore: ObservableObject {
 
     // MARK: 收藏题目（与错题本共用条目，isFavorite 标记；做对想回看的题也能单独收藏）
 
-    func wrongBookEntries(filter: WrongBookFilter) -> [WrongBookEntry] {
+    func wrongBookEntries(kind: WrongBookKind) -> [WrongBookEntry] {
         let all = wrongBookEntries()
-        switch filter {
-        case .all: return all
+        switch kind {
         case .wrong: return all.filter { $0.source != "收藏" }
         case .favorite: return all.filter { $0.isFavorite ?? false }
         }

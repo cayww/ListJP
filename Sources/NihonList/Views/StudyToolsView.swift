@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 学习工具与词本：生词本、语法本、错题本与收藏、笔记，以及五十音表、句子结构解析。
+/// 学习工具与词本：生词本、语法本、错题本、收藏本、笔记，以及五十音表、句子结构解析。
 /// 从主界面左上角进入；这些是学习内容与工具，不再放在设置页里。
 struct StudyToolsView: View {
     @EnvironmentObject var store: AppStore
@@ -10,6 +10,7 @@ struct StudyToolsView: View {
         case wordbook
         case grammarBook
         case wrongBook
+        case favoriteBook
         case notes
         case kana
         case sentence
@@ -38,9 +39,15 @@ struct StudyToolsView: View {
                     toolRow(
                         icon: "bookmark.fill",
                         color: .red,
-                        title: "错题本与收藏",
-                        detail: "错题 \(store.wrongBookEntries(filter: .wrong).count) · 收藏 \(store.favoriteCount())"
+                        title: "错题本",
+                        detail: "\(store.wrongBookEntries(kind: .wrong).count) 道错题"
                     ) { tool = .wrongBook }
+                    toolRow(
+                        icon: "star.fill",
+                        color: .yellow,
+                        title: "收藏本",
+                        detail: "\(store.favoriteCount()) 道收藏"
+                    ) { tool = .favoriteBook }
                     toolRow(
                         icon: "note.text",
                         color: .purple,
@@ -73,7 +80,8 @@ struct StudyToolsView: View {
                 switch item {
                 case .wordbook: WordbookView()
                 case .grammarBook: GrammarBookView()
-                case .wrongBook: WrongBookView()
+                case .wrongBook: WrongBookView(kind: .wrong)
+                case .favoriteBook: WrongBookView(kind: .favorite)
                 case .notes: NotesListView()
                 case .kana: KanaTableView()
                 case .sentence: SentenceAnalysisView()

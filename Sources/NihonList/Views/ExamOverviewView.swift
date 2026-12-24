@@ -155,13 +155,13 @@ struct ExamOverviewView: View {
             modeCard(
                 icon: "book",
                 title: "练习模式",
-                subtitle: "逐题查看答案与解析，答错自动收进错题本",
+                subtitle: "逐题查看答案与解析，错题可手动加入错题本",
                 mode: .practice
             )
             modeCard(
                 icon: "timer",
                 title: "考试模式",
-                subtitle: "倒计时作答，交卷后统一收录错题",
+                subtitle: "倒计时作答，交卷后查看成绩与解析",
                 mode: .exam
             )
         }

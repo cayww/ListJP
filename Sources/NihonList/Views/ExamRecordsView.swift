@@ -122,7 +122,7 @@ struct ExamRecordsView: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("将删除全部历史成绩与板块统计，错题本与收藏不受影响。")
+                Text("将删除全部历史成绩与板块统计，错题本与收藏本不受影响。")
             }
         }
     }

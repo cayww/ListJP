@@ -153,7 +153,7 @@ struct NotesListView: View {
                         Text(allEntries.isEmpty ? "还没有笔记" : "没有匹配的笔记")
                             .font(.system(size: 15))
                             .foregroundColor(.secondary)
-                        Text("在单词、语法或错题详情页点「笔记」即可记录，支持 Markdown。")
+                        Text("在单词、语法或题目上点「笔记」即可记录，支持 Markdown。")
                             .font(.system(size: 13))
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)

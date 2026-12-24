@@ -7,7 +7,8 @@ struct ExamSettingsView: View {
     @ObservedObject private var progress = ExamProgressStore.shared
     @EnvironmentObject private var store: AppStore
     @State private var paperBytes: Int64 = ExamPaperLoader.cachedBytes()
-    @AppStorage("examSelectedLevel") private var selectedLevel: String = "N1"
+    /// 听力预下载的级别选择，独立于真题首页的级别筛选。
+    @AppStorage("examPreloadSelectedLevel") private var selectedLevel: String = "N1"
 
     private let levels = ["N5", "N4", "N3", "N2", "N1"]
 
@@ -41,7 +42,7 @@ struct ExamSettingsView: View {
                     progress.resetAll()
                 }
                 .disabled(progress.totalAnswered == 0)
-                Button("清空错题本与收藏", role: .destructive) {
+                Button("清空错题本与收藏本", role: .destructive) {
                     store.clearWrongBook()
                 }
                 .disabled(store.wrongBookEntries().isEmpty)

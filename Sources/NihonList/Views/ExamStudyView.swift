@@ -8,6 +8,7 @@ struct ExamStudyView: View {
     @EnvironmentObject private var examPresenter: ExamDetailPresenter
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var showWrongBook = false
+    @State private var showFavoriteBook = false
     @State private var showRecords = false
 
     private let levels = ["N5", "N4", "N3", "N2", "N1"]
@@ -27,7 +28,8 @@ struct ExamStudyView: View {
             }
         }
         .background(AppBackground())
-        .sheet(isPresented: $showWrongBook) { WrongBookView() }
+        .sheet(isPresented: $showWrongBook) { WrongBookView(kind: .wrong) }
+        .sheet(isPresented: $showFavoriteBook) { WrongBookView(kind: .favorite) }
         .sheet(isPresented: $showRecords) { ExamRecordsView() }
     }
 
@@ -62,6 +64,7 @@ struct ExamStudyView: View {
                         Spacer(minLength: 8)
                         headerAction("成绩", icon: "chart.bar") { showRecords = true }
                         headerAction("错题本", icon: "bookmark") { showWrongBook = true }
+                        headerAction("收藏本", icon: "star") { showFavoriteBook = true }
                     }
                 }
             }
@@ -96,6 +99,7 @@ struct ExamStudyView: View {
                     Spacer(minLength: 0)
                     headerAction("成绩", icon: "chart.bar") { showRecords = true }
                     headerAction("错题本", icon: "bookmark") { showWrongBook = true }
+                    headerAction("收藏本", icon: "star") { showFavoriteBook = true }
                 }
                 levelPicker
             }

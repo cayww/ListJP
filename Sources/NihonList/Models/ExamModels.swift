@@ -562,9 +562,10 @@ final class ExamProgressStore: ObservableObject {
 
     /// 每题只记录首次选择，已答过的题不再改动。
     func setAnswer(examID: String, questionID: String, option: Int) {
-        guard answers[examID]?[questionID] == nil else { return }
-        answers[examID, default: [:]][questionID] = option
-        save()
+        if answers[examID]?[questionID] != option {
+            answers[examID, default: [:]][questionID] = option
+            save()
+        }
     }
 
     func reset(examID: String) {
@@ -623,9 +624,8 @@ extension ExamPaper {
     }
 }
 
-/// 错题本 / 收藏筛选维度。
-enum WrongBookFilter: String, CaseIterable, Identifiable {
-    case all
+/// 错题本 / 收藏本：两本独立并列的本子。
+enum WrongBookKind: String, CaseIterable, Identifiable {
     case wrong
     case favorite
 
@@ -633,9 +633,15 @@ enum WrongBookFilter: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .all: return "全部"
-        case .wrong: return "错题"
-        case .favorite: return "收藏"
+        case .wrong: return "错题本"
+        case .favorite: return "收藏本"
+        }
+    }
+
+    var detailTitle: String {
+        switch self {
+        case .wrong: return "错题详情"
+        case .favorite: return "收藏详情"
         }
     }
 }

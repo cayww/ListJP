@@ -190,7 +190,7 @@ struct ExamDetailView: View {
         examWasPlaying = false
     }
 
-    /// 交卷或时间到：锁定答案，并把本次答错的真题收入错题本。
+    /// 交卷或时间到：锁定答案并记录成绩；错题不自动收录，可在题目上手动加入错题本。
     private func finishExam() {
         guard !examTimeUp else { return }
         examTimeUp = true
@@ -221,13 +221,6 @@ struct ExamDetailView: View {
                         correctCount += 1
                         stat.correct += 1
                     } else {
-                        store.addWrongBook(.exam(
-                            exam: exam,
-                            question: q,
-                            paper: paper,
-                            selected: selected,
-                            source: "考试"
-                        ))
                         wrongCount += 1
                     }
                     catStats[key] = stat
@@ -250,7 +243,7 @@ struct ExamDetailView: View {
             ))
         }
         if wrongCount > 0 {
-            store.toast = "已交卷，得分 \(correctCount)/\(totalCount)，\(wrongCount) 道错题已收入错题本"
+            store.toast = "已交卷，得分 \(correctCount)/\(totalCount)，答错 \(wrongCount) 题"
         } else {
             store.toast = "已交卷，得分 \(correctCount)/\(totalCount)"
         }
@@ -442,21 +435,13 @@ struct ExamDetailView: View {
             examAnswers[question.id] = index
             return
         }
-        guard progress.answer(examID: examID, questionID: question.id) == nil else { return }
         let correct = Int(question.block.rightAnswer ?? "") ?? -1
+        // 已答对则锁定；答错允许重新选择（可能只是误触），以最新选择覆盖记录。
+        if let existing = progress.answer(examID: examID, questionID: question.id), existing == correct { return }
         if index == correct {
             ToolHaptic.success()
         } else {
             ToolHaptic.warning()
-            if let paper = loader.paper {
-                store.addWrongBook(.exam(
-                    exam: exam,
-                    question: question,
-                    paper: paper,
-                    selected: index,
-                    source: "真题练习"
-                ))
-            }
         }
         progress.setAnswer(examID: examID, questionID: question.id, option: index)
     }
@@ -884,12 +869,13 @@ private struct ExamQuestionCard: View {
     @State private var aiError: String?
     @State private var aiLoading = false
     @State private var aiExpanded = false
+    @State private var showNote = false
 
     private var examID: String { exam.examID ?? exam.key }
     private var aiCacheID: String { "\(examID):\(question.id)" }
     private var showAnswers: Bool { !isExam || examFinished }
     private var wrongBookEntry: WrongBookEntry {
-        .exam(exam: exam, question: question, paper: paper, selected: selected, source: "手动添加")
+        .exam(exam: exam, question: question, paper: paper, selected: selected, source: isExam ? "考试" : "真题练习")
     }
 
     var body: some View {
@@ -900,8 +886,17 @@ private struct ExamQuestionCard: View {
         let analysis = text?.plainAnalysis ?? ""
         return VStack(alignment: .leading, spacing: 12) {
             if showAnswers {
-                HStack(spacing: 16) {
+                HStack(spacing: 14) {
                     Spacer(minLength: 0)
+                    Button {
+                        showNote = true
+                    } label: {
+                        let hasNote = store.hasNote(for: wrongBookEntry.id)
+                        Label(hasNote ? "已写笔记" : "笔记", systemImage: hasNote ? "note.text.badge.plus" : "note.text")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(hasNote ? Color.brandAccent : .secondary)
+                    }
+                    .buttonStyle(.plain)
                     Button {
                         store.toggleFavorite(wrongBookEntry)
                     } label: {
@@ -970,6 +965,14 @@ private struct ExamQuestionCard: View {
             if aiText == nil {
                 aiText = store.cachedAIExplanation(kind: .examQuestion, id: aiCacheID)
             }
+        }
+        .sheet(isPresented: $showNote) {
+            NoteEditorView(
+                noteKey: wrongBookEntry.id,
+                title: exam.title,
+                subtitle: wrongBookEntry.stem,
+                initialText: store.note(for: wrongBookEntry.id)
+            )
         }
     }
 
@@ -1110,7 +1113,7 @@ private struct ExamQuestionCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(isExam ? locked : answered)
+        .disabled(isExam ? locked : (selected != nil && selected == correct))
     }
 }
 
@@ -1229,13 +1232,13 @@ private struct ExamCountdownView: View {
             Button("交卷", role: .destructive) { onSubmit() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("交卷后将锁定答案，并把答错的题目收入错题本。")
+            Text("交卷后将锁定答案，错题可在题目上手动加入错题本。")
         }
         .alert("重新开始考试", isPresented: $showRestartConfirm) {
             Button("重新开始", role: .destructive) { onRestart() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将清空本次作答与剩余时间并重新开始，现有作答不会收入错题本。")
+            Text("将清空本次作答与剩余时间并重新开始，现有作答不会保留。")
         }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             guard !expired, !isPaused, remaining > 0 else { return }

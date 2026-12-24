@@ -1,13 +1,17 @@
 import SwiftUI
 
-/// 错题本：列表只呈现题干摘要，点进详情查看材料、选项、解析与 AI 解析。
+/// 错题本 / 收藏本：两本独立并列的本子，列表只呈现题干摘要，点进详情查看材料、选项、解析与 AI 解析。
 /// 避免在 List 行内动态展开长内容导致的行高硬切与界面错乱。
 struct WrongBookView: View {
+    let kind: WrongBookKind
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @State private var filter: WrongBookFilter = .all
 
-    private var entries: [WrongBookEntry] { store.wrongBookEntries(filter: filter) }
+    init(kind: WrongBookKind = .wrong) {
+        self.kind = kind
+    }
+
+    private var entries: [WrongBookEntry] { store.wrongBookEntries(kind: kind) }
 
     /// 按试卷分组：组顺序跟随最近一次收录时间，组内按题号升序。
     private var groups: [WrongBookGroup] {
@@ -39,27 +43,17 @@ struct WrongBookView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Picker("筛选", selection: $filter) {
-                        ForEach(WrongBookFilter.allCases) { f in
-                            Text(f.title).tag(f)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                }
                 if entries.isEmpty {
                     VStack(spacing: 12) {
-                        Image(systemName: filter == .favorite ? "star" : "bookmark")
+                        Image(systemName: kind == .favorite ? "star" : "bookmark")
                             .font(.system(size: 28))
                             .foregroundColor(.secondary)
-                        Text(filter == .favorite ? "还没有收藏的题目" : filter == .wrong ? "还没有错题" : "还没有错题或收藏")
+                        Text(kind == .favorite ? "还没有收藏的题目" : "还没有错题")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundColor(.primary)
-                        Text(filter == .favorite
+                        Text(kind == .favorite
                              ? "在真题练习或考试里点「收藏题目」，做对但想回看的题也会单独保存。"
-                             : "真题练习或考试答错后会自动收录，题干、选项与所属材料一并保存。")
+                             : "在真题练习或考试里点题目上的「加入错题本」即可收录，题干、选项与所属材料一并保存。")
                             .font(.system(size: 14))
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
@@ -70,7 +64,7 @@ struct WrongBookView: View {
                     .listRowSeparator(.hidden)
                 } else {
                     Section {
-                        Text("共 \(entries.count) \(filter == .favorite ? "道收藏" : filter == .wrong ? "道错题" : "道题") · \(groups.count) 套试卷")
+                        Text("共 \(entries.count) \(kind == .favorite ? "道收藏" : "道错题") · \(groups.count) 套试卷")
                             .font(.system(size: 13))
                             .foregroundColor(.secondary)
                             .listRowSeparator(.hidden)
@@ -81,22 +75,20 @@ struct WrongBookView: View {
                         Section {
                             ForEach(group.entries) { entry in
                                 NavigationLink {
-                                    WrongBookDetailView(entry: entry)
+                                    WrongBookDetailView(entry: entry, kind: kind)
                                 } label: {
                                     WrongBookRow(entry: entry)
                                 }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button(role: .destructive) {
-                                        switch filter {
+                                        switch kind {
                                         case .favorite:
                                             store.toggleFavorite(entry)
                                         case .wrong:
                                             store.removeWrongBookKeepingFavorite(id: entry.id)
-                                        case .all:
-                                            store.removeWrongBook(id: entry.id)
                                         }
                                     } label: {
-                                        Label(filter == .favorite ? "取消收藏" : filter == .wrong ? "移出错题本" : "删除", systemImage: "trash")
+                                        Label(kind == .favorite ? "取消收藏" : "移出错题本", systemImage: "trash")
                                     }
                                 }
                             }
@@ -108,7 +100,7 @@ struct WrongBookView: View {
             }
             .listStyle(.insetGrouped)
             .background(AppBackground())
-            .navigationTitle("错题本")
+            .navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -180,9 +172,11 @@ private struct WrongBookRow: View {
                         .font(.system(size: 12))
                         .foregroundColor(Color.brandAccent)
                 }
-                Text(entry.source)
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
+                if !entry.source.isEmpty && entry.source != "收藏" {
+                    Text(entry.source)
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                }
             }
             if entry.hasStem, let stem = entry.stem {
                 Text(examAttributedText(entry.stemMarkup ?? stem, singleLine: true))
@@ -228,6 +222,7 @@ private struct WrongBookDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     let entry: WrongBookEntry
+    let kind: WrongBookKind
 
     @State private var showMaterial = false
     @State private var showAI = false
@@ -238,8 +233,6 @@ private struct WrongBookDetailView: View {
     @State private var showNote = false
 
     private var noteKey: String { entry.id }
-    /// 仅是收藏（不是错题）的条目。
-    private var isFavoriteOnly: Bool { entry.source == "收藏" }
 
     private var hasOptions: Bool { !(entry.options ?? []).isEmpty }
     private var hasAnalysis: Bool { !(entry.analysis ?? "").isEmpty }
@@ -270,7 +263,7 @@ private struct WrongBookDetailView: View {
             .padding(16)
         }
         .background(AppBackground())
-        .navigationTitle("错题详情")
+        .navigationTitle(kind.detailTitle)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if aiText == nil {
@@ -285,17 +278,21 @@ private struct WrongBookDetailView: View {
                 initialText: store.note(for: noteKey)
             )
         }
-        .alert(isFavoriteOnly ? "取消收藏" : "移除错题", isPresented: $showRemoveConfirm) {
-            Button(isFavoriteOnly ? "取消收藏" : "移除", role: .destructive) {
-                store.removeWrongBookKeepingFavorite(id: entry.id)
+        .alert(kind == .favorite ? "取消收藏" : "移除错题", isPresented: $showRemoveConfirm) {
+            Button(kind == .favorite ? "取消收藏" : "移除", role: .destructive) {
+                if kind == .favorite {
+                    store.toggleFavorite(entry)
+                } else {
+                    store.removeWrongBookKeepingFavorite(id: entry.id)
+                }
                 dismiss()
             }
             Button("取消", role: .cancel) {}
         } message: {
-            if isFavoriteOnly {
-                Text("取消后不再显示在收藏里。")
+            if kind == .favorite {
+                Text(entry.source == "收藏" ? "取消后不再显示在收藏本里。" : "取消后仍会保留在错题本里。")
             } else if entry.isFavorite ?? false {
-                Text("移除后不再显示在错题本里，会保留在「收藏」中。")
+                Text("移除后不再显示在错题本里，仍会保留在收藏本中。")
             } else {
                 Text("移除后不再显示在这本错题本里。")
             }
@@ -332,7 +329,7 @@ private struct WrongBookDetailView: View {
                 .accessibilityLabel("笔记")
                 Button {
                     store.toggleFavorite(entry)
-                    if isFavoriteOnly { dismiss() }
+                    if kind == .favorite { dismiss() }
                 } label: {
                     let fav = store.isFavorite(entry.id)
                     Label(fav ? "已收藏" : "收藏", systemImage: fav ? "star.fill" : "star")
@@ -524,7 +521,7 @@ private struct WrongBookDetailView: View {
         Button {
             showRemoveConfirm = true
         } label: {
-            Text(isFavoriteOnly ? "取消收藏" : "移除这道错题")
+            Text(kind == .favorite ? "取消收藏" : "移除这道错题")
                 .font(.system(size: 15))
                 .foregroundColor(.brandAccent)
                 .frame(maxWidth: .infinity)
