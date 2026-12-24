@@ -35,10 +35,6 @@ struct ExamSettingsView: View {
                     progress.resetAll()
                 }
                 .disabled(progress.totalAnswered == 0)
-                Button("清除进行中的考试状态", role: .destructive) {
-                    progress.clearAllSessions()
-                }
-                .disabled(progress.sessions.isEmpty)
                 Button("清空错题本", role: .destructive) {
                     store.clearWrongBook()
                 }

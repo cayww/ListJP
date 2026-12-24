@@ -30,8 +30,13 @@ struct ExamOverviewView: View {
         .navigationTitle(exam.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("完成") { presenter.close() }
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    presenter.close()
+                } label: {
+                    Label("返回", systemImage: "chevron.left")
+                        .font(.system(size: 15))
+                }
             }
         }
     }
@@ -133,8 +138,9 @@ struct ExamOverviewView: View {
                             .font(.system(size: 15, weight: .medium))
                             .foregroundColor(.primary)
                         Spacer(minLength: 0)
-                        Text(category.subtitle)
-                            .font(.system(size: 13))
+                        Text("约 \(ExamStore.sectionMinutes(tag: exam.tag, category: category)) 分钟")
+                            .font(.system(size: 14))
+                            .monospacedDigit()
                             .foregroundColor(.secondary)
                     }
                     .padding(.horizontal, 14)
@@ -155,7 +161,7 @@ struct ExamOverviewView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(.secondary)
             modeCard(
-                icon: "book.open",
+                icon: "book.fill",
                 title: "练习模式",
                 subtitle: "逐题即时核对答案、查看解析与 AI 解析，答错自动收进错题本",
                 mode: .practice

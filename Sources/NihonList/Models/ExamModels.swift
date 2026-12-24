@@ -124,6 +124,47 @@ final class ExamStore {
         default: return 120 * 60
         }
     }
+
+    /// 各级别分板块参考用时（分钟），与考试总时长一致，仅作信息展示。
+    static func sectionMinutes(tag: String?, category: ExamCategory) -> Int {
+        switch tag {
+        case "N1":
+            switch category {
+            case .vocabulary: return 30
+            case .grammar: return 25
+            case .reading: return 50
+            case .listening: return 60
+            }
+        case "N2":
+            switch category {
+            case .vocabulary: return 30
+            case .grammar: return 25
+            case .reading: return 45
+            case .listening: return 55
+            }
+        case "N3":
+            switch category {
+            case .vocabulary: return 20
+            case .grammar: return 20
+            case .reading: return 40
+            case .listening: return 30
+            }
+        case "N4", "N5":
+            switch category {
+            case .vocabulary: return 20
+            case .grammar: return 15
+            case .reading: return 30
+            case .listening: return 20
+            }
+        default:
+            switch category {
+            case .vocabulary: return 25
+            case .grammar: return 20
+            case .reading: return 40
+            case .listening: return 35
+            }
+        }
+    }
 }
 
 // MARK: - 试卷模型
@@ -493,10 +534,7 @@ final class ExamProgressStore: ObservableObject {
     static let shared = ExamProgressStore()
 
     @Published private(set) var answers: [String: [String: Int]] = [:]
-    /// 进行中/已暂停的考试会话：按 examID 持久化，退出页面或重启 App 后可继续。
-    @Published private(set) var sessions: [String: ExamSession] = [:]
     private let fileURL: URL
-    private let sessionURL: URL
 
     private init() {
         let fm = FileManager.default
@@ -504,14 +542,9 @@ final class ExamProgressStore: ObservableObject {
         let dir = support.appendingPathComponent("NihonList", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("exam-answers.json")
-        sessionURL = dir.appendingPathComponent("exam-sessions.json")
         if let data = try? Data(contentsOf: fileURL),
            let decoded = try? JSONDecoder().decode([String: [String: Int]].self, from: data) {
             answers = decoded
-        }
-        if let data = try? Data(contentsOf: sessionURL),
-           let decoded = try? JSONDecoder().decode([String: ExamSession].self, from: data) {
-            sessions = decoded
         }
     }
 
@@ -545,49 +578,11 @@ final class ExamProgressStore: ObservableObject {
         save()
     }
 
-    func session(examID: String) -> ExamSession? {
-        guard !examID.isEmpty else { return nil }
-        return sessions[examID]
-    }
-
-    func saveSession(_ session: ExamSession) {
-        guard !session.examID.isEmpty else { return }
-        sessions[session.examID] = session
-        if let data = try? JSONEncoder().encode(sessions) {
-            try? data.write(to: sessionURL, options: .atomic)
-        }
-    }
-
-    func clearSession(examID: String) {
-        guard sessions.removeValue(forKey: examID) != nil else { return }
-        if let data = try? JSONEncoder().encode(sessions) {
-            try? data.write(to: sessionURL, options: .atomic)
-        }
-    }
-
-    func clearAllSessions() {
-        guard !sessions.isEmpty else { return }
-        sessions = [:]
-        if let data = try? JSONEncoder().encode(sessions) {
-            try? data.write(to: sessionURL, options: .atomic)
-        }
-    }
-
     private func save() {
         if let data = try? JSONEncoder().encode(answers) {
             try? data.write(to: fileURL, options: .atomic)
         }
     }
-}
-
-/// 单套试卷的考试进度快照（暂停 / 剩余时间 / 作答 / 是否交卷或到时）。
-struct ExamSession: Codable, Equatable {
-    var examID: String
-    var answers: [String: Int]
-    var remaining: Int
-    var paused: Bool
-    var timeUp: Bool
-    var updatedAt: Date
 }
 
 // MARK: - 错题本

@@ -34,9 +34,16 @@ struct RootView: View {
                         examRunning: $examPresenter.examRunning
                     )
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button(active && examPresenter.examRunning ? "请先暂停" : "完成") {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
                                 examPresenter.backToOverview(session.exam)
+                            } label: {
+                                if active && examPresenter.examRunning {
+                                    Text("请先暂停")
+                                } else {
+                                    Label("返回", systemImage: "chevron.left")
+                                        .font(.system(size: 15))
+                                }
                             }
                             .disabled(active && examPresenter.examRunning)
                         }

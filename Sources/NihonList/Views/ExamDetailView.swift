@@ -5,9 +5,9 @@ import SwiftUI
 struct ExamDetailView: View {
     let exam: ExamIndexEntry
     let mode: ExamMode
-    /// 是否为当前展示的试卷：常驻层中非激活试卷自动暂停计时并让出 examRunning 标记。
+    /// 是否为当前展示的试卷：常驻层中离开本页时清空考试作答状态，再次进入重新开始。
     let isActive: Bool
-    /// 供外层「完成」按钮判断考试是否正在进行（进行中需先暂停才能退出）。
+    /// 供外层返回按钮判断考试是否正在进行（进行中需先暂停才能退出）。
     @Binding var examRunning: Bool
 
     @EnvironmentObject private var store: AppStore
@@ -24,7 +24,6 @@ struct ExamDetailView: View {
     @State private var examPaused = false
     @State private var examTimeUp = false
     @State private var examWasPlaying = false
-    @State private var examSession = UUID()
     @State private var loadedRowLimit = 60
     private var audioCache: ExamAudioCache { ExamAudioCache.shared }
     @ObservedObject private var progress = ExamProgressStore.shared
@@ -54,22 +53,18 @@ struct ExamDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             loader.load(exam: exam)
-            restoreExamSession()
             if isActive { examRunning = isExamRunning }
         }
         .onDisappear {
-            // 兜底：即使以其它方式离开，也在暂停状态下保存，避免再次进入时自行继续计时。
-            if isExamRunning { examPaused = true }
-            saveExamSession()
+            resetExamState()
             if isActive { examRunning = false }
             practicePlayer.stop()
             examPlayer.stop()
         }
         .onChange(of: isActive) { _, active in
             if !active {
-                // 切到别的试卷或关闭时自动暂停并保存，防止后台继续计时。
-                if isExamRunning { examPaused = true }
-                saveExamSession()
+                // 离开本页即清空考试作答，再次进入重新开始，不保留之前的进度。
+                resetExamState()
                 practicePlayer.pause()
                 examPlayer.pause()
             } else {
@@ -77,18 +72,13 @@ struct ExamDetailView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background || phase == .inactive {
-                if isExamRunning { examPaused = true }
-                saveExamSession()
+            if phase == .background || phase == .inactive, isExamRunning {
+                examPaused = true
             }
         }
         .onChange(of: isExamRunning) { _, running in
             if isActive { examRunning = running }
         }
-        .onChange(of: examAnswers) { _, _ in saveExamSession() }
-        .onChange(of: examRemaining) { _, _ in saveExamSession() }
-        .onChange(of: examPaused) { _, _ in saveExamSession() }
-        .onChange(of: examTimeUp) { _, _ in saveExamSession() }
     }
 
     // MARK: - 页面
@@ -176,45 +166,22 @@ struct ExamDetailView: View {
         examPaused = false
         examWasPlaying = false
         examStarted = true
-        examSession = UUID()
         examPlayer.stop()
         loadedRowLimit = max(loadedRowLimit, 120)
-        saveExamSession()
     }
 
     private func restartExam() {
-        progress.clearSession(examID: examID)
         startExam()
     }
 
-    /// 从本机恢复考试进度（作答、剩余时间、暂停与时间到状态）。
-    private func restoreExamSession() {
+    /// 清空考试作答状态（仅本页有效，离开即重置）。
+    private func resetExamState() {
+        examAnswers = [:]
         examRemaining = Int(examDurationSeconds)
-        guard let saved = progress.session(examID: examID) else {
-            examAnswers = [:]
-            examStarted = false
-            examPaused = false
-            examTimeUp = false
-            return
-        }
-        examAnswers = saved.answers
-        examRemaining = max(0, saved.remaining)
-        examStarted = true
-        examPaused = saved.paused && !saved.timeUp
-        examTimeUp = saved.timeUp || saved.remaining <= 0
+        examStarted = false
+        examPaused = false
+        examTimeUp = false
         examWasPlaying = false
-    }
-
-    private func saveExamSession() {
-        guard examStarted, !examID.isEmpty else { return }
-        progress.saveSession(ExamSession(
-            examID: examID,
-            answers: examAnswers,
-            remaining: max(0, examRemaining),
-            paused: examPaused,
-            timeUp: examTimeUp,
-            updatedAt: Date()
-        ))
     }
 
     /// 交卷或时间到：锁定答案，并把本次答错的真题收入错题本。
@@ -243,7 +210,6 @@ struct ExamDetailView: View {
                 }
             }
         }
-        saveExamSession()
         if wrongCount > 0 {
             store.toast = "已交卷，\(wrongCount) 道错题已收入错题本"
         } else {
@@ -287,6 +253,13 @@ struct ExamDetailView: View {
                     rows.append(.sectionTitle(id: section.id, title: section.title))
                 }
                 var currentMaterial: String? = nil
+                // 听力：原文/译文与所属全部题目合并为一张卡片，一份原文只展开一次、多题共享。
+                var listeningGroup: (material: ExamMaterial, questions: [ExamQuestion])? = nil
+                func flushListeningGroup() {
+                    guard let group = listeningGroup else { return }
+                    rows.append(.listeningGroup(group.material, group.questions))
+                    listeningGroup = nil
+                }
                 for item in section.items {
                     switch item {
                     case .material(let material):
@@ -294,13 +267,24 @@ struct ExamDetailView: View {
                         currentMaterial = [text?.plainTitle, text?.plainSubtitle]
                             .compactMap { $0 }.filter { !$0.isEmpty }
                             .joined(separator: "\n")
-                        rows.append(.material(material))
+                        if category == .listening {
+                            flushListeningGroup()
+                            listeningGroup = (material, [])
+                        } else {
+                            rows.append(.material(material))
+                        }
                     case .question(let question):
-                        let selected = isExam ? examAnswers[question.id] : progress.answer(examID: examID, questionID: question.id)
-                        let correct = Int(question.block.rightAnswer ?? "") ?? -1
-                        rows.append(.question(question, selected: selected, correct: correct, text: paper.texts[question.id], material: currentMaterial))
+                        if category == .listening, var group = listeningGroup {
+                            group.questions.append(question)
+                            listeningGroup = group
+                        } else {
+                            let selected = isExam ? examAnswers[question.id] : progress.answer(examID: examID, questionID: question.id)
+                            let correct = Int(question.block.rightAnswer ?? "") ?? -1
+                            rows.append(.question(question, selected: selected, correct: correct, text: paper.texts[question.id], material: currentMaterial))
+                        }
                     }
                 }
+                flushListeningGroup()
             }
         }
         return rows
@@ -329,6 +313,18 @@ struct ExamDetailView: View {
             ExamMaterialCard(
                 material: material,
                 text: paper.texts[material.id]
+            )
+        case .listeningGroup(let material, let questions):
+            ExamListeningGroupCard(
+                exam: exam,
+                paper: paper,
+                material: material,
+                questions: questions,
+                isExam: isExam,
+                examFinished: examTimeUp,
+                locked: isExam && (!examStarted || examTimeUp || examPaused),
+                selectedFor: { qid in isExam ? examAnswers[qid] : progress.answer(examID: examID, questionID: qid) },
+                onChoose: { index, question in choose(index, for: question) }
             )
         case .question(let question, let selected, let correct, let text, let material):
             ExamQuestionCard(
@@ -721,6 +717,106 @@ private struct ExamMaterialCard: View {
     }
 }
 
+// MARK: - 听力材料 + 所属题目（合并为同一卡片）
+
+/// 听力题的原文 / 译文与所属全部题目放在同一张卡片：原文只展开一次，多道题共享同一份上下文。
+private struct ExamListeningGroupCard: View {
+    let exam: ExamIndexEntry
+    let paper: ExamPaper
+    let material: ExamMaterial
+    let questions: [ExamQuestion]
+    let isExam: Bool
+    let examFinished: Bool
+    let locked: Bool
+    let selectedFor: (String) -> Int?
+    let onChoose: (Int, ExamQuestion) -> Void
+
+    @State private var showScript = false
+    @State private var showTranslation = false
+
+    private var script: String { paper.texts[material.id]?.plainSubtitle ?? "" }
+    private var translation: String { paper.texts[material.id]?.plainTranslation ?? "" }
+    private var attributedScript: AttributedString { paper.texts[material.id]?.attributedPlainSubtitle ?? AttributedString() }
+    private var materialContext: String {
+        [script, paper.texts[material.id]?.plainTitle ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // 原文 / 译文控制条（一份材料多题时只显示一次）
+            if !script.isEmpty || !translation.isEmpty {
+                HStack(spacing: 14) {
+                    Spacer(minLength: 0)
+                    if !script.isEmpty {
+                        Button(showScript ? "收起原文" : "查看原文") {
+                            withAnimation(.easeInOut(duration: 0.2)) { showScript.toggle() }
+                        }
+                        .font(.system(size: 14))
+                        .foregroundColor(.brandAccent)
+                        .buttonStyle(.plain)
+                    }
+                    if !translation.isEmpty {
+                        Button(showTranslation ? "收起译文" : "查看译文") {
+                            withAnimation(.easeInOut(duration: 0.2)) { showTranslation.toggle() }
+                        }
+                        .font(.system(size: 14))
+                        .foregroundColor(.brandAccent)
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, showScript || showTranslation ? 6 : 0)
+                if showScript && !script.isEmpty {
+                    Text(attributedScript)
+                        .font(.system(size: 15))
+                        .lineSpacing(4)
+                        .foregroundColor(.primary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 8)
+                }
+                if showTranslation && !translation.isEmpty {
+                    Text(translation)
+                        .font(.system(size: 14))
+                        .lineSpacing(4)
+                        .foregroundColor(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 8)
+                }
+                Divider().padding(.horizontal, 14)
+            }
+            ForEach(Array(questions.enumerated()), id: \.element.id) { offset, question in
+                let selected = selectedFor(question.id)
+                ExamQuestionCard(
+                    exam: exam,
+                    paper: paper,
+                    question: question,
+                    selected: selected,
+                    correct: Int(question.block.rightAnswer ?? "") ?? -1,
+                    text: paper.texts[question.id],
+                    material: materialContext,
+                    isExam: isExam,
+                    examFinished: examFinished,
+                    locked: locked,
+                    showsCard: false,
+                    onChoose: { onChoose($0, question) }
+                )
+                if offset + 1 < questions.count {
+                    Divider().padding(.horizontal, 14)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+    }
+}
+
 // MARK: - 题目卡片
 
 private struct ExamQuestionCard: View {
@@ -736,6 +832,8 @@ private struct ExamQuestionCard: View {
     let isExam: Bool
     let examFinished: Bool
     let locked: Bool
+    /// 是否在听力分组内嵌显示（内嵌时不单独绘制卡片背景）。
+    var showsCard: Bool = true
     let onChoose: (Int) -> Void
 
     @State private var aiText: String?
@@ -814,7 +912,7 @@ private struct ExamQuestionCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(showsCard ? Color.card : Color.clear))
         .onAppear {
             if aiText == nil {
                 aiText = store.cachedAIExplanation(kind: .examQuestion, id: aiCacheID)
@@ -972,6 +1070,7 @@ private enum ExamRow: Identifiable {
     case sectionTitle(id: String, title: String)
     case audio
     case material(ExamMaterial)
+    case listeningGroup(ExamMaterial, [ExamQuestion])
     case question(ExamQuestion, selected: Int?, correct: Int, text: ExamBlockText?, material: String?)
 
     var id: String {
@@ -980,6 +1079,7 @@ private enum ExamRow: Identifiable {
         case .sectionTitle(let id, _): return "st-\(id)"
         case .audio: return "audio"
         case .material(let m): return "m-\(m.id)"
+        case .listeningGroup(let m, _): return "lg-\(m.id)"
         case .question(let q, _, _, _, _): return "q-\(q.id)"
         }
     }
