@@ -9,6 +9,8 @@ private enum ExamMode: String {
 /// 听力播放器放在「聴解」模块内，按需下载并离线缓存。
 struct ExamDetailView: View {
     let exam: ExamIndexEntry
+    /// 是否为当前展示的试卷：常驻层中非激活试卷自动暂停计时并让出 examRunning 标记。
+    let isActive: Bool
     /// 供外层「完成」按钮判断考试是否正在进行（进行中需先暂停才能退出）。
     @Binding var examRunning: Bool
 
@@ -65,17 +67,26 @@ struct ExamDetailView: View {
         .onAppear {
             loader.load(exam: exam)
             restoreExamSession()
-            examRunning = isExamRunning
+            if isActive { examRunning = isExamRunning }
         }
         .onDisappear {
             // 兜底：即使以其它方式离开，也在暂停状态下保存，避免再次进入时自行继续计时。
-            if isExamRunning {
-                examPaused = true
-            }
+            if isExamRunning { examPaused = true }
             saveExamSession()
-            examRunning = false
+            if isActive { examRunning = false }
             practicePlayer.stop()
             examPlayer.stop()
+        }
+        .onChange(of: isActive) { _, active in
+            if !active {
+                // 切到别的试卷或关闭时自动暂停并保存，防止后台继续计时。
+                if isExamRunning { examPaused = true }
+                saveExamSession()
+                practicePlayer.pause()
+                examPlayer.pause()
+            } else {
+                examRunning = isExamRunning
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive {
@@ -83,7 +94,9 @@ struct ExamDetailView: View {
                 saveExamSession()
             }
         }
-        .onChange(of: isExamRunning) { _, running in examRunning = running }
+        .onChange(of: isExamRunning) { _, running in
+            if isActive { examRunning = running }
+        }
         .onChange(of: examAnswers) { _, _ in saveExamSession() }
         .onChange(of: examRemaining) { _, _ in saveExamSession() }
         .onChange(of: examPaused) { _, _ in saveExamSession() }

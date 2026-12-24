@@ -5,9 +5,8 @@ struct ExamStudyView: View {
     @AppStorage("examSelectedLevel") private var selectedLevel: String = "N1"
     @ObservedObject private var audioCache = ExamAudioCache.shared
     @EnvironmentObject private var store: AppStore
-    @State private var selectedExam: ExamIndexEntry?
+    @EnvironmentObject private var examPresenter: ExamDetailPresenter
     @State private var showWrongBook = false
-    @State private var examRunning = false
 
     private let levels = ["N5", "N4", "N3", "N2", "N1"]
 
@@ -35,7 +34,7 @@ struct ExamStudyView: View {
                     } else {
                         ForEach(exams) { exam in
                             Button {
-                                selectedExam = exam
+                                examPresenter.open(exam)
                             } label: {
                                 examRow(exam)
                             }
@@ -78,21 +77,6 @@ struct ExamStudyView: View {
         .background(AppBackground())
         .sheet(isPresented: $showWrongBook) {
             WrongBookView()
-        }
-        .sheet(item: $selectedExam) { exam in
-            NavigationStack {
-                ExamDetailView(exam: exam, examRunning: $examRunning)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button(examRunning ? "请先暂停" : "完成") { selectedExam = nil }
-                                .disabled(examRunning)
-                        }
-                    }
-            }
-            .interactiveDismissDisabled(true)
-        }
-        .onChange(of: selectedExam) { _, new in
-            if new == nil { examRunning = false }
         }
     }
 

@@ -3,13 +3,33 @@ import SwiftUI
 struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var store = AppStore()
+    @StateObject private var examPresenter = ExamDetailPresenter()
 
     var body: some View {
-        Group {
-            if store.plan == nil && store.grammarPlan == nil {
-                SetupView()
-            } else {
-                MainStudyView()
+        ZStack {
+            Group {
+                if store.plan == nil && store.grammarPlan == nil {
+                    SetupView()
+                } else {
+                    MainStudyView()
+                }
+            }
+            // 试卷详情常驻层：保留滚动位置与展开状态，与三页常驻同一机制。
+            ForEach(examPresenter.openedExams) { exam in
+                let active = examPresenter.activeExamID == exam.id
+                NavigationStack {
+                    ExamDetailView(exam: exam, isActive: active, examRunning: $examPresenter.examRunning)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button(active && examPresenter.examRunning ? "请先暂停" : "完成") {
+                                    examPresenter.close()
+                                }
+                                .disabled(active && examPresenter.examRunning)
+                            }
+                        }
+                }
+                .opacity(active ? 1 : 0)
+                .allowsHitTesting(active)
             }
         }
         .tint(.brandBlue)
@@ -37,6 +57,7 @@ struct RootView: View {
         .overlay(alignment: .bottom) { ToastOverlay() }
         .animation(.easeInOut(duration: 0.2), value: store.toast)
         .environmentObject(store)
+        .environmentObject(examPresenter)
     }
 }
 
