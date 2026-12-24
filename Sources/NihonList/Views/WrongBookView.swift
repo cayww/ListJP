@@ -40,67 +40,61 @@ struct WrongBookView: View {
         }
     }
 
+    private var summaryText: String {
+        "共 \(entries.count) \(kind == .favorite ? "道收藏" : "道错题") · \(groups.count) 套试卷"
+    }
+
     var body: some View {
         NavigationStack {
-            List {
+            Group {
                 if entries.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: kind == .favorite ? "star" : "bookmark")
-                            .font(.system(size: 28))
-                            .foregroundColor(.secondary)
-                        Text(kind == .favorite ? "还没有收藏的题目" : "还没有错题")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.primary)
-                        Text(kind == .favorite
-                             ? "在真题练习或考试里点「收藏题目」，做对但想回看的题也会单独保存。"
-                             : "在真题练习或考试里点题目上的「加入错题本」即可收录，题干、选项与所属材料一并保存。")
-                            .font(.system(size: 14))
-                            .foregroundColor(.secondary)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
-                    .listRowSeparator(.hidden)
+                    emptyContent
                 } else {
-                    Section {
-                        Text("共 \(entries.count) \(kind == .favorite ? "道收藏" : "道错题") · \(groups.count) 套试卷")
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                    }
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text(summaryText)
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 32)
+                        .padding(.top, 6)
+                        .padding(.bottom, 4)
 
-                    ForEach(groups) { group in
-                        Section {
-                            ForEach(group.entries) { entry in
-                                NavigationLink {
-                                    WrongBookDetailView(entry: entry, kind: kind)
-                                } label: {
-                                    WrongBookRow(entry: entry)
-                                }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    Button(role: .destructive) {
-                                        switch kind {
-                                        case .favorite:
-                                            store.toggleFavorite(entry)
-                                        case .wrong:
-                                            store.removeWrongBookKeepingFavorite(id: entry.id)
+                        List {
+                            ForEach(groups) { group in
+                                Section {
+                                    WrongBookGroupHeader(group: group)
+                                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
+                                        .listRowSeparator(.hidden)
+                                    ForEach(group.entries) { entry in
+                                        NavigationLink {
+                                            WrongBookDetailView(entry: entry, kind: kind)
+                                        } label: {
+                                            WrongBookRow(entry: entry)
                                         }
-                                    } label: {
-                                        Label(kind == .favorite ? "取消收藏" : "移出错题本", systemImage: "trash")
+                                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                            Button(role: .destructive) {
+                                                switch kind {
+                                                case .favorite:
+                                                    store.toggleFavorite(entry)
+                                                case .wrong:
+                                                    store.removeWrongBookKeepingFavorite(id: entry.id)
+                                                }
+                                            } label: {
+                                                Label(kind == .favorite ? "取消收藏" : "移出错题本", systemImage: "trash")
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        } header: {
-                            WrongBookGroupHeader(group: group)
                         }
+                        .listStyle(.insetGrouped)
+                        .listSectionSpacing(8)
+                        .contentMargins(.top, 0, for: .scrollContent)
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .listSectionSpacing(8)
             .background(AppBackground())
             .navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -110,6 +104,30 @@ struct WrongBookView: View {
                 }
             }
         }
+    }
+
+    private var emptyContent: some View {
+        List {
+            VStack(spacing: 12) {
+                Image(systemName: kind == .favorite ? "star" : "bookmark")
+                    .font(.system(size: 28))
+                    .foregroundColor(.secondary)
+                Text(kind == .favorite ? "还没有收藏的题目" : "还没有错题")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.primary)
+                Text(kind == .favorite
+                     ? "在真题练习或考试里点「收藏题目」，做对但想回看的题也会单独保存。"
+                     : "在真题练习或考试里点题目上的「加入错题本」即可收录，题干、选项与所属材料一并保存。")
+                    .font(.system(size: 14))
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 32)
+            .listRowSeparator(.hidden)
+        }
+        .listStyle(.insetGrouped)
     }
 }
 
