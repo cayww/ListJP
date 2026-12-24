@@ -17,7 +17,7 @@ struct GrammarStudyView: View {
 struct GrammarSetupView: View {
     @EnvironmentObject var store: AppStore
 
-    @State private var level: String = GrammarStore.levels.first ?? "N5"
+    @State private var level: String = GrammarStore.shared.levels.first ?? "N5"
     @State private var selectedCollectionID: String? = nil
     @State private var listCount: Int = 15
     @State private var sequential: Bool = false
@@ -59,7 +59,7 @@ struct GrammarSetupView: View {
             guard !didInit else { return }
             didInit = true
             let preferred = store.settings.grammarDefaultLevel
-            if GrammarStore.levels.contains(preferred) {
+            if GrammarStore.shared.levels.contains(preferred) {
                 level = preferred
             }
         }
@@ -88,6 +88,7 @@ struct GrammarSetupView: View {
 
 /// 可嵌入 Form 的语法计划设置分组：语法库、精选合集、分组划分与复习间隔。
 struct GrammarPlanSections: View {
+    @EnvironmentObject var store: AppStore
     @Binding var level: String
     @Binding var selectedCollectionID: String?
     @Binding var listCount: Int
@@ -110,14 +111,44 @@ struct GrammarPlanSections: View {
 
     var body: some View {
         Section {
-            ForEach(GrammarStore.levels, id: \.self) { lv in
+            ForEach(GrammarLibrary.allCases) { lib in
+                Button {
+                    guard lib != store.grammarLibrary else { return }
+                    store.selectGrammarLibrary(lib)
+                    if !lib.levels.contains(level) { level = lib.levels.first ?? "N5" }
+                    selectedCollectionID = nil
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(lib.title)
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundColor(.primary)
+                            Text(lib.detail)
+                                .font(.system(size: 15))
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: store.grammarLibrary == lib ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 20))
+                            .foregroundColor(store.grammarLibrary == lib ? .brandAccent : Color.secondary.opacity(0.35))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        } header: {
+            Text("语法库版本")
+        }
+
+        Section {
+            ForEach(GrammarStore.shared.levels, id: \.self) { lv in
                 Button {
                     level = lv
                     selectedCollectionID = nil
                 } label: {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("JLPT \(lv)")
+                            Text(GrammarStore.levelTitle(lv))
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundColor(.primary)
                             Text("\(GrammarStore.shared.points(level: lv).count) 条语法")
@@ -134,7 +165,7 @@ struct GrammarPlanSections: View {
                 .buttonStyle(.plain)
             }
         } header: {
-            Text("JLPT 语法库")
+            Text("语法库")
         }
 
         Section("精选合集") {

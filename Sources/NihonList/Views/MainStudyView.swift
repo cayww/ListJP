@@ -18,6 +18,10 @@ struct MainStudyView: View {
             grammarPage
                 .opacity(mode == .grammar ? 1 : 0)
                 .allowsHitTesting(mode == .grammar)
+
+            examPage
+                .opacity(mode == .exam ? 1 : 0)
+                .allowsHitTesting(mode == .exam)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -52,6 +56,10 @@ struct MainStudyView: View {
         GrammarStudyView()
     }
 
+    private var examPage: some View {
+        ExamStudyView()
+    }
+
     private var topBar: some View {
         ZStack {
             Picker("学习内容", selection: $mode) {
@@ -60,7 +68,7 @@ struct MainStudyView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: 170)
+            .frame(width: mode == .exam ? 214 : 170)
 
             HStack {
                 if horizontalSizeClass != .regular {
@@ -69,7 +77,7 @@ struct MainStudyView: View {
                         .foregroundColor(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
-                        .frame(width: StudyTopBarMetrics.firstRowTitleWidth, alignment: .leading)
+                        .frame(width: mode == .exam ? 62 : StudyTopBarMetrics.firstRowTitleWidth, alignment: .leading)
                 }
                 Spacer()
                 Button {
@@ -94,9 +102,13 @@ struct MainStudyView: View {
 
     /// 左上角大字：当前计划标题（天数已移入第二行中间的天数胶囊；进度由底部打卡印章与计划表体现）。
     private var daySubtitle: String {
-        if mode == .words {
+        switch mode {
+        case .words:
             return store.activeTitle
+        case .grammar:
+            return store.grammarPlan.map { store.grammarPlanTitle(for: $0.config) } ?? ""
+        case .exam:
+            return "真题"
         }
-        return store.grammarPlan.map { store.grammarPlanTitle(for: $0.config) } ?? ""
     }
 }

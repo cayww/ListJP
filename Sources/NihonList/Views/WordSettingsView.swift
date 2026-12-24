@@ -60,9 +60,36 @@ struct WordSettingsView: View {
                 }
             }
 
+            Section("词库版本") {
+                ForEach(VocabLibrary.allCases) { lib in
+                    Button {
+                        guard lib != store.vocabLibrary else { return }
+                        store.selectVocabLibrary(lib)
+                        onClose()
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(lib.title)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(.primary)
+                                Text(lib.detail)
+                                    .font(.system(size: 15))
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer(minLength: 6)
+                            Image(systemName: store.vocabLibrary == lib ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 20))
+                                .foregroundColor(store.vocabLibrary == lib ? .brandAccent : Color.secondary.opacity(0.35))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
             Section("新建计划") {
                 Menu {
-                    ForEach(JLPTLevel.allCases) { lv in
+                    ForEach(store.vocabLibrary.levels) { lv in
                         Button {
                             store.updateSettings { $0.studyModeRaw = StudyMode.words.rawValue }
                             store.switchLevel(lv)
@@ -80,11 +107,11 @@ struct WordSettingsView: View {
                         Image(systemName: "book")
                             .font(.system(size: 16))
                             .foregroundColor(.brandAccent)
-                        Text("JLPT 词库")
+                        Text("词库")
                             .font(.system(size: 16))
                             .foregroundColor(.primary)
                         Spacer(minLength: 6)
-                        Text(store.activeLevel.map { "\($0.rawValue) · 切换或新建" } ?? "选择级别")
+                        Text(store.activeLevel.map { "\($0.title) · 切换或新建" } ?? "选择级别")
                             .font(.system(size: 15))
                             .foregroundColor(.secondary)
                         Image(systemName: "chevron.up.chevron.down")

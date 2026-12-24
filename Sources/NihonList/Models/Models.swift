@@ -45,7 +45,8 @@ struct VocabCollection: Codable, Identifiable, Hashable {
 
 struct VocabCollectionFile: Codable {
     var version: Int
-    var source: String
+    /// 新版内置合集文件不含来源字段，保持可选以兼容。
+    var source: String?
     var collections: [VocabCollection]
 }
 
@@ -55,10 +56,21 @@ enum JLPTLevel: String, Codable, CaseIterable, Identifiable {
     case n3 = "N3"
     case n2 = "N2"
     case n1 = "N1"
+    /// 未标注级别的通用词（`vocab.json` 中 `l == ""`）。
+    case unleveled = ""
 
-    var id: String { rawValue }
+    var id: String { rawValue.isEmpty ? "unleveled" : rawValue }
 
-    var title: String { "JLPT \(rawValue)" }
+    var title: String {
+        switch self {
+        case .n5: return "JLPT N5"
+        case .n4: return "JLPT N4"
+        case .n3: return "JLPT N3"
+        case .n2: return "JLPT N2"
+        case .n1: return "JLPT N1"
+        case .unleveled: return "未分级"
+        }
+    }
 
     var subtitle: String {
         switch self {
@@ -67,10 +79,72 @@ enum JLPTLevel: String, Codable, CaseIterable, Identifiable {
         case .n3: return "中级 · 进阶词汇"
         case .n2: return "中高级 · 实用词汇"
         case .n1: return "高级 · 综合词汇"
+        case .unleveled: return "通用 · 未标注级别"
         }
     }
 
     var wordCount: Int { VocabStore.shared.words(for: self).count }
+}
+
+/// 内置词库版本：标准（原版 10,654 词）与扩展（50,672 词，含未分级）。
+enum VocabLibrary: String, CaseIterable, Identifiable {
+    case standard
+    case extended
+
+    var id: String { rawValue }
+
+    var title: String {
+        self == .standard ? "标准词库" : "扩展词库"
+    }
+
+    var detail: String {
+        self == .standard ? "10,654 词 · N5–N1" : "50,672 词 · N5–N1 与未分级"
+    }
+
+    var vocabResource: String {
+        self == .standard ? "vocab" : "vocab_ext"
+    }
+
+    var collectionsResource: String {
+        self == .standard ? "vocab_collections" : "vocab_collections_ext"
+    }
+
+    var levels: [JLPTLevel] {
+        self == .standard ? [.n5, .n4, .n3, .n2, .n1] : [.n5, .n4, .n3, .n2, .n1, .unleveled]
+    }
+
+    /// 计划键前缀：标准库沿用旧键（`N5` / `collection:…`），扩展库加 `ext:` 前缀避免冲突。
+    var planKeyPrefix: String {
+        self == .standard ? "" : "ext:"
+    }
+}
+
+/// 内置语法库版本：标准（1,335 条）与扩展（3,319 条，含未分级）。
+enum GrammarLibrary: String, CaseIterable, Identifiable {
+    case standard
+    case extended
+
+    var id: String { rawValue }
+
+    var title: String {
+        self == .standard ? "标准语法库" : "扩展语法库"
+    }
+
+    var detail: String {
+        self == .standard ? "1,335 条 · N5–N1" : "3,319 条 · N5–N1 与未分级"
+    }
+
+    var grammarResource: String {
+        self == .standard ? "grammar" : "grammar_ext"
+    }
+
+    var levels: [String] {
+        self == .standard ? ["N5", "N4", "N3", "N2", "N1"] : ["N5", "N4", "N3", "N2", "N1", GrammarStore.unleveledTag]
+    }
+
+    var planKeyPrefix: String {
+        self == .standard ? "" : "ext:"
+    }
 }
 
 // MARK: - Plan & progress models
@@ -78,6 +152,7 @@ enum JLPTLevel: String, Codable, CaseIterable, Identifiable {
 enum StudyMode: String, CaseIterable, Identifiable, Hashable {
     case words
     case grammar
+    case exam
 
     var id: String { rawValue }
 
@@ -85,6 +160,7 @@ enum StudyMode: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .words: return "记单词"
         case .grammar: return "记语法"
+        case .exam: return "真题"
         }
     }
 }
@@ -224,6 +300,10 @@ struct AppSettings: Codable, Equatable {
     var aiModel: String = "deepseek-chat"
     /// 主界面上次所在模式（记单词 / 记语法）。
     var studyModeRaw: String? = nil
+    /// 内置词库版本（标准 / 扩展）；nil 表示标准。
+    var vocabLibraryRaw: String? = nil
+    /// 内置语法库版本（标准 / 扩展）；nil 表示标准。
+    var grammarLibraryRaw: String? = nil
     /// 记语法：进入时默认选中的级别（全部 / N1…N5）。
     var grammarDefaultLevelRaw: String? = nil
     /// 记语法：列表显示模式（双语 / 只显示日语 / 只显示中文），默认双语。
@@ -253,9 +333,19 @@ struct AppSettings: Codable, Equatable {
 }
 
 extension AppSettings {
+    var vocabLibrary: VocabLibrary {
+        if let raw = vocabLibraryRaw, let lib = VocabLibrary(rawValue: raw) { return lib }
+        return .standard
+    }
+
+    var grammarLibrary: GrammarLibrary {
+        if let raw = grammarLibraryRaw, let lib = GrammarLibrary(rawValue: raw) { return lib }
+        return .standard
+    }
+
     var grammarDefaultLevel: String {
         if let raw = grammarDefaultLevelRaw,
-           raw == GrammarStore.allLevelTag || GrammarStore.levels.contains(raw) {
+           raw == GrammarStore.allLevelTag || GrammarStore.shared.levels.contains(raw) {
             return raw
         }
         return GrammarStore.allLevelTag
@@ -326,6 +416,13 @@ struct PlanConfig: Codable, Equatable {
     var customDeckID: String? = nil
     /// 可选：词汇精选合集 ID；为 nil 表示非合集计划。
     var collectionID: String? = nil
+    /// 可选：内置词库版本（nil 表示标准词库，兼容旧数据）。
+    var libraryRaw: String? = nil
+
+    var library: VocabLibrary {
+        if let raw = libraryRaw, let lib = VocabLibrary(rawValue: raw) { return lib }
+        return .standard
+    }
 
     var effectiveReviewOffsets: [Int] {
         let list = (customReviewOffsets ?? PlanConfig.defaultReviewOffsets).filter { $0 > 0 }

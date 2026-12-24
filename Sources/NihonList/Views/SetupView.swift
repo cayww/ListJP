@@ -14,7 +14,7 @@ struct SetupView: View {
     @State private var wordSequential: Bool = false
     @State private var wordReviewPreset: ReviewPreset = .standard
 
-    @State private var grammarLevel: String = GrammarStore.levels.first ?? "N5"
+    @State private var grammarLevel: String = GrammarStore.shared.levels.first ?? "N5"
     @State private var grammarCollectionID: String? = nil
     @State private var grammarListCount: Int = 15
     @State private var grammarSequential: Bool = false
@@ -114,7 +114,7 @@ struct SetupView: View {
                 if grammarEnabled {
                     Section {
                         summaryButton(
-                            title: selectedGrammarCollection?.name ?? "JLPT \(grammarLevel)",
+                            title: selectedGrammarCollection?.name ?? GrammarStore.levelTitle(grammarLevel),
                             detail: grammarSummaryDetail,
                             expanded: grammarExpanded
                         ) {
@@ -158,7 +158,7 @@ struct SetupView: View {
                 wordLevel = lv
             }
             let preferred = store.settings.grammarDefaultLevel
-            if GrammarStore.levels.contains(preferred) {
+            if GrammarStore.shared.levels.contains(preferred) {
                 grammarLevel = preferred
             }
         }
@@ -381,7 +381,38 @@ struct WordPlanSections: View {
 
     var body: some View {
         Section {
-            ForEach(JLPTLevel.allCases) { lv in
+            ForEach(VocabLibrary.allCases) { lib in
+                Button {
+                    guard lib != store.vocabLibrary else { return }
+                    store.selectVocabLibrary(lib)
+                    if !lib.levels.contains(level) { level = lib.levels.first ?? .n5 }
+                    selectedDeckID = nil
+                    selectedCollectionID = nil
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(lib.title)
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundColor(.primary)
+                            Text(lib.detail)
+                                .font(.system(size: 15))
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: store.vocabLibrary == lib ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 20))
+                            .foregroundColor(store.vocabLibrary == lib ? .brandAccent : Color.secondary.opacity(0.35))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        } header: {
+            Text("词库版本")
+        }
+
+        Section {
+            ForEach(store.vocabLibrary.levels) { lv in
                 Button {
                     level = lv
                     selectedDeckID = nil
@@ -409,7 +440,7 @@ struct WordPlanSections: View {
                 .buttonStyle(.plain)
             }
         } header: {
-            Text("JLPT 词库")
+            Text("词库")
         }
 
         CustomDeckSection(selectedDeckID: selectedDeckID) { deck in

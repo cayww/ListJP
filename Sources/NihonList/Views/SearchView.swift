@@ -15,7 +15,11 @@ struct SearchView: View {
     @State private var showCollections = false
     @State private var detailWord: VocabWord?
 
-    private var levelOptions: [String] { [Self.allTag] + JLPTLevel.allCases.map(\.rawValue) }
+    private var levelOptions: [String] { [Self.allTag] + VocabStore.shared.levels.map(\.title) }
+
+    private var selectedLevelValue: String? {
+        VocabStore.shared.levels.first { $0.title == selectedLevel }?.rawValue
+    }
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -23,7 +27,8 @@ struct SearchView: View {
 
     private var scopeWords: [VocabWord] {
         if selectedLevel == Self.allTag { return VocabStore.shared.words }
-        return VocabStore.shared.words.filter { $0.l == selectedLevel }
+        guard let value = selectedLevelValue else { return [] }
+        return VocabStore.shared.words.filter { $0.l == value }
     }
 
     private var masteredInScope: Int {
@@ -50,8 +55,8 @@ struct SearchView: View {
             let text = "\(word.w) \(word.k) \(word.m)".lowercased()
             return tokens.allSatisfy { text.contains($0) }
         }
-        return JLPTLevel.allCases.compactMap { level in
-            if selectedLevel != Self.allTag && level.rawValue != selectedLevel { return nil }
+        return VocabStore.shared.levels.compactMap { level in
+            if selectedLevel != Self.allTag && level.title != selectedLevel { return nil }
             let items = matched.filter { $0.l == level.rawValue }
             return items.isEmpty ? nil : (level, items)
         }
@@ -78,7 +83,7 @@ struct SearchView: View {
                         }
                     } else {
                         ForEach(groups, id: \.level) { group in
-                            Section("\(group.level.rawValue) · \(group.items.count) 词") {
+                            Section("\(group.level.title) · \(group.items.count) 词") {
                                 ForEach(group.items) { word in
                                     row(word)
                                 }

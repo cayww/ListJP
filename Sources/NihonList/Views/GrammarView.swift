@@ -27,7 +27,7 @@ struct GrammarLibraryView: View {
     @State private var detailPoint: GrammarPoint?
 
     static let allTag = GrammarStore.allLevelTag
-    private var levelOptions: [String] { [Self.allTag] + GrammarStore.levels }
+    private var levelOptions: [String] { [Self.allTag] + GrammarStore.shared.levels }
 
     private var scopePoints: [GrammarPoint] {
         if selectedLevel == Self.allTag { return GrammarStore.shared.items }
@@ -53,7 +53,7 @@ struct GrammarLibraryView: View {
             let text = point.searchText
             return tokens.allSatisfy { text.contains($0) }
         }
-        return GrammarStore.levels.compactMap { level in
+        return GrammarStore.shared.levels.compactMap { level in
             if selectedLevel != Self.allTag && level != selectedLevel { return nil }
             let items = matched.filter { $0.level == level }
             return items.isEmpty ? nil : (level, items)
@@ -411,7 +411,7 @@ struct GrammarCollectionDetailView: View {
     private var plan: GrammarPlanProgress? { store.grammarPlan(forCollection: collection.id) }
 
     private var isActivePlan: Bool {
-        plan != nil && store.grammarActiveKey == AppStore.collectionPlanKey(collectionID: collection.id)
+        plan != nil && store.grammarActiveKey == store.grammarCollectionKey(collection.id)
     }
 
     private var studyTitle: String {
@@ -482,7 +482,7 @@ struct GrammarCollectionDetailView: View {
 
     private func studyAction() {
         if plan != nil {
-            let key = AppStore.collectionPlanKey(collectionID: collection.id)
+            let key = store.grammarCollectionKey(collection.id)
             store.updateSettings { $0.studyModeRaw = StudyMode.grammar.rawValue }
             store.switchGrammarPlan(key: key)
             onPlanStarted?()

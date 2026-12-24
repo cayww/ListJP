@@ -82,6 +82,8 @@ struct GrammarPlanConfig: Codable, Equatable {
     var customReviewOffsets: [Int]? = nil
     /// 可选：语法精选合集 ID；为 nil 表示 JLPT 语法库。
     var collectionID: String? = nil
+    /// 可选：内置语法库版本（nil 表示标准库，兼容旧数据）。
+    var libraryRaw: String? = nil
 
     var effectiveReviewOffsets: [Int] {
         let list = (customReviewOffsets ?? PlanConfig.defaultReviewOffsets).filter { $0 > 0 }
@@ -120,48 +122,89 @@ struct GrammarState: Codable, Hashable {
     var hardness: Int? = nil
 }
 
-/// 语法数据：来自 Resources/grammar.json，首次访问时加载。
+/// 语法数据：同时加载「标准语法库」与「扩展语法库」，按当前选中的版本提供查询。
+/// 标准库使用 grammar.json，扩展库使用 grammar_ext.json（空级别归一为「未分级」）。
 final class GrammarStore {
     static let shared = GrammarStore()
 
-    static let levels = ["N5", "N4", "N3", "N2", "N1"]
+    /// 未标注级别的通用语法（扩展语法库中 `level == ""`）。
+    static let unleveledTag = "未分级"
     static let allLevelTag = "全部"
 
-    let items: [GrammarPoint]
-    let collections: [GrammarCollection]
-    private let byID: [String: GrammarPoint]
+    struct LibraryData {
+        let items: [GrammarPoint]
+        let collections: [GrammarCollection]
+        let byID: [String: GrammarPoint]
+    }
+
+    private let data: [GrammarLibrary: LibraryData]
+    private(set) var library: GrammarLibrary = .standard
+
+    var items: [GrammarPoint] { current.items }
+    var collections: [GrammarCollection] { current.collections }
+    /// 两套内置语法库的全部条目（语法本等跨库场景使用）。
+    var allItemsAcrossLibraries: [GrammarPoint] {
+        GrammarLibrary.allCases.flatMap { data[$0]?.items ?? [] }
+    }
+    /// 当前语法库包含的级别（扩展库多一个「未分级」）。
+    var levels: [String] { library.levels }
+
+    private var current: LibraryData {
+        data[library] ?? LibraryData(items: [], collections: [], byID: [:])
+    }
+
+    /// 级别显示名：JLPT 级别加前缀，未分级保持原样。
+    static func levelTitle(_ level: String) -> String {
+        level == unleveledTag ? unleveledTag : "JLPT \(level)"
+    }
 
     private init() {
+        var loaded: [GrammarLibrary: LibraryData] = [:]
+        for lib in GrammarLibrary.allCases {
+            loaded[lib] = Self.load(lib)
+        }
+        self.data = loaded
+    }
+
+    func selectLibrary(_ newLibrary: GrammarLibrary) {
+        library = newLibrary
+    }
+
+    private static func load(_ library: GrammarLibrary) -> LibraryData {
         let file: GrammarFile
-        if let url = Bundle.module.url(forResource: "grammar", withExtension: "json"),
+        if let url = Bundle.module.url(forResource: library.grammarResource, withExtension: "json"),
            let data = try? Data(contentsOf: url),
            let decoded = try? JSONDecoder().decode(GrammarFile.self, from: data) {
             file = decoded
         } else {
-            file = GrammarFile(version: 1, levels: GrammarStore.levels, count: 0, items: [], collections: [])
+            file = GrammarFile(version: 1, levels: library.levels, count: 0, items: [], collections: [])
         }
-        self.items = file.items
-        self.collections = file.collections
+        // 把空级别统一归入「未分级」，供级别筛选与学习计划使用。
+        let normalized = file.items.map { item -> GrammarPoint in
+            var p = item
+            if p.level.isEmpty { p.level = GrammarStore.unleveledTag }
+            return p
+        }
         var index: [String: GrammarPoint] = [:]
-        for item in file.items {
+        for item in normalized {
             index[item.id] = item
         }
-        self.byID = index
+        return LibraryData(items: normalized, collections: file.collections, byID: index)
     }
 
     func point(id: String) -> GrammarPoint? {
-        byID[id]
+        current.byID[id]
     }
 
     func points(ids: [String]) -> [GrammarPoint] {
-        ids.compactMap { byID[$0] }
+        ids.compactMap { current.byID[$0] }
     }
 
     func points(level: String) -> [GrammarPoint] {
-        items.filter { $0.level == level }
+        current.items.filter { $0.level == level }
     }
 
     func collection(id: String) -> GrammarCollection? {
-        collections.first { $0.id == id }
+        current.collections.first { $0.id == id }
     }
 }

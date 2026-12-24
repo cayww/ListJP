@@ -20,7 +20,7 @@ struct SettingsView: View {
             title = store.grammarPlanTitle(for: plan.config)
         } else {
             let level = store.settings.grammarDefaultLevel
-            title = GrammarStore.levels.contains(level) ? "JLPT \(level)" : level
+            title = GrammarStore.shared.levels.contains(level) ? GrammarStore.levelTitle(level) : level
         }
         return "\(title) · \(store.settings.grammarDisplayMode.title)"
     }
@@ -47,6 +47,16 @@ struct SettingsView: View {
                             color: .green,
                             title: "语法设置",
                             detail: grammarSummary
+                        )
+                    }
+                    NavigationLink {
+                        ExamSettingsView()
+                    } label: {
+                        SettingsRow(
+                            icon: "headphones",
+                            color: .pink,
+                            title: "真题与听力",
+                            detail: "N1–N5 · \(ExamStore.shared.allExams.count) 套"
                         )
                     }
                 }

@@ -11,10 +11,7 @@ struct GrammarSettingsView: View {
 
     private var settings: AppSettings { store.settings }
 
-    private var activeJLPTLevel: String? {
-        guard let key = store.grammarActiveKey, GrammarStore.levels.contains(key) else { return nil }
-        return key
-    }
+    private var activeJLPTLevel: String? { store.grammarActiveLevel }
 
     private enum PlanSource: Identifiable {
         case level(String)
@@ -29,14 +26,14 @@ struct GrammarSettingsView: View {
 
         var title: String {
             switch self {
-            case .level(let lv): return "JLPT \(lv)"
+            case .level(let lv): return GrammarStore.levelTitle(lv)
             case .collection(let collection): return collection.name
             }
         }
 
         var header: String {
             switch self {
-            case .level: return "JLPT 语法库"
+            case .level: return "语法库"
             case .collection: return "精选合集"
             }
         }
@@ -99,16 +96,43 @@ struct GrammarSettingsView: View {
                 }
             }
 
+            Section("语法库版本") {
+                ForEach(GrammarLibrary.allCases) { lib in
+                    Button {
+                        guard lib != store.grammarLibrary else { return }
+                        store.selectGrammarLibrary(lib)
+                        onClose?()
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(lib.title)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(.primary)
+                                Text(lib.detail)
+                                    .font(.system(size: 15))
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer(minLength: 6)
+                            Image(systemName: store.grammarLibrary == lib ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 20))
+                                .foregroundColor(store.grammarLibrary == lib ? .brandAccent : Color.secondary.opacity(0.35))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
             Section("新建计划") {
                 Menu {
-                    ForEach(GrammarStore.levels, id: \.self) { lv in
+                    ForEach(GrammarStore.shared.levels, id: \.self) { lv in
                         Button {
                             selectLevel(lv)
                         } label: {
-                            if store.grammarPlan(forKey: lv) != nil && store.grammarActiveKey == lv {
-                                Label("JLPT \(lv)（\(GrammarStore.shared.points(level: lv).count) 条）", systemImage: "checkmark")
+                            if store.grammarPlan(forKey: store.grammarLevelKey(lv)) != nil && store.grammarActiveKey == store.grammarLevelKey(lv) {
+                                Label("\(GrammarStore.levelTitle(lv))（\(GrammarStore.shared.points(level: lv).count) 条）", systemImage: "checkmark")
                             } else {
-                                Text("JLPT \(lv)（\(GrammarStore.shared.points(level: lv).count) 条）")
+                                Text("\(GrammarStore.levelTitle(lv))（\(GrammarStore.shared.points(level: lv).count) 条）")
                             }
                         }
                     }
@@ -117,11 +141,11 @@ struct GrammarSettingsView: View {
                         Image(systemName: "character.book.closed")
                             .font(.system(size: 16))
                             .foregroundColor(.brandAccent)
-                        Text("JLPT 语法库")
+                        Text("语法库")
                             .font(.system(size: 16))
                             .foregroundColor(.primary)
                         Spacer(minLength: 6)
-                        Text(activeJLPTLevel.map { "\($0) · 切换或新建" } ?? "选择级别")
+                        Text(activeJLPTLevel.map { "\(GrammarStore.levelTitle($0)) · 切换或新建" } ?? "选择级别")
                             .font(.system(size: 15))
                             .foregroundColor(.secondary)
                         Image(systemName: "chevron.up.chevron.down")
@@ -136,7 +160,7 @@ struct GrammarSettingsView: View {
                 if collectionsExpanded {
                     ForEach(GrammarStore.shared.collections) { collection in
                         let plan = store.grammarPlan(forCollection: collection.id)
-                        let active = plan != nil && store.grammarActiveKey == AppStore.collectionPlanKey(collectionID: collection.id)
+                        let active = plan != nil && store.grammarActiveKey == store.grammarCollectionKey(collection.id)
                         Button {
                             selectCollection(collection)
                         } label: {
@@ -257,8 +281,9 @@ struct GrammarSettingsView: View {
 
     private func selectLevel(_ lv: String) {
         store.updateSettings { $0.studyModeRaw = StudyMode.grammar.rawValue }
-        if store.grammarPlan(forKey: lv) != nil {
-            store.switchGrammarPlan(key: lv)
+        let key = store.grammarLevelKey(lv)
+        if store.grammarPlan(forKey: key) != nil {
+            store.switchGrammarPlan(key: key)
             onClose?()
         } else {
             pendingSource = .level(lv)
@@ -267,7 +292,7 @@ struct GrammarSettingsView: View {
 
     private func selectCollection(_ collection: GrammarCollection) {
         store.updateSettings { $0.studyModeRaw = StudyMode.grammar.rawValue }
-        let key = AppStore.collectionPlanKey(collectionID: collection.id)
+        let key = store.grammarCollectionKey(collection.id)
         if store.grammarPlan(forKey: key) != nil {
             store.switchGrammarPlan(key: key)
             onClose?()
