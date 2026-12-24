@@ -703,7 +703,9 @@ private struct ExamMaterialCard: View {
         let title = text?.plainTitle ?? ""
         let script = text?.plainSubtitle ?? ""
         let translation = text?.plainTranslation ?? ""
-        let passage = isListening ? title : (title.isEmpty ? script : title)
+        let attributedTitle = text?.attributedPlainTitle ?? AttributedString(title)
+        let attributedScript = text?.attributedPlainSubtitle ?? AttributedString(script)
+        let passage = isListening ? attributedTitle : (title.isEmpty ? attributedScript : attributedTitle)
         return VStack(alignment: .leading, spacing: 10) {
             if isListening {
                 HStack(spacing: 10) {
@@ -718,13 +720,13 @@ private struct ExamMaterialCard: View {
                     }
                 }
                 if showScript && !script.isEmpty {
-                    Text(script)
+                    Text(attributedScript)
                         .font(.system(size: 15))
                         .lineSpacing(4)
                         .foregroundColor(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            } else if !passage.isEmpty {
+            } else if !passage.characters.isEmpty {
                 Text(passage)
                     .font(.system(size: 16))
                     .lineSpacing(4)
@@ -784,7 +786,9 @@ private struct ExamQuestionCard: View {
 
     var body: some View {
         let stem = text?.lineTitle ?? ""
+        let attributedStem = text?.attributedLineTitle ?? AttributedString(stem)
         let options = text?.optionLines ?? []
+        let attributedOptions = text?.attributedOptionLines ?? options.map { AttributedString($0) }
         let analysis = text?.plainAnalysis ?? ""
         return VStack(alignment: .leading, spacing: 10) {
             if showAnswers {
@@ -811,7 +815,7 @@ private struct ExamQuestionCard: View {
                         .font(.system(size: 15))
                         .foregroundColor(.secondary)
                 } else {
-                    Text(stem)
+                    Text(attributedStem)
                         .font(.system(size: 16))
                         .lineSpacing(3)
                         .foregroundColor(.primary)
@@ -821,7 +825,7 @@ private struct ExamQuestionCard: View {
             if !options.isEmpty {
                 VStack(spacing: 8) {
                     ForEach(options.indices, id: \.self) { index in
-                        optionRow(index: index, text: options[index])
+                        optionRow(index: index, text: attributedOptions[index], isEmpty: options[index].isEmpty)
                     }
                 }
             }
@@ -947,7 +951,7 @@ private struct ExamQuestionCard: View {
         }
     }
 
-    private func optionRow(index: Int, text: String) -> some View {
+    private func optionRow(index: Int, text: AttributedString, isEmpty: Bool) -> some View {
         let answered = selected != nil
         let isSelected = selected == index
         let isCorrect = index == correct
@@ -972,7 +976,7 @@ private struct ExamQuestionCard: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.secondary)
                     .frame(width: 16, alignment: .leading)
-                Text(text.isEmpty ? "—" : text)
+                Text(isEmpty ? AttributedString("—") : text)
                     .font(.system(size: 16))
                     .foregroundColor(.primary)
                     .multilineTextAlignment(.leading)

@@ -116,7 +116,7 @@ private struct WrongBookEntryCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let stem = entry.stem, !stem.isEmpty {
-                Text(stem)
+                Text(examAttributedText(entry.stemMarkup ?? stem, singleLine: true))
                     .font(.system(size: 16))
                     .lineSpacing(3)
                     .foregroundColor(.primary)
@@ -176,7 +176,9 @@ private struct WrongBookEntryCard: View {
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundColor(.secondary)
                                     .frame(width: 14, alignment: .leading)
-                                Text(options[idx].isEmpty ? "—" : options[idx])
+                                let markupSource = entry.optionsMarkup ?? options
+                                let markup = idx < markupSource.count ? markupSource[idx] : options[idx]
+                                Text(options[idx].isEmpty ? AttributedString("—") : examAttributedText(markup, singleLine: true))
                                     .font(.system(size: 15))
                                     .foregroundColor(.primary)
                                     .fixedSize(horizontal: false, vertical: true)

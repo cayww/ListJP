@@ -205,7 +205,7 @@ struct ExamBlock: Decodable, Hashable {
     }
 }
 
-/// 单个 block 预计算好的纯文本，滚动时直接读取，避免每次重算都跑正则。
+/// 单个 block 预计算好的富文本 / 纯文本，滚动时直接读取，避免每次重算都跑正则。
 struct ExamBlockText {
     let plainTitle: String
     let lineTitle: String
@@ -213,6 +213,11 @@ struct ExamBlockText {
     let plainTranslation: String
     let plainAnalysis: String
     let optionLines: [String]
+    /// 保留 `<u>…</u>` 下划线样式的版本（题干、选项、材料）。
+    let attributedLineTitle: AttributedString
+    let attributedPlainTitle: AttributedString
+    let attributedPlainSubtitle: AttributedString
+    let attributedOptionLines: [AttributedString]
 }
 
 /// 单份试卷：顶层为 `670`（试卷元信息数组）、`671`（题目块数组）与 `analysis`（富文本解析，未使用）。
@@ -245,7 +250,11 @@ struct ExamPaper: Decodable {
                 plainSubtitle: examPlainText(subtitle),
                 plainTranslation: examPlainText(b.translation ?? ""),
                 plainAnalysis: examPlainText(b.analysis ?? ""),
-                optionLines: (b.options ?? []).map { examSingleLine($0) }
+                optionLines: (b.options ?? []).map { examSingleLine($0) },
+                attributedLineTitle: examAttributedText(title, singleLine: true),
+                attributedPlainTitle: examAttributedText(title),
+                attributedPlainSubtitle: examAttributedText(subtitle),
+                attributedOptionLines: (b.options ?? []).map { examAttributedText($0, singleLine: true) }
             )
         }
         self.texts = texts
@@ -399,6 +408,46 @@ func examSingleLine(_ raw: String) -> String {
     examPlainText(raw)
         .replacingOccurrences(of: "\n+", with: " ", options: .regularExpression)
         .trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// 把试卷 HTML 转成带下划线的富文本：保留 `<u>…</u>` 的下划线样式（用来标出要选的词 / 填空位置），
+/// 其余标签剥离、实体解码与空白规整都复用 `examPlainText` 的规则。
+private enum ExamUnderlineMarker {
+    static let open = "\u{0001}U\u{0001}"
+    static let close = "\u{0001}/U\u{0001}"
+}
+
+func examAttributedText(_ raw: String, singleLine: Bool = false) -> AttributedString {
+    guard !raw.isEmpty else { return AttributedString("") }
+    var s = raw.replacingOccurrences(of: "<u\\s*>", with: ExamUnderlineMarker.open, options: .regularExpression)
+    s = s.replacingOccurrences(of: "</u\\s*>", with: ExamUnderlineMarker.close, options: .regularExpression)
+    let plain = singleLine ? examSingleLine(s) : examPlainText(s)
+
+    var result = AttributedString()
+    var underlined = false
+    let scanner = plain
+    var index = scanner.startIndex
+    while index < scanner.endIndex {
+        if scanner[index...].hasPrefix(ExamUnderlineMarker.open) {
+            underlined = true
+            index = scanner.index(index, offsetBy: ExamUnderlineMarker.open.count)
+        } else if scanner[index...].hasPrefix(ExamUnderlineMarker.close) {
+            underlined = false
+            index = scanner.index(index, offsetBy: ExamUnderlineMarker.close.count)
+        } else {
+            let next = scanner[index...].range(of: ExamUnderlineMarker.open)
+                ?? scanner[index...].range(of: ExamUnderlineMarker.close)
+            let end = next?.lowerBound ?? scanner.endIndex
+            let chunk = String(scanner[index..<end])
+            if !chunk.isEmpty {
+                var attr = AttributedString(chunk)
+                if underlined { attr.underlineStyle = .single }
+                result.append(attr)
+            }
+            index = end
+        }
+    }
+    return result
 }
 
 // MARK: - 答题记录（仅保存在本机）
@@ -558,10 +607,14 @@ struct WrongBookEntry: Codable, Hashable, Identifiable {
     /// 所属大题标题
     var sectionTitle: String?
     var stem: String?
+    /// 带 `<u>` 标记的题干原文，供错题本渲染下划线
+    var stemMarkup: String?
     /// 阅读文章或听力原文
     var material: String?
     var materialTranslation: String?
     var options: [String]?
+    /// 带 `<u>` 标记的选项原文，供错题本渲染下划线
+    var optionsMarkup: [String]?
     var correctIndex: Int?
     var selectedIndex: Int?
     var analysis: String?
@@ -589,9 +642,11 @@ struct WrongBookEntry: Codable, Hashable, Identifiable {
             categoryTitle: question.category.title,
             sectionTitle: (ctx?.sectionTitle ?? "").isEmpty ? nil : ctx?.sectionTitle,
             stem: text?.lineTitle,
+            stemMarkup: question.block.title,
             material: ctx?.material,
             materialTranslation: ctx?.materialTranslation,
             options: text?.optionLines,
+            optionsMarkup: question.block.options,
             correctIndex: Int(question.block.rightAnswer ?? ""),
             selectedIndex: selected,
             analysis: (text?.plainAnalysis ?? "").isEmpty ? nil : text?.plainAnalysis,
