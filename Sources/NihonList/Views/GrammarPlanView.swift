@@ -34,26 +34,33 @@ struct GrammarSetupView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                GrammarPlanSections(
-                    level: $level,
-                    selectedCollectionID: $selectedCollectionID,
-                    listCount: $listCount,
-                    sequential: $sequential,
-                    reviewPreset: $reviewPreset
-                )
+        Form {
+            GrammarPlanSections(
+                level: $level,
+                selectedCollectionID: $selectedCollectionID,
+                listCount: $listCount,
+                sequential: $sequential,
+                reviewPreset: $reviewPreset
+            )
+        }
+        .readableFormWidth()
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(alignment: .center) {
+                Text("语法学习计划")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 8)
+                Button("开始") { start() }
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(total == 0 ? .secondary : .brandAccent)
+                    .disabled(total == 0)
+                    .accessibilityLabel("开始语法学习计划")
             }
-            .readableFormWidth()
-            .navigationTitle("语法学习计划")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("开始") { start() }
-                        .font(.system(size: 17, weight: .semibold))
-                        .disabled(total == 0)
-                }
-            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: 700)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
         }
         .onAppear {
             guard !didInit else { return }

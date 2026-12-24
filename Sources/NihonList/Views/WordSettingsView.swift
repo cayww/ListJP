@@ -6,6 +6,7 @@ struct WordSettingsView: View {
     let onClose: () -> Void
 
     @State private var pendingAction: WordSettingsAction?
+    @State private var pendingLevel: JLPTLevel?
     @State private var collectionToStart: VocabCollection?
     @State private var collectionsExpanded = false
 
@@ -65,7 +66,6 @@ struct WordSettingsView: View {
                     Button {
                         guard lib != store.vocabLibrary else { return }
                         store.selectVocabLibrary(lib)
-                        onClose()
                     } label: {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -91,9 +91,7 @@ struct WordSettingsView: View {
                 Menu {
                     ForEach(store.vocabLibrary.levels) { lv in
                         Button {
-                            store.updateSettings { $0.studyModeRaw = StudyMode.words.rawValue }
-                            store.switchLevel(lv)
-                            onClose()
+                            selectLevel(lv)
                         } label: {
                             if store.activeLevel == lv {
                                 Label("\(lv.title)（\(lv.wordCount) 词）", systemImage: "checkmark")
@@ -232,6 +230,24 @@ struct WordSettingsView: View {
             }
             ToolHaptic.success()
         }
+        .sheet(item: $pendingLevel) { lv in
+            CollectionPlanSetupSheet(
+                kind: .words,
+                sourceHeader: "词库",
+                collectionName: lv.title,
+                total: VocabStore.shared.words(for: lv).count
+            ) { listCount, sequential, preset in
+                store.updateSettings { $0.studyModeRaw = StudyMode.words.rawValue }
+                _ = store.startPlan(
+                    level: lv,
+                    totalLists: listCount,
+                    sequential: sequential,
+                    reviewOffsets: preset.offsets
+                )
+                pendingLevel = nil
+                onClose()
+            }
+        }
         .sheet(item: $collectionToStart) { collection in
             CollectionPlanSetupSheet(
                 kind: .words,
@@ -248,6 +264,16 @@ struct WordSettingsView: View {
                 collectionToStart = nil
                 onClose()
             }
+        }
+    }
+
+    private func selectLevel(_ lv: JLPTLevel) {
+        store.updateSettings { $0.studyModeRaw = StudyMode.words.rawValue }
+        if store.plan(for: lv) != nil {
+            store.switchLevel(lv)
+            onClose()
+        } else {
+            pendingLevel = lv
         }
     }
 

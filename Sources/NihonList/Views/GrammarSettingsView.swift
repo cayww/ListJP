@@ -101,7 +101,6 @@ struct GrammarSettingsView: View {
                     Button {
                         guard lib != store.grammarLibrary else { return }
                         store.selectGrammarLibrary(lib)
-                        onClose?()
                     } label: {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
