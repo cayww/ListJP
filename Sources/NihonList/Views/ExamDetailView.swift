@@ -1,14 +1,10 @@
 import SwiftUI
 
-private enum ExamMode: String {
-    case practice
-    case exam
-}
-
-/// 试卷详情：支持「练习」（即时对答案与解析）与「考试」（倒计时、不显示答案）两种模式；
+/// 试卷做题页：模式在试卷信息页选定后固定（练习 / 考试），本页不再切换；
 /// 听力播放器放在「聴解」模块内，按需下载并离线缓存。
 struct ExamDetailView: View {
     let exam: ExamIndexEntry
+    let mode: ExamMode
     /// 是否为当前展示的试卷：常驻层中非激活试卷自动暂停计时并让出 examRunning 标记。
     let isActive: Bool
     /// 供外层「完成」按钮判断考试是否正在进行（进行中需先暂停才能退出）。
@@ -22,7 +18,6 @@ struct ExamDetailView: View {
     @State private var practicePlayer = ExamAudioPlayer()
     @State private var examPlayer = ExamAudioPlayer()
     @State private var expandedCategories: Set<ExamCategory> = []
-    @State private var mode: ExamMode = .practice
     @State private var examAnswers: [String: Int] = [:]
     @State private var examRemaining: Int = 0
     @State private var examStarted = false
@@ -41,14 +36,7 @@ struct ExamDetailView: View {
     private var isExamRunning: Bool { isExam && examStarted && !examTimeUp && !examPaused }
 
     private var examDurationSeconds: TimeInterval {
-        switch exam.tag {
-        case "N1": return 165 * 60
-        case "N2": return 155 * 60
-        case "N3": return 110 * 60
-        case "N4": return 85 * 60
-        case "N5": return 85 * 60
-        default: return 120 * 60
-        }
+        ExamStore.durationSeconds(tag: exam.tag)
     }
 
     var body: some View {
@@ -111,7 +99,6 @@ struct ExamDetailView: View {
         let allRows = buildRows(paper)
         let visibleRows = Array(allRows.prefix(loadedRowLimit))
         return VStack(spacing: 0) {
-            modeBar
             if isExam {
                 if examStarted {
                     ExamCountdownView(
@@ -120,7 +107,7 @@ struct ExamDetailView: View {
                         onExpire: { finishExam() },
                         onSubmit: { finishExam() },
                         onRestart: { restartExam() },
-                        isPaused: $examPaused
+                        isPaused: audioPauseBinding
                     )
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
@@ -264,43 +251,22 @@ struct ExamDetailView: View {
         }
     }
 
-    private var modeBar: some View {
-        Picker("模式", selection: $mode) {
-            Text("练习").tag(ExamMode.practice)
-            Text("考试").tag(ExamMode.exam)
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 8)
-        .onChange(of: mode) { _, newMode in
-            examWasPlaying = false
-            if newMode == .exam {
-                practicePlayer.pause()
-                examPlayer.stop()
-                restoreExamSession()
-                expandedCategories = []
-            } else {
-                examPlayer.stop()
-                // 离开考试页时自动暂停倒计时，回来后需手动继续，进度已持久化。
-                if examStarted && !examTimeUp && !examPaused {
-                    examPaused = true
+    private var audioPauseBinding: Binding<Bool> {
+        Binding(
+            get: { examPaused },
+            set: { newValue in
+                examPaused = newValue
+                if newValue {
+                    if examPlayer.isPlaying {
+                        examWasPlaying = true
+                        examPlayer.pause()
+                    }
+                } else if examWasPlaying {
+                    examPlayer.play()
+                    examWasPlaying = false
                 }
-                saveExamSession()
-                expandedCategories = []
             }
-        }
-        .onChange(of: examPaused) { _, paused in
-            if paused {
-                if examPlayer.isPlaying {
-                    examWasPlaying = true
-                    examPlayer.pause()
-                }
-            } else if examWasPlaying {
-                examPlayer.play()
-                examWasPlaying = false
-            }
-        }
+        )
     }
 
     /// 把展开后的所有内容拍平为单一列表，让 LazyVStack 能真正按行懒加载。

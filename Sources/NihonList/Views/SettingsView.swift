@@ -94,7 +94,6 @@ struct SettingsView: View {
                             icon: "bookmark.fill",
                             color: .red,
                             title: "错题本",
-                            detail: "\(store.wrongBookEntries().count) 道题",
                             showsChevron: true
                         )
                     }

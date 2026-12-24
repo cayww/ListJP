@@ -112,6 +112,18 @@ final class ExamStore {
     func audio(for exam: ExamIndexEntry) -> ExamAudioEntry? {
         audioIndex[exam.key]
     }
+
+    /// 各级别考试时长（秒），供试卷信息页与考试倒计时共用。
+    static func durationSeconds(tag: String?) -> TimeInterval {
+        switch tag {
+        case "N1": return 165 * 60
+        case "N2": return 155 * 60
+        case "N3": return 110 * 60
+        case "N4": return 85 * 60
+        case "N5": return 85 * 60
+        default: return 120 * 60
+        }
+    }
 }
 
 // MARK: - 试卷模型
@@ -297,6 +309,12 @@ struct ExamPaper: Decodable {
         }
         return (result, number)
     }
+}
+
+/// 做题模式：由试卷信息页选择后固定进入，不再在试卷内切换。
+enum ExamMode: String {
+    case practice
+    case exam
 }
 
 // MARK: - 试卷大纲（大题 → 材料/题目）

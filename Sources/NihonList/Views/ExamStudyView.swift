@@ -4,7 +4,6 @@ import SwiftUI
 struct ExamStudyView: View {
     @AppStorage("examSelectedLevel") private var selectedLevel: String = "N1"
     @ObservedObject private var audioCache = ExamAudioCache.shared
-    @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var examPresenter: ExamDetailPresenter
     @State private var showWrongBook = false
 
@@ -34,7 +33,7 @@ struct ExamStudyView: View {
                     } else {
                         ForEach(exams) { exam in
                             Button {
-                                examPresenter.open(exam)
+                                examPresenter.openOverview(exam)
                             } label: {
                                 examRow(exam)
                             }
@@ -56,15 +55,6 @@ struct ExamStudyView: View {
                                     .font(.system(size: 13, weight: .medium))
                                 Text("错题本")
                                     .font(.system(size: 14, weight: .medium))
-                                let count = store.wrongBookEntries().count
-                                if count > 0 {
-                                    Text("\(count)")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(.white)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(Capsule().fill(Color.brandAccent))
-                                }
                             }
                             .foregroundColor(.brandAccent)
                         }
