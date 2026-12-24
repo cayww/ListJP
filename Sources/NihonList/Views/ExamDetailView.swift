@@ -27,6 +27,7 @@ struct ExamDetailView: View {
     @State private var examPaused = false
     @State private var examTimeUp = false
     @State private var examWasPlaying = false
+    @State private var examStartDate: Date? = nil
     @State private var loadedRowLimit = 60
     private var audioCache: ExamAudioCache { ExamAudioCache.shared }
     @ObservedObject private var clipCache = ExamClipCache.shared
@@ -171,6 +172,7 @@ struct ExamDetailView: View {
         examTimeUp = false
         examPaused = false
         examWasPlaying = false
+        examStartDate = Date()
         examStarted = true
         examPlayer.stop()
         loadedRowLimit = max(loadedRowLimit, 120)
@@ -188,6 +190,7 @@ struct ExamDetailView: View {
         examPaused = false
         examTimeUp = false
         examWasPlaying = false
+        examStartDate = nil
     }
 
     /// 交卷或时间到：锁定答案，并把本次答错的真题收入错题本。
@@ -198,28 +201,61 @@ struct ExamDetailView: View {
         examWasPlaying = false
         examPlayer.stop()
         var wrongCount = 0
+        var correctCount = 0
+        var answeredCount = 0
+        var totalCount = 0
+        var catStats: [String: ExamCategoryStat] = [:]
         if let paper = loader.paper {
             for section in paper.outline {
                 for item in section.items {
-                    guard case .question(let q) = item,
-                          let selected = examAnswers[q.id] else { continue }
+                    guard case .question(let q) = item else { continue }
+                    totalCount += 1
+                    let key = q.category.rawValue
+                    var stat = catStats[key] ?? ExamCategoryStat(correct: 0, answered: 0, total: 0)
+                    stat.total += 1
+                    guard let selected = examAnswers[q.id] else {
+                        catStats[key] = stat
+                        continue
+                    }
+                    answeredCount += 1
+                    stat.answered += 1
                     let correct = Int(q.block.rightAnswer ?? "") ?? -1
-                    guard selected != correct else { continue }
-                    store.addWrongBook(.exam(
-                        exam: exam,
-                        question: q,
-                        paper: paper,
-                        selected: selected,
-                        source: "考试"
-                    ))
-                    wrongCount += 1
+                    if selected == correct {
+                        correctCount += 1
+                        stat.correct += 1
+                    } else {
+                        store.addWrongBook(.exam(
+                            exam: exam,
+                            question: q,
+                            paper: paper,
+                            selected: selected,
+                            source: "考试"
+                        ))
+                        wrongCount += 1
+                    }
+                    catStats[key] = stat
                 }
             }
+            let elapsed = examStartDate.map { Int(Date().timeIntervalSince($0)) }
+                ?? Int(examDurationSeconds) - examRemaining
+            store.addExamRecord(ExamRecord(
+                id: UUID().uuidString,
+                examID: examID,
+                examKey: exam.key,
+                examTitle: exam.title,
+                examTag: exam.tag,
+                finishedAt: Date(),
+                elapsedSeconds: max(0, elapsed),
+                correct: correctCount,
+                answered: answeredCount,
+                total: totalCount,
+                categoryStats: catStats
+            ))
         }
         if wrongCount > 0 {
-            store.toast = "已交卷，\(wrongCount) 道错题已收入错题本"
+            store.toast = "已交卷，得分 \(correctCount)/\(totalCount)，\(wrongCount) 道错题已收入错题本"
         } else {
-            store.toast = "已交卷"
+            store.toast = "已交卷，得分 \(correctCount)/\(totalCount)"
         }
     }
 

@@ -707,3 +707,40 @@ struct WrongBookEntry: Codable, Hashable, Identifiable {
         )
     }
 }
+
+// MARK: - 考试记录与成绩统计
+
+/// 一次完整考试（交卷或时间到）的成绩记录。practice 模式不记录，避免污染考试成绩。
+struct ExamRecord: Codable, Hashable, Identifiable {
+    var id: String
+    var examID: String
+    var examKey: String?
+    var examTitle: String
+    var examTag: String?
+    var finishedAt: Date
+    /// 实际用时（秒）
+    var elapsedSeconds: Int
+    var correct: Int
+    var answered: Int
+    var total: Int
+    /// 各板块正确 / 作答 / 总题数，键为 ExamCategory.rawValue
+    var categoryStats: [String: ExamCategoryStat]
+
+    var score: Int {
+        total > 0 ? Int((Double(correct) / Double(total) * 100).rounded()) : 0
+    }
+
+    var accuracy: Double {
+        answered > 0 ? Double(correct) / Double(answered) : 0
+    }
+}
+
+struct ExamCategoryStat: Codable, Hashable {
+    var correct: Int
+    var answered: Int
+    var total: Int
+
+    var accuracy: Double {
+        answered > 0 ? Double(correct) / Double(answered) : 0
+    }
+}

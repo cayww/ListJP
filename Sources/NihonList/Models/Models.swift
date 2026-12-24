@@ -490,6 +490,23 @@ struct AIExplanation: Codable, Hashable {
     var updatedAt: Date
 }
 
+/// 一次学习会话的时长（供学习时长与学习报告统计）。
+struct StudySession: Codable, Hashable, Identifiable {
+    var id: String
+    var startedAt: Date
+    var endedAt: Date
+    var durationSeconds: Int
+    /// word / grammar / exam / dictation
+    var kind: String
+}
+
+/// 用户个人 Markdown 笔记（挂到单词 / 语法 / 题目）。
+struct UserNote: Codable, Hashable {
+    var content: String
+    var createdAt: Date
+    var updatedAt: Date
+}
+
 struct PersistedState: Codable, Equatable {
     var settings: AppSettings = AppSettings()
     var wordStates: [String: WordState] = [:]
@@ -510,6 +527,12 @@ struct PersistedState: Codable, Equatable {
     var aiExplanations: [String: AIExplanation]? = nil
     /// 错题本：真题错题、平时练习错题与手动添加的题目。
     var wrongBook: [WrongBookEntry]? = nil
+    /// 考试记录：每次交卷或时间到的成绩与各板块统计。
+    var examRecords: [ExamRecord]? = nil
+    /// 学习会话时长记录（按天累计秒数）。
+    var studySessions: [StudySession]? = nil
+    /// 个人笔记，键为 `word:<id>` / `grammar:<id>` / `exam:<examID>:<questionID>`。
+    var notes: [String: UserNote]? = nil
 }
 
 // MARK: - Learning tasks

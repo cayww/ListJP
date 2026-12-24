@@ -6,6 +6,7 @@ struct ExamStudyView: View {
     @ObservedObject private var audioCache = ExamAudioCache.shared
     @EnvironmentObject private var examPresenter: ExamDetailPresenter
     @State private var showWrongBook = false
+    @State private var showRecords = false
 
     private let levels = ["N5", "N4", "N3", "N2", "N1"]
 
@@ -48,6 +49,18 @@ struct ExamStudyView: View {
                             .textCase(nil)
                         Spacer(minLength: 8)
                         Button {
+                            showRecords = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chart.bar")
+                                    .font(.system(size: 13))
+                                Text("成绩")
+                                    .font(.system(size: 13, weight: .medium))
+                            }
+                            .foregroundColor(.brandAccent)
+                        }
+                        .buttonStyle(.plain)
+                        Button {
                             showWrongBook = true
                         } label: {
                             HStack(spacing: 4) {
@@ -67,6 +80,9 @@ struct ExamStudyView: View {
         .background(AppBackground())
         .sheet(isPresented: $showWrongBook) {
             WrongBookView()
+        }
+        .sheet(isPresented: $showRecords) {
+            ExamRecordsView()
         }
     }
 

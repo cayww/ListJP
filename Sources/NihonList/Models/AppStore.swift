@@ -250,6 +250,27 @@ final class AppStore: ObservableObject {
         scheduleSave()
     }
 
+    // MARK: 考试记录
+
+    func examRecords() -> [ExamRecord] {
+        (state.examRecords ?? []).sorted { $0.finishedAt > $1.finishedAt }
+    }
+
+    func addExamRecord(_ record: ExamRecord) {
+        var list = state.examRecords ?? []
+        list.insert(record, at: 0)
+        // 只保留最近 200 条，避免状态文件无限增长
+        if list.count > 200 { list = Array(list.prefix(200)) }
+        state.examRecords = list
+        scheduleSave()
+    }
+
+    func clearExamRecords() {
+        guard state.examRecords != nil else { return }
+        state.examRecords = nil
+        scheduleSave()
+    }
+
     // MARK: Backup (export / import)
 
     /// 导出全部学习数据（计划、打卡、不会程度、生词本、已掌握记录、设置）为 JSON。
