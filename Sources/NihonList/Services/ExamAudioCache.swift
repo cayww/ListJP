@@ -11,6 +11,14 @@ final class ExamAudioCache: NSObject, ObservableObject, URLSessionDownloadDelega
     @Published private(set) var downloading: Set<String> = []
     @Published private(set) var failed: Set<String> = []
     @Published private(set) var cachedBytes: Int64 = 0
+    @Published private(set) var batchActive = false
+    @Published private(set) var batchTotal = 0
+    @Published private(set) var batchDone = 0
+    @Published private(set) var batchFailed = 0
+    @Published private(set) var batchCurrentID: String?
+    @Published private(set) var batchID: String?
+
+    private var batchQueue: [(examID: String, url: URL, bytes: Int64)] = []
 
     private let cacheRoot: URL
     private var session: URLSession!
@@ -76,6 +84,56 @@ final class ExamAudioCache: NSObject, ObservableObject, URLSessionDownloadDelega
         tasks[examID] = nil
         if downloading.contains(examID) {
             finish(examID: examID, result: .failure(Self.makeError("已取消下载")))
+        }
+    }
+
+    // MARK: - 批量预下载
+
+    /// 串行预下载多套听力（已缓存的自动跳过），避免同时开太多请求。
+    func startBatch(id: String, _ items: [(examID: String, url: URL, bytes: Int64)]) {
+        cancelBatch()
+        let pending = items.filter { !hasLocal($0.examID) }
+        batchQueue = pending
+        batchID = id
+        batchTotal = pending.count
+        batchDone = 0
+        batchFailed = 0
+        guard !pending.isEmpty else {
+            batchActive = false
+            batchID = nil
+            batchCurrentID = nil
+            return
+        }
+        batchActive = true
+        startNextBatchItem()
+    }
+
+    func cancelBatch() {
+        batchActive = false
+        batchID = nil
+        batchQueue.removeAll()
+        if let current = batchCurrentID {
+            cancel(examID: current)
+        }
+        batchCurrentID = nil
+    }
+
+    private func startNextBatchItem() {
+        guard batchActive else { return }
+        guard !batchQueue.isEmpty else {
+            batchActive = false
+            batchID = nil
+            batchCurrentID = nil
+            return
+        }
+        let item = batchQueue.removeFirst()
+        batchCurrentID = item.examID
+        ensureLocal(examID: item.examID, url: item.url, expectedBytes: item.bytes) { [weak self] result in
+            guard let self else { return }
+            self.batchDone += 1
+            if case .failure = result { self.batchFailed += 1 }
+            self.batchCurrentID = nil
+            self.startNextBatchItem()
         }
     }
 
@@ -152,6 +210,9 @@ final class ExamAudioCache: NSObject, ObservableObject, URLSessionDownloadDelega
         let value: Double = expected > 0 ? min(1.0, Double(totalBytesWritten) / Double(expected)) : 0
         DispatchQueue.main.async { [weak self] in
             guard let self, self.downloading.contains(examID) else { return }
+            // 每 1% 才发布一次，避免下载时高频刷新观察它的页面。
+            let previous = self.progress[examID] ?? 0
+            guard value >= 1 || abs(value - previous) >= 0.01 else { return }
             self.progress[examID] = value
         }
     }

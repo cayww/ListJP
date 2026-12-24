@@ -11,27 +11,25 @@ struct ExamDetailView: View {
     let exam: ExamIndexEntry
 
     @StateObject private var loader = ExamPaperLoader()
+    // 用 @State 持有引用（而非 @StateObject），避免播放器每 0.25 秒的进度更新带动整个试卷页重算；
+    // 只有听力卡片自己 @ObservedObject 订阅播放器。
+    @State private var practicePlayer = ExamAudioPlayer()
+    @State private var examPlayer = ExamAudioPlayer()
     @State private var expandedCategories: Set<ExamCategory> = []
     @State private var mode: ExamMode = .practice
     @State private var examAnswers: [String: Int] = [:]
     @State private var examStarted = false
+    @State private var examPaused = false
     @State private var examTimeUp = false
+    @State private var examWasPlaying = false
     @State private var examSession = UUID()
     @State private var loadedRowLimit = 60
-    @ObservedObject private var audioCache = ExamAudioCache.shared
-    private var player: ExamAudioPlayer { ExamAudioPlayer.shared }
+    private var audioCache: ExamAudioCache { ExamAudioCache.shared }
     @ObservedObject private var progress = ExamProgressStore.shared
 
     private var examID: String { exam.examID ?? "" }
     private var isExam: Bool { mode == .exam }
-
-    private var estimatedAudioDuration: TimeInterval {
-        if player.examID == examID, player.duration > 0 { return player.duration }
-        if let bytes = ExamStore.shared.audio(for: exam)?.bytes, bytes > 0 {
-            return TimeInterval(bytes) / 8000.0 // 64kbps ≈ 8000 B/s
-        }
-        return 41 * 60
-    }
+    private var player: ExamAudioPlayer { isExam ? examPlayer : practicePlayer }
 
     private var examDurationSeconds: TimeInterval {
         switch exam.tag {
@@ -61,7 +59,8 @@ struct ExamDetailView: View {
             loader.load(exam: exam)
         }
         .onDisappear {
-            player.stop()
+            practicePlayer.stop()
+            examPlayer.stop()
         }
     }
 
@@ -70,8 +69,7 @@ struct ExamDetailView: View {
     private func paperView(_ paper: ExamPaper) -> some View {
         let total = paper.totalQuestions
         let answered = isExam ? examAnswers.count : progress.answeredCount(examID: examID)
-        let starts = paper.listeningStartTimes(audioDuration: estimatedAudioDuration)
-        let allRows = buildRows(paper, listeningStarts: starts)
+        let allRows = buildRows(paper)
         let visibleRows = Array(allRows.prefix(loadedRowLimit))
         return VStack(spacing: 0) {
             modeBar
@@ -79,7 +77,8 @@ struct ExamDetailView: View {
                 if examStarted {
                     ExamCountdownView(
                         duration: examDurationSeconds,
-                        onExpire: { examTimeUp = true }
+                        onExpire: { examTimeUp = true },
+                        isPaused: $examPaused
                     )
                     .id(examSession)
                     .padding(.horizontal, 16)
@@ -145,8 +144,11 @@ struct ExamDetailView: View {
     private func startExam() {
         examAnswers = [:]
         examTimeUp = false
+        examPaused = false
+        examWasPlaying = false
         examStarted = true
         examSession = UUID()
+        examPlayer.stop()
         loadedRowLimit = max(loadedRowLimit, 120)
     }
 
@@ -160,17 +162,37 @@ struct ExamDetailView: View {
         .padding(.top, 4)
         .padding(.bottom, 8)
         .onChange(of: mode) { _, newMode in
+            examPaused = false
+            examWasPlaying = false
             if newMode == .exam {
+                practicePlayer.pause()
+                examPlayer.stop()
                 examAnswers = [:]
                 examStarted = false
                 examTimeUp = false
-                expandedCategories = Set(ExamCategory.allCases)
+                expandedCategories = []
+            } else {
+                examPlayer.stop()
+                examStarted = false
+                examTimeUp = false
+                expandedCategories = []
+            }
+        }
+        .onChange(of: examPaused) { _, paused in
+            if paused {
+                if examPlayer.isPlaying {
+                    examWasPlaying = true
+                    examPlayer.pause()
+                }
+            } else if examWasPlaying {
+                examPlayer.play()
+                examWasPlaying = false
             }
         }
     }
 
     /// 把展开后的所有内容拍平为单一列表，让 LazyVStack 能真正按行懒加载。
-    private func buildRows(_ paper: ExamPaper, listeningStarts: [String: TimeInterval]) -> [ExamRow] {
+    private func buildRows(_ paper: ExamPaper) -> [ExamRow] {
         var rows: [ExamRow] = []
         let outline = paper.outline
         for category in ExamCategory.allCases {
@@ -189,7 +211,7 @@ struct ExamDetailView: View {
                 for item in section.items {
                     switch item {
                     case .material(let material):
-                        rows.append(.material(material, playFrom: listeningStarts[material.id]))
+                        rows.append(.material(material))
                     case .question(let question):
                         let selected = isExam ? examAnswers[question.id] : progress.answer(examID: examID, questionID: question.id)
                         let correct = Int(question.block.rightAnswer ?? "") ?? -1
@@ -217,15 +239,13 @@ struct ExamDetailView: View {
                 exam: exam,
                 audioEntry: ExamStore.shared.audio(for: exam),
                 cache: audioCache,
-                player: ExamAudioPlayer.shared,
+                player: player,
                 onPlayPause: { handlePlayPause() }
             )
-        case .material(let material, let playFrom):
+        case .material(let material):
             ExamMaterialCard(
                 material: material,
-                playFrom: playFrom,
-                text: paper.texts[material.id],
-                onPlayFrom: { play(from: $0) }
+                text: paper.texts[material.id]
             )
         case .question(let question, let selected, let correct, let text):
             ExamQuestionCard(
@@ -234,7 +254,7 @@ struct ExamDetailView: View {
                 correct: correct,
                 text: text,
                 isExam: isExam,
-                locked: isExam && (!examStarted || examTimeUp),
+                locked: isExam && (!examStarted || examTimeUp || examPaused),
                 onChoose: { index in choose(index, for: question) }
             )
         }
@@ -280,7 +300,7 @@ struct ExamDetailView: View {
 
     private func choose(_ index: Int, for question: ExamQuestion) {
         if isExam {
-            guard examStarted, !examTimeUp else { return }
+            guard examStarted, !examTimeUp, !examPaused else { return }
             examAnswers[question.id] = index
             return
         }
@@ -387,26 +407,6 @@ struct ExamDetailView: View {
         }
     }
 
-    private func play(from time: TimeInterval) {
-        guard let entry = ExamStore.shared.audio(for: exam), let url = URL(string: entry.url) else { return }
-        let start: (URL) -> Void = { local in
-            if player.examID != examID {
-                player.load(examID: examID, url: local)
-            }
-            player.seek(to: time)
-            player.play()
-        }
-        if let local = audioCache.localURL(for: examID) {
-            start(local)
-        } else {
-            ToolHaptic.tap()
-            audioCache.ensureLocal(examID: examID, url: url, expectedBytes: Int64(entry.bytes ?? 0)) { result in
-                if case .success(let local) = result {
-                    start(local)
-                }
-            }
-        }
-    }
 }
 
 // MARK: - 听力播放器卡片
@@ -551,9 +551,7 @@ private struct ExamAudioCardView: View {
 
 private struct ExamMaterialCard: View {
     let material: ExamMaterial
-    let playFrom: TimeInterval?
     let text: ExamBlockText?
-    let onPlayFrom: (TimeInterval) -> Void
 
     @State private var showScript = false
     @State private var showTranslation = false
@@ -567,16 +565,6 @@ private struct ExamMaterialCard: View {
         return VStack(alignment: .leading, spacing: 10) {
             if isListening {
                 HStack(spacing: 10) {
-                    if let start = playFrom {
-                        Button {
-                            onPlayFrom(start)
-                        } label: {
-                            Label("播放本段", systemImage: "play.circle.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(.brandAccent)
-                    }
                     Spacer(minLength: 0)
                     if !script.isEmpty {
                         Button(showScript ? "收起原文" : "查看原文") {
@@ -736,7 +724,7 @@ private enum ExamRow: Identifiable {
     case header(ExamCategory, answered: Int, total: Int)
     case sectionTitle(id: String, title: String)
     case audio
-    case material(ExamMaterial, playFrom: TimeInterval?)
+    case material(ExamMaterial)
     case question(ExamQuestion, selected: Int?, correct: Int, text: ExamBlockText?)
 
     var id: String {
@@ -744,7 +732,7 @@ private enum ExamRow: Identifiable {
         case .header(let c, _, _): return "h-\(c.rawValue)"
         case .sectionTitle(let id, _): return "st-\(id)"
         case .audio: return "audio"
-        case .material(let m, _): return "m-\(m.id)"
+        case .material(let m): return "m-\(m.id)"
         case .question(let q, _, _, _): return "q-\(q.id)"
         }
     }
@@ -788,12 +776,14 @@ private extension ExamCategory {
 private struct ExamCountdownView: View {
     let duration: TimeInterval
     let onExpire: () -> Void
+    @Binding var isPaused: Bool
     @State private var remaining: Int
     @State private var expired = false
 
-    init(duration: TimeInterval, onExpire: @escaping () -> Void) {
+    init(duration: TimeInterval, onExpire: @escaping () -> Void, isPaused: Binding<Bool>) {
         self.duration = duration
         self.onExpire = onExpire
+        self._isPaused = isPaused
         _remaining = State(initialValue: Int(duration))
     }
 
@@ -806,16 +796,29 @@ private struct ExamCountdownView: View {
                 .font(.system(size: 20, weight: .semibold))
                 .monospacedDigit()
                 .foregroundColor(expired ? .brandAccent : .primary)
-            Spacer(minLength: 0)
-            Text(expired ? "时间到" : "剩余时间")
+            Text(expired ? "时间到" : (isPaused ? "已暂停" : "剩余时间"))
                 .font(.system(size: 14))
                 .foregroundColor(.secondary)
+            Spacer(minLength: 0)
+            if !expired {
+                Button {
+                    isPaused.toggle()
+                } label: {
+                    Image(systemName: isPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.primary)
+                        .frame(width: 34, height: 30)
+                        .background(Circle().fill(Color.softFill))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isPaused ? "继续考试" : "暂停考试")
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
-            guard !expired, remaining > 0 else { return }
+            guard !expired, !isPaused, remaining > 0 else { return }
             remaining -= 1
             if remaining == 0 {
                 expired = true

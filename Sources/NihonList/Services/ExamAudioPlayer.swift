@@ -4,7 +4,6 @@ import Combine
 
 /// 真题听力播放器：基于 AVAudioPlayer 播放本地缓存文件，支持暂停、拖动、±15 秒与倍速。
 final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
-    static let shared = ExamAudioPlayer()
 
     @Published private(set) var examID: String?
     @Published private(set) var isPlaying = false
@@ -15,7 +14,7 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var timer: Timer?
 
-    private override init() {
+    override init() {
         super.init()
     }
 
