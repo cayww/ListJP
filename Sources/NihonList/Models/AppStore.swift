@@ -1124,6 +1124,8 @@ final class AppStore: ObservableObject {
             rec.wordQuizCorrect = (rec.wordQuizCorrect ?? 0) + 1
         }
         state.studyLog[key] = rec
+        let level = VocabStore.shared.wordInAnyLibrary(wordID)?.l ?? ""
+        recordQuizBucket(kind: "word", level: level, correct: correct)
         adjustHardness(wordID: wordID, by: correct ? -1 : 1)
     }
 
@@ -1139,10 +1141,24 @@ final class AppStore: ObservableObject {
             rec.grammarQuizCorrect = (rec.grammarQuizCorrect ?? 0) + 1
         }
         state.studyLog[key] = rec
+        let level = GrammarStore.shared.point(id: pointID)?.level ?? ""
+        recordQuizBucket(kind: "grammar", level: level, correct: correct)
         updateGrammarState(pointID) { state in
             state.hardness = max(0, (state.hardness ?? 0) + (correct ? -1 : 1))
         }
     }
+
+    private func recordQuizBucket(kind: String, level: String, correct: Bool) {
+        let key = "\(kind):\(level)"
+        var map = state.quizBuckets ?? [:]
+        var bucket = map[key] ?? QuizBucket()
+        bucket.total += 1
+        if correct { bucket.correct += 1 }
+        map[key] = bucket
+        state.quizBuckets = map
+    }
+
+    func quizBuckets() -> [String: QuizBucket] { state.quizBuckets ?? [:] }
 
     func adjustHardness(wordID: String, by delta: Int) {
         guard delta != 0 else { return }

@@ -139,6 +139,7 @@ struct StatsView: View {
                     }
                     summaryGrid
                     studyReportCard
+                    quizAnalysisCard
                     calendarCard
                     dayDetail
                 }
@@ -519,5 +520,85 @@ struct StatsView: View {
         let f = DateFormatter()
         f.dateFormat = "d"
         return f.string(from: date)
+    }
+
+    // MARK: 测试结果分析（按级别强弱项）
+
+    private var quizAnalysisCard: some View {
+        let buckets = store.quizBuckets()
+        let levelOrder = ["N5", "N4", "N3", "N2", "N1", "未分级", ""]
+        let rows: [(label: String, kind: String, bucket: QuizBucket)] = levelOrder.compactMap { lv in
+            let wKey = "word:\(lv)"
+            let gKey = "grammar:\(lv)"
+            let w = buckets[wKey]
+            let g = buckets[gKey]
+            if w == nil && g == nil { return nil }
+            let total = (w?.total ?? 0) + (g?.total ?? 0)
+            guard total > 0 else { return nil }
+            let correct = (w?.correct ?? 0) + (g?.correct ?? 0)
+            let label = lv.isEmpty ? "未分级" : (lv == "未分级" ? lv : "JLPT \(lv)")
+            return (label, lv, QuizBucket(correct: correct, total: total))
+        }
+        let ranked = rows.filter { $0.bucket.total >= 3 }.sorted { $0.bucket.accuracy < $1.bucket.accuracy }
+        let weakest = ranked.first
+        let strongest = ranked.last
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("测试结果分析")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 0)
+                Text("按级别")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+            }
+            if rows.isEmpty {
+                Text("完成几次单词或语法强化测试后，这里会按级别显示正确率，帮你找到强弱项。")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+            } else {
+                if let w = weakest, let s = strongest, w.label != s.label {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 12))
+                            .foregroundColor(.green)
+                        Text("较强：\(s.label) \(Int((s.bucket.accuracy * 100).rounded()))%")
+                            .font(.system(size: 12))
+                            .foregroundColor(.secondary)
+                        Spacer(minLength: 8)
+                        Image(systemName: "arrow.down.right")
+                            .font(.system(size: 12))
+                            .foregroundColor(.orange)
+                        Text("较弱：\(w.label) \(Int((w.bucket.accuracy * 100).rounded()))%")
+                            .font(.system(size: 12))
+                            .foregroundColor(.secondary)
+                    }
+                }
+                ForEach(rows, id: \.kind) { row in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(row.label)
+                                .font(.system(size: 13, weight: .medium))
+                            Spacer(minLength: 8)
+                            Text("\(Int((row.bucket.accuracy * 100).rounded()))% · \(row.bucket.correct)/\(row.bucket.total)")
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary)
+                        }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.secondary.opacity(0.15)).frame(height: 6)
+                                Capsule().fill(Color.brandAccent)
+                                    .frame(width: geo.size.width * row.bucket.accuracy, height: 6)
+                            }
+                        }
+                        .frame(height: 6)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
     }
 }

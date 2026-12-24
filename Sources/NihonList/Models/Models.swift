@@ -511,6 +511,14 @@ struct UserNote: Codable, Hashable {
     var updatedAt: Date
 }
 
+/// 测试结果按「单词/语法 × 级别」累计的正确 / 总题数，用于强弱项分析。
+struct QuizBucket: Codable, Hashable {
+    var correct: Int = 0
+    var total: Int = 0
+
+    var accuracy: Double { total > 0 ? Double(correct) / Double(total) : 0 }
+}
+
 struct PersistedState: Codable, Equatable {
     var settings: AppSettings = AppSettings()
     var wordStates: [String: WordState] = [:]
@@ -537,6 +545,8 @@ struct PersistedState: Codable, Equatable {
     var studySessions: [StudySession]? = nil
     /// 个人笔记，键为 `word:<id>` / `grammar:<id>` / `exam:<examID>:<questionID>`。
     var notes: [String: UserNote]? = nil
+    /// 测试结果强弱项分析，键为 `word:<级别>` / `grammar:<级别>`。
+    var quizBuckets: [String: QuizBucket]? = nil
 }
 
 // MARK: - Learning tasks
