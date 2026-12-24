@@ -5,7 +5,19 @@ struct WrongBookView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
+    /// 展开状态由容器持有，避免 List 复用 cell 时丢失。
+    @State private var expandedKeys: Set<String> = []
+
     private var entries: [WrongBookEntry] { store.wrongBookEntries() }
+
+    private func expandBinding(_ key: String) -> Binding<Bool> {
+        Binding(
+            get: { expandedKeys.contains(key) },
+            set: { value in
+                if value { expandedKeys.insert(key) } else { expandedKeys.remove(key) }
+            }
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -30,7 +42,14 @@ struct WrongBookView: View {
                 } else {
                     Section("\(entries.count) 道真题错题") {
                         ForEach(entries) { entry in
-                            WrongBookEntryCard(entry: entry) {
+                            WrongBookEntryCard(
+                                entry: entry,
+                                showMaterial: expandBinding("\(entry.id):material"),
+                                showTranslation: expandBinding("\(entry.id):translation"),
+                                showOptions: expandBinding("\(entry.id):options"),
+                                showAnalysis: expandBinding("\(entry.id):analysis"),
+                                showAI: expandBinding("\(entry.id):ai")
+                            ) {
                                 store.removeWrongBook(id: entry.id)
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -67,17 +86,27 @@ struct WrongBookView: View {
 // MARK: - 错题卡片（带上下文，默认展示题干，材料 / 选项 / 解析按需展开）
 
 private struct WrongBookEntryCard: View {
+    @EnvironmentObject private var store: AppStore
+
     let entry: WrongBookEntry
+    @Binding var showMaterial: Bool
+    @Binding var showTranslation: Bool
+    @Binding var showOptions: Bool
+    @Binding var showAnalysis: Bool
+    @Binding var showAI: Bool
     let onRemove: () -> Void
 
-    @State private var showMaterial = false
-    @State private var showTranslation = false
-    @State private var showOptions = false
-    @State private var showAnalysis = false
+    @State private var aiText: String?
+    @State private var aiError: String?
+    @State private var aiLoading = false
 
     private var hasMaterial: Bool { !(entry.material ?? "").isEmpty }
     private var hasOptions: Bool { !(entry.options ?? []).isEmpty }
     private var hasAnalysis: Bool { !(entry.analysis ?? "").isEmpty }
+    /// 与练习 / 考试共用同一缓存键，三处 AI 解析结果互通。
+    private var aiCacheID: String {
+        "\(entry.examID ?? entry.examKey ?? ""):\(entry.questionID ?? "")"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -208,6 +237,8 @@ private struct WrongBookEntryCard: View {
                 }
             }
 
+            aiSection
+
             HStack {
                 Spacer(minLength: 0)
                 Button {
@@ -223,6 +254,81 @@ private struct WrongBookEntryCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+        .onAppear {
+            if aiText == nil {
+                aiText = store.cachedAIExplanation(kind: .examQuestion, id: aiCacheID)
+            }
+        }
+    }
+
+    /// AI 解析默认收起，展开后读取缓存或重新生成；结果与练习 / 考试共用缓存。
+    private var aiSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !AIService.isConfigured(store.settings) {
+                NavigationLink {
+                    AISettingsView()
+                } label: {
+                    Label("配置 AI 解析", systemImage: "key")
+                        .font(.system(size: 14))
+                        .foregroundColor(.secondary)
+                }
+            } else {
+                disclosure("AI 解析", collapsedLabel: "收起 AI 解析", expanded: showAI) {
+                    withAnimation(.easeInOut(duration: 0.2)) { showAI.toggle() }
+                }
+                if showAI {
+                    if let aiText {
+                        VStack(alignment: .leading, spacing: 4) {
+                            MarkdownContentView(source: aiText)
+                                .textSelection(.enabled)
+                            Text("AI 生成，仅供参考")
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.top, 4)
+                    }
+                    if let aiError {
+                        Text(aiError)
+                            .font(.system(size: 14))
+                            .foregroundColor(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button {
+                        generateAIExplanation()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(aiText == nil ? "生成 AI 解析" : "重新生成")
+                                .font(.system(size: 14, weight: .medium))
+                            Spacer(minLength: 8)
+                            ZStack { if aiLoading { ProgressView().controlSize(.small) } }
+                                .frame(width: 18, height: 18)
+                        }
+                        .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(aiLoading)
+                }
+            }
+        }
+    }
+
+    private func generateAIExplanation() {
+        aiLoading = true
+        aiError = nil
+        let entry = self.entry
+        let settings = store.settings
+        let cacheID = self.aiCacheID
+        Task {
+            do {
+                let result = try await AIService.explain(entry: entry, settings: settings)
+                store.saveAIExplanation(kind: .examQuestion, id: cacheID, content: result)
+                aiText = result
+                aiLoading = false
+            } catch {
+                aiError = error.localizedDescription
+                aiLoading = false
+            }
+        }
     }
 
     private func disclosure(_ title: String, collapsedLabel: String, expanded: Bool, action: @escaping () -> Void) -> some View {

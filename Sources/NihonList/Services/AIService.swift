@@ -105,6 +105,33 @@ enum AIService {
         return try await chatCompletion(instructions: examSystemPrompt, prompt: prompt, settings: settings)
     }
 
+    /// 基于错题本条目保存的题干 / 选项 / 材料上下文生成解析，无需重新下载试卷。
+    static func explain(entry: WrongBookEntry, settings: AppSettings) async throws -> String {
+        var parts: [String] = []
+        if let title = entry.examTitle, !title.isEmpty { parts.append("试卷：\(title)") }
+        if let tag = entry.examTag, !tag.isEmpty { parts.append("级别：JLPT \(tag)") }
+        if let category = entry.categoryTitle, !category.isEmpty { parts.append("板块：\(category)") }
+        if let number = entry.questionNumber { parts.append("题号：\(number)") }
+        if let stem = entry.stem, !stem.isEmpty { parts.append("题干：\(examPlainText(stem))") }
+        let options = (entry.options ?? []).map { examSingleLine($0) }
+        for (idx, option) in options.enumerated() {
+            parts.append("选项 \(idx + 1)：\(option)")
+        }
+        if let material = entry.material, !material.isEmpty {
+            parts.append("相关材料/原文：\(String(material.prefix(1200)))")
+        }
+        if let selected = entry.selectedIndex, selected >= 0, selected < options.count {
+            parts.append("用户选择：选项 \(selected + 1)")
+        }
+        if let correct = entry.correctIndex, correct >= 0, correct < options.count {
+            parts.append("正确答案：选项 \(correct + 1)（\(options[correct])）")
+        }
+        if let analysis = entry.analysis, !analysis.isEmpty {
+            parts.append("现有解析：\(String(examPlainText(analysis).prefix(600)))")
+        }
+        return try await chatCompletion(instructions: examSystemPrompt, prompt: parts.joined(separator: "\n"), settings: settings)
+    }
+
     /// 设置页「测试连接」：用最小请求验证地址、模型与 Key。
     static func testConnection(settings: AppSettings) async throws -> String {
         let instructions = "你是连接测试助手，只回复用户要求的内容。"
