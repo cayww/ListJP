@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var showGrammarBook = false
     @State private var showWrongBook = false
     @State private var showNotes = false
+    @State private var showKanaTable = false
 
     private var enabledDictionaryCount: Int {
         store.settings.dictionaries.filter { $0.enabled }.count
@@ -67,6 +68,18 @@ struct SettingsView: View {
                             detail: "N1–N5 · \(ExamStore.shared.allExams.count) 套"
                         )
                     }
+                    Button {
+                        showKanaTable = true
+                    } label: {
+                        SettingsRow(
+                            icon: "a.square",
+                            color: .orange,
+                            title: "五十音表",
+                            detail: "平假名 / 片假名 · 点按朗读",
+                            showsChevron: true
+                        )
+                    }
+                    .foregroundColor(.primary)
                 }
 
                 Section("词本") {
@@ -226,6 +239,7 @@ struct SettingsView: View {
             .sheet(isPresented: $showGrammarBook) { GrammarBookView() }
             .sheet(isPresented: $showWrongBook) { WrongBookView() }
             .sheet(isPresented: $showNotes) { NotesListView() }
+            .sheet(isPresented: $showKanaTable) { KanaTableView() }
         }
         .presentationDragIndicator(.visible)
     }
