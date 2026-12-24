@@ -128,22 +128,26 @@ final class ExamPaperLoader: ObservableObject {
         if flags & 0x02 != 0 { idx += 2 } // FHCRC
         let trailerStart = bytes.count - 8
         guard idx < trailerStart else { return nil }
-        let isize = UInt32(bytes[trailerStart])
-            | (UInt32(bytes[trailerStart + 1]) << 8)
-            | (UInt32(bytes[trailerStart + 2]) << 16)
-            | (UInt32(bytes[trailerStart + 3]) << 24)
+        // gzip 尾部 8 字节：前 4 字节是 CRC-32，后 4 字节才是 ISIZE（解压后大小，mod 2^32）。
+        let isizeOffset = bytes.count - 4
+        let isize = UInt32(bytes[isizeOffset])
+            | (UInt32(bytes[isizeOffset + 1]) << 8)
+            | (UInt32(bytes[isizeOffset + 2]) << 16)
+            | (UInt32(bytes[isizeOffset + 3]) << 24)
         let expected = Int(isize)
         guard expected > 0 else { return nil }
         let deflated = data.subdata(in: idx..<trailerStart)
-        var output = Data(count: expected)
+        // 以 ISIZE 为参考分配缓冲，但按实际解压长度返回，避免 ISIZE 偏差或头部额外字节导致误判。
+        let capacity = max(expected, deflated.count * 4, 1024 * 1024)
+        var output = Data(count: capacity)
         let written: Int = output.withUnsafeMutableBytes { dst in
             deflated.withUnsafeBytes { src in
                 guard let dstPtr = dst.bindMemory(to: UInt8.self).baseAddress,
                       let srcPtr = src.bindMemory(to: UInt8.self).baseAddress else { return 0 }
-                return compression_decode_buffer(dstPtr, expected, srcPtr, deflated.count, nil, COMPRESSION_ZLIB)
+                return compression_decode_buffer(dstPtr, capacity, srcPtr, deflated.count, nil, COMPRESSION_ZLIB)
             }
         }
-        guard written == expected else { return nil }
-        return output
+        guard written > 0 else { return nil }
+        return Data(output.prefix(written))
     }
 }
