@@ -8,6 +8,33 @@ struct WrongBookView: View {
 
     private var entries: [WrongBookEntry] { store.wrongBookEntries() }
 
+    /// 按试卷分组：组顺序跟随最近一次收录时间，组内按题号升序。
+    private var groups: [WrongBookGroup] {
+        var order: [String] = []
+        var buckets: [String: [WrongBookEntry]] = [:]
+        for entry in entries {
+            let key = entry.examID ?? entry.examKey ?? entry.examTitle ?? "unknown"
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(entry)
+        }
+        return order.compactMap { key in
+            guard let list = buckets[key], let first = list.first else { return nil }
+            let sorted = list.sorted { a, b in
+                let na = a.questionNumber ?? Int.max
+                let nb = b.questionNumber ?? Int.max
+                if na != nb { return na < nb }
+                return a.addedAt > b.addedAt
+            }
+            let title = first.examTitle ?? ""
+            return WrongBookGroup(
+                id: key,
+                tag: first.examTag,
+                title: title.isEmpty ? "未知试卷" : title,
+                entries: sorted
+            )
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -29,20 +56,32 @@ struct WrongBookView: View {
                     .padding(.vertical, 32)
                     .listRowSeparator(.hidden)
                 } else {
-                    Section("\(entries.count) 道真题错题") {
-                        ForEach(entries) { entry in
-                            NavigationLink {
-                                WrongBookDetailView(entry: entry)
-                            } label: {
-                                WrongBookRow(entry: entry)
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
-                                    store.removeWrongBook(id: entry.id)
+                    Section {
+                        Text("共 \(entries.count) 道错题 · \(groups.count) 套试卷")
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
+
+                    ForEach(groups) { group in
+                        Section {
+                            ForEach(group.entries) { entry in
+                                NavigationLink {
+                                    WrongBookDetailView(entry: entry)
                                 } label: {
-                                    Label("移除", systemImage: "trash")
+                                    WrongBookRow(entry: entry)
+                                }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button(role: .destructive) {
+                                        store.removeWrongBook(id: entry.id)
+                                    } label: {
+                                        Label("移除", systemImage: "trash")
+                                    }
                                 }
                             }
+                        } header: {
+                            WrongBookGroupHeader(group: group)
                         }
                     }
                 }
@@ -65,19 +104,46 @@ struct WrongBookView: View {
     }
 }
 
-// MARK: - 列表行：题干摘要
+// MARK: - 按试卷分组
+
+private struct WrongBookGroup: Identifiable {
+    let id: String
+    let tag: String?
+    let title: String
+    let entries: [WrongBookEntry]
+}
+
+private struct WrongBookGroupHeader: View {
+    let group: WrongBookGroup
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let tag = group.tag, !tag.isEmpty {
+                Text("JLPT \(tag)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.brandAccent)
+            }
+            Text(group.title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.primary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text("\(group.entries.count) 题")
+                .font(.system(size: 12))
+                .foregroundColor(.secondary)
+        }
+        .textCase(nil)
+    }
+}
+
+// MARK: - 列表行：题干摘要（最多两行，超出省略）
 
 private struct WrongBookRow: View {
     let entry: WrongBookEntry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                if let tag = entry.examTag, !tag.isEmpty {
-                    Text("JLPT \(tag)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.brandAccent)
-                }
                 if let category = entry.categoryTitle, !category.isEmpty {
                     Text(category)
                         .font(.system(size: 12))
@@ -93,22 +159,40 @@ private struct WrongBookRow: View {
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
             }
-            if let stem = entry.stem, !stem.isEmpty {
+            if entry.hasStem, let stem = entry.stem {
                 Text(examAttributedText(entry.stemMarkup ?? stem, singleLine: true))
                     .font(.system(size: 16))
                     .lineSpacing(4)
                     .foregroundColor(.primary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let title = entry.examTitle, !title.isEmpty {
-                Text(title)
-                    .font(.system(size: 13))
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+            } else {
+                Text(entry.rowStemPlaceholder)
+                    .font(.system(size: 15))
                     .foregroundColor(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(2)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
+    }
+}
+
+private extension WrongBookEntry {
+    var hasStem: Bool {
+        !(stem ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var isListening: Bool {
+        categoryTitle == ExamCategory.listening.title
+    }
+
+    /// 听力题等源数据没有文字题干时的占位提示，避免列表行整块空白。
+    var rowStemPlaceholder: String {
+        isListening ? "（听力题，题干为音频，点开查看原文）" : "（请根据材料作答）"
+    }
+
+    var detailStemPlaceholder: String {
+        isListening ? "（听力题，题干为音频，原文见下方「材料与译文」）" : "（请根据材料作答）"
     }
 }
 
@@ -213,11 +297,16 @@ private struct WrongBookDetailView: View {
 
     private var stemBlock: some View {
         card {
-            if let stem = entry.stem, !stem.isEmpty {
+            if entry.hasStem, let stem = entry.stem {
                 Text(examAttributedText(entry.stemMarkup ?? stem, singleLine: true))
                     .font(.system(size: 17))
                     .lineSpacing(6)
                     .foregroundColor(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(entry.detailStemPlaceholder)
+                    .font(.system(size: 15))
+                    .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
