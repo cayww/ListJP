@@ -5,8 +5,6 @@ struct WrongBookView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
-    @State private var showAddSheet = false
-
     private var entries: [WrongBookEntry] { store.wrongBookEntries() }
 
     var body: some View {
@@ -20,7 +18,7 @@ struct WrongBookView: View {
                         Text("错题本还是空的")
                             .font(.system(size: 16, weight: .medium))
                             .foregroundColor(.primary)
-                        Text("真题练习 / 考试答错时会自动收录，并带上题干、选项、答案与所属阅读材料；也可点右上角手动添加。")
+                        Text("真题练习 / 考试答错时会自动收录，并带上题干、选项、答案与所属阅读材料。")
                             .font(.system(size: 14))
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
@@ -52,18 +50,6 @@ struct WrongBookView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("完成") { dismiss() }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showAddSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .semibold))
-                    }
-                    .accessibilityLabel("添加错题")
-                }
-            }
-            .sheet(isPresented: $showAddSheet) {
-                WrongBookAddSheet()
             }
         }
     }
@@ -244,108 +230,5 @@ private struct WrongBookEntryCard: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
-    }
-}
-
-// MARK: - 手动添加真题错题
-
-private struct WrongBookAddSheet: View {
-    @EnvironmentObject private var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var examLevel = "N1"
-    @State private var lastExamID: String?
-    @StateObject private var loader = ExamPaperLoader()
-
-    private let levels = ["N5", "N4", "N3", "N2", "N1"]
-    private var exams: [ExamIndexEntry] { ExamStore.shared.exams(level: examLevel) }
-
-    private var examQuestions: [(ExamQuestion, String)] {
-        guard let paper = loader.paper else { return [] }
-        var result: [(ExamQuestion, String)] = []
-        for section in paper.outline {
-            for item in section.items {
-                if case .question(let q) = item {
-                    result.append((q, paper.texts[q.id]?.lineTitle ?? ""))
-                }
-            }
-        }
-        return result
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Picker("级别", selection: $examLevel) {
-                    ForEach(levels, id: \.self) { Text($0).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-
-                List {
-                    ForEach(exams) { exam in
-                        Button {
-                            lastExamID = exam.examID
-                            loader.load(exam: exam)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(exam.title)
-                                    .font(.system(size: 16, weight: .semibold))
-                                Text("JLPT \(exam.tag ?? "") · 点击展开题目")
-                                    .font(.system(size: 13))
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        if let paper = loader.paper, exam.examID == lastExamID {
-                            ForEach(examQuestions, id: \.0.id) { q, stem in
-                                let entry = WrongBookEntry.exam(
-                                    exam: exam, question: q, paper: paper, selected: nil, source: "手动添加"
-                                )
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text("第 \(q.number) 题 · \(q.category.title)")
-                                            .font(.system(size: 14, weight: .semibold))
-                                        if !stem.isEmpty {
-                                            Text(stem)
-                                                .font(.system(size: 13))
-                                                .foregroundColor(.secondary)
-                                                .lineLimit(2)
-                                        }
-                                    }
-                                    Spacer(minLength: 8)
-                                    let added = store.isInWrongBook(entry.id)
-                                    Button {
-                                        store.addWrongBook(entry)
-                                    } label: {
-                                        Image(systemName: added ? "checkmark.circle.fill" : "plus.circle")
-                                            .font(.system(size: 20))
-                                            .foregroundColor(added ? Color.doneGreen : Color.brandAccent)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(added)
-                                }
-                                .padding(.vertical, 2)
-                            }
-                        }
-                    }
-                    if loader.isLoading {
-                        HStack { Spacer(); ProgressView(); Spacer() }
-                    } else if let err = loader.errorText {
-                        Text(err).font(.system(size: 14)).foregroundColor(.red)
-                    }
-                }
-                .listStyle(.insetGrouped)
-            }
-            .background(AppBackground())
-            .navigationTitle("添加真题错题")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
     }
 }
