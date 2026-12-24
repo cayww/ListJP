@@ -17,6 +17,7 @@ struct ExamDetailView: View {
     // 只有听力卡片自己 @ObservedObject 订阅播放器。
     @State private var practicePlayer = ExamAudioPlayer()
     @State private var examPlayer = ExamAudioPlayer()
+    @State private var clipPlayer = ExamAudioPlayer()
     @State private var expandedCategories: Set<ExamCategory> = []
     /// 原文 / 译文展开状态由父视图持有，避免 LazyVStack 重建 cell 时丢失。
     @State private var expandedTextKeys: Set<String> = []
@@ -28,6 +29,7 @@ struct ExamDetailView: View {
     @State private var examWasPlaying = false
     @State private var loadedRowLimit = 60
     private var audioCache: ExamAudioCache { ExamAudioCache.shared }
+    @ObservedObject private var clipCache = ExamClipCache.shared
     @ObservedObject private var progress = ExamProgressStore.shared
 
     private var examID: String { exam.examID ?? "" }
@@ -62,6 +64,7 @@ struct ExamDetailView: View {
             if isActive { examRunning = false }
             practicePlayer.stop()
             examPlayer.stop()
+            clipPlayer.stop()
         }
         .onChange(of: isActive) { _, active in
             if !active {
@@ -69,6 +72,7 @@ struct ExamDetailView: View {
                 resetExamState()
                 practicePlayer.pause()
                 examPlayer.pause()
+                clipPlayer.pause()
             } else {
                 examRunning = isExamRunning
             }
@@ -339,7 +343,10 @@ struct ExamDetailView: View {
                 selectedFor: { qid in isExam ? examAnswers[qid] : progress.answer(examID: examID, questionID: qid) },
                 onChoose: { index, question in choose(index, for: question) },
                 showScript: textBinding(key: "\(material.id):script"),
-                showTranslation: textBinding(key: "\(material.id):translation")
+                showTranslation: textBinding(key: "\(material.id):translation"),
+                clipCache: clipCache,
+                clipPlayer: clipPlayer,
+                onWillPlayClip: { player.pause() }
             )
         case .question(let question, let selected, let correct, let text, let material):
             ExamQuestionCard(
@@ -746,10 +753,12 @@ private struct ExamListeningGroupCard: View {
     let onChoose: (Int, ExamQuestion) -> Void
     @Binding var showScript: Bool
     @Binding var showTranslation: Bool
+    @ObservedObject var clipCache: ExamClipCache
+    @ObservedObject var clipPlayer: ExamAudioPlayer
+    let onWillPlayClip: () -> Void
 
     private var script: String { paper.texts[material.id]?.plainSubtitle ?? "" }
     private var translation: String { paper.texts[material.id]?.plainTranslation ?? "" }
-    private var attributedScript: AttributedString { paper.texts[material.id]?.attributedPlainSubtitle ?? AttributedString() }
     private var materialContext: String {
         [script, paper.texts[material.id]?.plainTitle ?? ""]
             .filter { !$0.isEmpty }.joined(separator: "\n")
@@ -757,41 +766,30 @@ private struct ExamListeningGroupCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // 原文 / 译文控制条（一份材料多题时只显示一次）
-            if !script.isEmpty || !translation.isEmpty {
+            // 逐题片段播放器（播放本题 + 逐句高亮原文 / 点句跳转）
+            ExamClipPlayerView(
+                exam: exam,
+                materialID: material.id,
+                subtitleHTML: material.block.subtitle ?? "",
+                showScript: showScript,
+                clipCache: clipCache,
+                player: clipPlayer,
+                onWillPlay: onWillPlayClip
+            )
+            if !translation.isEmpty {
                 HStack(spacing: 16) {
                     Spacer(minLength: 0)
-                    if !script.isEmpty {
-                        Button(showScript ? "收起原文" : "查看原文") {
-                            withAnimation(.easeInOut(duration: 0.2)) { showScript.toggle() }
-                        }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(.secondary)
-                        .buttonStyle(.plain)
+                    Button(showTranslation ? "收起译文" : "查看译文") {
+                        withAnimation(.easeInOut(duration: 0.2)) { showTranslation.toggle() }
                     }
-                    if !translation.isEmpty {
-                        Button(showTranslation ? "收起译文" : "查看译文") {
-                            withAnimation(.easeInOut(duration: 0.2)) { showTranslation.toggle() }
-                        }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(.secondary)
-                        .buttonStyle(.plain)
-                    }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, showScript || showTranslation ? 8 : 0)
-                if showScript && !script.isEmpty {
-                    Text(attributedScript)
-                        .font(.system(size: 15))
-                        .lineSpacing(4)
-                        .foregroundColor(.primary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                }
-                if showTranslation && !translation.isEmpty {
+                .padding(.top, 4)
+                .padding(.bottom, showTranslation ? 8 : 0)
+                if showTranslation {
                     Text(translation)
                         .font(.system(size: 14))
                         .lineSpacing(4)
@@ -801,8 +799,8 @@ private struct ExamListeningGroupCard: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 8)
                 }
-                Divider().padding(.horizontal, 16)
             }
+            Divider().padding(.horizontal, 16)
             ForEach(Array(questions.enumerated()), id: \.element.id) { offset, question in
                 let selected = selectedFor(question.id)
                 ExamQuestionCard(

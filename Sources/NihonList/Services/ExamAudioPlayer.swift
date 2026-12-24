@@ -21,6 +21,17 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// 载入某个考试的本地音频；同一考试重复调用不重置进度。
     func load(examID: String, url: URL) {
         if self.examID == examID, player != nil { return }
+        loadResolved(id: examID, url: url)
+    }
+
+    /// 载入某道听力题的独立片段；key 由 examID + 文件名组成，切换题目会重新加载。
+    func loadClip(examID: String, file: String, url: URL) {
+        let id = "\(examID)::\(file)"
+        if self.examID == id, player != nil { return }
+        loadResolved(id: id, url: url)
+    }
+
+    private func loadResolved(id: String, url: URL) {
         stop()
         configureSpeechAudioSession()
         guard let p = try? AVAudioPlayer(contentsOf: url) else { return }
@@ -29,7 +40,7 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         p.delegate = self
         p.prepareToPlay()
         player = p
-        self.examID = examID
+        self.examID = id
         duration = p.duration
         currentTime = 0
         isPlaying = false

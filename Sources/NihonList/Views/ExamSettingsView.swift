@@ -3,6 +3,7 @@ import SwiftUI
 /// 真题与听力设置：展示资源与缓存占用，支持清除已下载听力、试卷缓存与答题记录。
 struct ExamSettingsView: View {
     @ObservedObject private var audioCache = ExamAudioCache.shared
+    @ObservedObject private var clipCache = ExamClipCache.shared
     @ObservedObject private var progress = ExamProgressStore.shared
     @EnvironmentObject private var store: AppStore
     @State private var paperBytes: Int64 = ExamPaperLoader.cachedBytes()
@@ -18,6 +19,7 @@ struct ExamSettingsView: View {
                 SettingsInfoRow(title: "试卷", value: "\(ExamStore.shared.allExams.count) 套")
                 SettingsInfoRow(title: "听力音频", value: "\(ExamStore.shared.audioIndex.count) 个")
                 SettingsInfoRow(title: "已下载听力", value: byteText(audioCache.cachedBytes))
+                SettingsInfoRow(title: "已下载逐题片段", value: byteText(clipCache.cachedBytes))
                 SettingsInfoRow(title: "已缓存试卷", value: byteText(paperBytes))
                 SettingsInfoRow(title: "已答题目", value: "\(progress.totalAnswered) 题")
             }
@@ -26,6 +28,10 @@ struct ExamSettingsView: View {
                     audioCache.clearAll()
                 }
                 .disabled(audioCache.cachedBytes == 0)
+                Button("清除已下载的逐题片段", role: .destructive) {
+                    clipCache.clearAll()
+                }
+                .disabled(clipCache.cachedBytes == 0)
                 Button("清除已缓存试卷", role: .destructive) {
                     ExamPaperLoader.clearCache()
                     paperBytes = ExamPaperLoader.cachedBytes()
