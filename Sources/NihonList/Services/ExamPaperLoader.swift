@@ -12,7 +12,7 @@ final class ExamPaperLoader: ObservableObject {
     private var loadedExamID: String?
     private var task: URLSessionDataTask?
 
-    static let baseURL = "https://gitee.com/ireinasuki/listjp-exam-papers/raw/master/"
+    static let baseURL = ResourceHost.exams
 
     private static let papersRoot: URL = {
         let fm = FileManager.default

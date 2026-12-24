@@ -19,24 +19,18 @@ struct AudioSource: Codable, Identifiable, Hashable {
     }
 }
 
-/// Downloads pronunciation audio on demand from the Gitee raw repository and caches it locally.
-/// Sources are folder-based: each folder in the repo root holds a `source.json` metadata file.
-/// At launch the app discovers the folders via the Gitee API and caches the resulting list.
+/// Downloads pronunciation audio on demand from the R2 CDN and caches it locally.
+/// Sources are folder-based and discovered from a static `indexes/sources.json` on R2.
 final class AudioCache: ObservableObject {
     static let shared = AudioCache()
 
-    // MARK: - Repository layout
+    // MARK: - CDN layout
 
-    static let repoOwner = "ireinasuki"
-    static let repoName = "listjp-audio"
-    static let branch = "master"
-    /// 每个音源文件夹里固定同名的描述文件
-    static let metadataFileName = "source.json"
+    /// 音源清单（静态 JSON，由 R2 提供）
+    static let sourcesManifestURL = ResourceHost.audio("indexes/sources.json")
+    static let rawRoot = ResourceHost.base + "/"
 
-    static let apiRoot = "https://gitee.com/api/v5/repos/\(repoOwner)/\(repoName)/contents/"
-    static let rawRoot = "https://gitee.com/\(repoOwner)/\(repoName)/raw/\(branch)/"
-
-    /// 内置兜底音源：即使从未联网/检查失败，也能使用仓库的 nhk 文件夹。
+    /// 内置兜底音源：即使从未联网/检查失败，也能使用 R2 的 nhk 文件夹。
     static let fallbackSource = AudioSource(
         id: "nhk",
         name: "NHK 真人发音",
@@ -45,7 +39,7 @@ final class AudioCache: ObservableObject {
         baseURL: rawRoot + "nhk/"
     )
 
-    private static let sourcesCacheKey = "audioSources.cache.v2"
+    private static let sourcesCacheKey = "audioSources.cache.v3"
     private static let selectedSourceKey = "selectedAudioSourceID"
     private static let lastRefreshAttemptKey = "audioSources.lastRefreshAttempt"
 
@@ -130,7 +124,7 @@ final class AudioCache: ObservableObject {
         refreshSources()
     }
 
-    /// 检查 Gitee 仓库根目录下的文件夹，读取各文件夹的 `source.json` 并缓存结果。
+    /// 从 R2 读取静态 `indexes/sources.json` 更新音源列表。
     /// 失败时保留上次缓存（或内置兜底音源）。
     func refreshSources(completion: ((Bool) -> Void)? = nil) {
         if isRefreshing {
@@ -140,14 +134,14 @@ final class AudioCache: ObservableObject {
         isRefreshing = true
         lastRefreshError = nil
 
-        guard let url = URL(string: Self.apiRoot + "?ref=\(Self.branch)") else {
+        guard let manifestURL = URL(string: Self.sourcesManifestURL) else {
             isRefreshing = false
             markRefreshAttempt()
             lastRefreshError = "暂时无法更新音源"
             completion?(false)
             return
         }
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: manifestURL)
         request.setValue("NihonList-iOS", forHTTPHeaderField: "User-Agent")
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
@@ -166,71 +160,17 @@ final class AudioCache: ObservableObject {
                 fail(offline ? "网络不可用，暂时无法更新音源" : "暂时无法更新音源")
                 return
             }
-            guard let http = response as? HTTPURLResponse else {
-                fail("暂时无法更新音源")
-                return
-            }
-            if http.statusCode == 403 || http.statusCode == 429 {
-                fail("音源检查过于频繁，请稍后再试")
-                return
-            }
-            guard (200..<300).contains(http.statusCode),
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let data,
-                  let items = try? JSONDecoder().decode([RepoItem].self, from: data) else {
+                  let list = try? JSONDecoder().decode([AudioSource].self, from: data),
+                  !list.isEmpty else {
                 fail("暂时无法更新音源")
                 return
             }
-
-            let folders = items.filter { $0.type == "dir" }.map(\.name)
-            guard !folders.isEmpty else {
-                fail("仓库中没有音源文件夹")
-                return
-            }
-
-            let collector = SourceCollector()
-            let group = DispatchGroup()
-            for folder in folders {
-                guard let metaURL = self.metadataAPIURL(for: folder) else { continue }
-                var metaRequest = URLRequest(url: metaURL)
-                metaRequest.setValue("NihonList-iOS", forHTTPHeaderField: "User-Agent")
-                metaRequest.cachePolicy = .reloadIgnoringLocalCacheData
-                group.enter()
-                self.session.dataTask(with: metaRequest) { data, response, error in
-                    defer { group.leave() }
-                    guard let data,
-                          let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                          let file = try? JSONDecoder().decode(RepoFile.self, from: data),
-                          let content = file.content,
-                          let decoded = Data(base64Encoded: content, options: .ignoreUnknownCharacters),
-                          let meta = try? JSONDecoder().decode(SourceMetadata.self, from: decoded) else {
-                        return
-                    }
-                    let name = meta.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !name.isEmpty else { return }
-                    let detail = meta.description?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let encodedFolder = folder.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? folder
-                    let source = AudioSource(
-                        id: folder,
-                        name: name,
-                        detail: (detail?.isEmpty ?? true) ? nil : detail,
-                        order: meta.order,
-                        baseURL: Self.rawRoot + encodedFolder + "/"
-                    )
-                    collector.append(source)
-                }.resume()
-            }
-
-            group.notify(queue: .main) { [weak self] in
-                guard let self else { return }
+            DispatchQueue.main.async {
                 self.isRefreshing = false
                 self.markRefreshAttempt()
-                let list = Self.sorted(collector.snapshot())
-                if list.isEmpty {
-                    self.lastRefreshError = "未找到可用音源"
-                    completion?(false)
-                    return
-                }
-                self.applySources(list)
+                self.applySources(Self.sorted(list))
                 completion?(true)
             }
         }.resume()
@@ -238,11 +178,6 @@ final class AudioCache: ObservableObject {
 
     private func markRefreshAttempt() {
         defaults.set(Date(), forKey: Self.lastRefreshAttemptKey)
-    }
-
-    private func metadataAPIURL(for folder: String) -> URL? {
-        let encoded = folder.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? folder
-        return URL(string: Self.apiRoot + encoded + "/" + Self.metadataFileName + "?ref=\(Self.branch)")
     }
 
     private func applySources(_ list: [AudioSource]) {
@@ -340,8 +275,7 @@ final class AudioCache: ObservableObject {
 
         bulkQueue.async { [weak self] in
             guard let self else { return }
-            // 优先下载仓库打包的分卷 zip（一次请求包含几百个词），失败或缺失的词再逐个补下
-            _ = self.downloadFromBundle(ids: ids, source: source)
+            // R2 为按 id 直连的静态对象，逐个补下未缓存的词
             if !self.isBulkCancelled {
                 let remaining = ids.filter { self.cachedURL(for: $0, sourceID: source.id) == nil }
                 self.downloadMissing(remaining, source: source)
@@ -406,116 +340,6 @@ final class AudioCache: ObservableObject {
             group.wait()
             index = end
         }
-    }
-
-    private func downloadFromBundle(ids: [String], source: AudioSource) -> Bool {
-        let encoded = source.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? source.id
-        let base = Self.rawRoot + "bundles/" + encoded + "/"
-        guard let indexURL = URL(string: base + "index.json"),
-              let indexData = fetchDataSync(url: indexURL),
-              let index = try? JSONDecoder().decode(AudioBundleIndex.self, from: indexData),
-              !index.parts.isEmpty else {
-            return false
-        }
-
-        let idSet = Set(ids)
-        let fm = FileManager.default
-        let destDir = sourceDirectory(for: source.id)
-        try? fm.createDirectory(at: destDir, withIntermediateDirectories: true)
-
-        for (offset, part) in index.parts.enumerated() {
-            if isBulkCancelled { return true }
-            guard let partURL = URL(string: base + part) else { continue }
-            setPhase("下载压缩包 \(offset + 1)/\(index.parts.count)")
-            let tmp = fm.temporaryDirectory.appendingPathComponent("nihonlist-\(UUID().uuidString).zip")
-            let ok = fetchFileSync(url: partURL, dest: tmp)
-            if !ok || isBulkCancelled {
-                try? fm.removeItem(at: tmp)
-                if isBulkCancelled { return true }
-                continue
-            }
-
-            setPhase("解压中 \(offset + 1)/\(index.parts.count)")
-            var pending = 0
-            let flush: () -> Void = { [weak self] in
-                guard let self, pending > 0 else { return }
-                let count = pending
-                pending = 0
-                DispatchQueue.main.async {
-                    self.downloadAllCompleted += count
-                }
-            }
-            do {
-                try StoredZip.extract(
-                    archiveURL: tmp,
-                    destination: destDir,
-                    shouldContinue: { !self.isBulkCancelled },
-                    onEntry: { filename in
-                        let id = (filename as NSString).deletingPathExtension
-                        if idSet.contains(id) {
-                            pending += 1
-                            if pending >= 20 { flush() }
-                        }
-                    }
-                )
-            } catch {
-                // 取消或单个分卷异常时保留已解压文件，剩余缺失词由逐个下载补齐
-            }
-            flush()
-            try? fm.removeItem(at: tmp)
-        }
-        return true
-    }
-
-    private func fetchDataSync(url: URL) -> Data? {
-        var request = URLRequest(url: url)
-        request.setValue("NihonList-iOS", forHTTPHeaderField: "User-Agent")
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-
-        let semaphore = DispatchSemaphore(value: 0)
-        var result: Data?
-        let task = session.dataTask(with: request) { data, response, error in
-            if error == nil,
-               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-               let data {
-                result = data
-            }
-            semaphore.signal()
-        }
-        setBulkTask(task)
-        task.resume()
-        semaphore.wait()
-        setBulkTask(nil)
-        return result
-    }
-
-    private func fetchFileSync(url: URL, dest: URL) -> Bool {
-        var request = URLRequest(url: url)
-        request.setValue("NihonList-iOS", forHTTPHeaderField: "User-Agent")
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-
-        let semaphore = DispatchSemaphore(value: 0)
-        var success = false
-        let task = session.downloadTask(with: request) { location, response, error in
-            defer { semaphore.signal() }
-            guard error == nil, let location,
-                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                return
-            }
-            let fm = FileManager.default
-            try? fm.removeItem(at: dest)
-            do {
-                try fm.moveItem(at: location, to: dest)
-                success = true
-            } catch {
-                success = false
-            }
-        }
-        setBulkTask(task)
-        task.resume()
-        semaphore.wait()
-        setBulkTask(nil)
-        return success
     }
 
     private func downloadOne(id: String, source: AudioSource, completion: @escaping (Bool) -> Void) {
@@ -606,41 +430,3 @@ final class AudioCache: ObservableObject {
     }
 }
 
-// MARK: - Gitee API response models
-
-private struct RepoItem: Decodable {
-    let type: String
-    let name: String
-}
-
-private struct RepoFile: Decodable {
-    let encoding: String?
-    let content: String?
-}
-
-private struct SourceMetadata: Decodable {
-    let name: String
-    let description: String?
-    let order: Int?
-}
-
-private struct AudioBundleIndex: Decodable {
-    let parts: [String]
-}
-
-private final class SourceCollector {
-    private let lock = NSLock()
-    private var items: [AudioSource] = []
-
-    func append(_ source: AudioSource) {
-        lock.lock()
-        items.append(source)
-        lock.unlock()
-    }
-
-    func snapshot() -> [AudioSource] {
-        lock.lock()
-        defer { lock.unlock() }
-        return items
-    }
-}
