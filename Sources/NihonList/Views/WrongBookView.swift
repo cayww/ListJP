@@ -11,33 +11,37 @@ struct WrongBookView: View {
         NavigationStack {
             List {
                 if entries.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "bookmark.slash")
-                            .font(.system(size: 30))
+                    VStack(spacing: 12) {
+                        Image(systemName: "bookmark")
+                            .font(.system(size: 28))
                             .foregroundColor(.secondary)
-                        Text("错题本还是空的")
-                            .font(.system(size: 16, weight: .medium))
+                        Text("还没有错题")
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundColor(.primary)
-                        Text("真题练习 / 考试答错时会自动收录，并带上题干、选项、答案与所属阅读材料。")
+                        Text("真题练习或考试答错后会自动收录，题干、选项与所属材料一并保存。")
                             .font(.system(size: 14))
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 28)
+                    .padding(.vertical, 32)
                     .listRowSeparator(.hidden)
                 } else {
                     Section("\(entries.count) 道真题错题") {
                         ForEach(entries) { entry in
-                            entryRow(entry)
-                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    Button(role: .destructive) {
-                                        store.removeWrongBook(id: entry.id)
-                                    } label: {
-                                        Label("移除", systemImage: "trash")
-                                    }
+                            WrongBookEntryCard(entry: entry) {
+                                store.removeWrongBook(id: entry.id)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    store.removeWrongBook(id: entry.id)
+                                } label: {
+                                    Label("移除", systemImage: "trash")
                                 }
+                            }
+                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                            .listRowBackground(Color.clear)
                         }
                     }
                 }
@@ -58,15 +62,9 @@ struct WrongBookView: View {
             }
         }
     }
-
-    private func entryRow(_ entry: WrongBookEntry) -> some View {
-        WrongBookEntryCard(entry: entry) {
-            store.removeWrongBook(id: entry.id)
-        }
-    }
 }
 
-// MARK: - 错题卡片（带上下文，默认展示题干与答案，材料/解析可展开）
+// MARK: - 错题卡片（带上下文，默认展示题干，材料 / 选项 / 解析按需展开）
 
 private struct WrongBookEntryCard: View {
     let entry: WrongBookEntry
@@ -82,15 +80,13 @@ private struct WrongBookEntryCard: View {
     private var hasAnalysis: Bool { !(entry.analysis ?? "").isEmpty }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 12) {
+            // 元信息：安静的小字，不用彩色胶囊。
+            HStack(spacing: 8) {
                 if let tag = entry.examTag, !tag.isEmpty {
                     Text("JLPT \(tag)")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundColor(.brandAccent)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule(style: .continuous).fill(Color.brandAccent.opacity(0.12)))
                 }
                 if let category = entry.categoryTitle, !category.isEmpty {
                     Text(category)
@@ -116,25 +112,22 @@ private struct WrongBookEntryCard: View {
             }
             if let section = entry.sectionTitle, !section.isEmpty {
                 Text(section)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let stem = entry.stem, !stem.isEmpty {
                 Text(examAttributedText(entry.stemMarkup ?? stem, singleLine: true))
                     .font(.system(size: 16))
-                    .lineSpacing(3)
+                    .lineSpacing(4)
                     .foregroundColor(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if hasMaterial {
-                Button(showMaterial ? "收起材料" : "查看材料（阅读 / 听力原文）") {
+                disclosure("查看材料", collapsedLabel: "收起材料", expanded: showMaterial) {
                     withAnimation(.easeInOut(duration: 0.2)) { showMaterial.toggle() }
                 }
-                .font(.system(size: 14))
-                .foregroundColor(.brandAccent)
-                .buttonStyle(.plain)
                 if showMaterial, let material = entry.material {
                     Text(material)
                         .font(.system(size: 15))
@@ -142,16 +135,13 @@ private struct WrongBookEntryCard: View {
                         .foregroundColor(.primary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(10)
+                        .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.softFill))
                     if let tr = entry.materialTranslation, !tr.isEmpty {
-                        Button(showTranslation ? "收起译文" : "查看译文") {
+                        disclosure("查看译文", collapsedLabel: "收起译文", expanded: showTranslation) {
                             withAnimation(.easeInOut(duration: 0.2)) { showTranslation.toggle() }
                         }
-                        .font(.system(size: 14))
-                        .foregroundColor(.brandAccent)
-                        .buttonStyle(.plain)
                         if showTranslation {
                             Text(tr)
                                 .font(.system(size: 14))
@@ -165,22 +155,19 @@ private struct WrongBookEntryCard: View {
             }
 
             if hasOptions {
-                Button(showOptions ? "收起选项" : "查看选项与答案") {
+                disclosure("查看选项与答案", collapsedLabel: "收起选项", expanded: showOptions) {
                     withAnimation(.easeInOut(duration: 0.2)) { showOptions.toggle() }
                 }
-                .font(.system(size: 14))
-                .foregroundColor(.brandAccent)
-                .buttonStyle(.plain)
                 if showOptions, let options = entry.options {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         ForEach(options.indices, id: \.self) { idx in
                             let isCorrect = idx == entry.correctIndex
                             let isSelectedWrong = idx == entry.selectedIndex && !isCorrect
                             HStack(alignment: .top, spacing: 8) {
                                 Text("\(idx + 1)")
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.system(size: 14, weight: .medium))
                                     .foregroundColor(.secondary)
-                                    .frame(width: 14, alignment: .leading)
+                                    .frame(width: 16, alignment: .leading)
                                 let markupSource = entry.optionsMarkup ?? options
                                 let markup = idx < markupSource.count ? markupSource[idx] : options[idx]
                                 Text(options[idx].isEmpty ? AttributedString("—") : examAttributedText(markup, singleLine: true))
@@ -189,29 +176,28 @@ private struct WrongBookEntryCard: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
                                 if isCorrect {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundColor(Color.doneGreen)
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(.doneGreen)
                                 } else if isSelectedWrong {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundColor(Color.brandAccent)
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(.brandAccent)
                                 }
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
                             .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(isCorrect ? Color.doneGreen.opacity(0.14) : (isSelectedWrong ? Color.brandAccent.opacity(0.12) : Color.softFill)))
+                                .fill(isCorrect ? Color.doneGreen.opacity(0.12) : (isSelectedWrong ? Color.brandAccent.opacity(0.10) : Color.softFill)))
                         }
                     }
                 }
             }
 
             if hasAnalysis {
-                Button(showAnalysis ? "收起解析" : "查看解析") {
+                disclosure("查看解析", collapsedLabel: "收起解析", expanded: showAnalysis) {
                     withAnimation(.easeInOut(duration: 0.2)) { showAnalysis.toggle() }
                 }
-                .font(.system(size: 14))
-                .foregroundColor(.brandAccent)
-                .buttonStyle(.plain)
                 if showAnalysis, let analysis = entry.analysis {
                     Text(analysis)
                         .font(.system(size: 14))
@@ -234,8 +220,21 @@ private struct WrongBookEntryCard: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+    }
+
+    private func disclosure(_ title: String, collapsedLabel: String, expanded: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(expanded ? collapsedLabel : title)
+                    .font(.system(size: 14, weight: .medium))
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundColor(.secondary)
+        }
+        .buttonStyle(.plain)
     }
 }

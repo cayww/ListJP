@@ -134,7 +134,7 @@ struct ExamDetailView: View {
         Button {
             startExam()
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Image(systemName: "timer")
                     .font(.system(size: 18, weight: .semibold))
                 Text("开始考试（\(examDurationLabel)）")
@@ -144,7 +144,7 @@ struct ExamDetailView: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.secondary)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .contentShape(Rectangle())
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
@@ -360,7 +360,7 @@ struct ExamDetailView: View {
                     .foregroundColor(isExpanded ? .brandAccent : .secondary)
                     .frame(width: 32, height: 32)
                     .background(Circle().fill(isExpanded ? Color.brandAccent.opacity(0.14) : Color.softFill))
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(category.title)
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundColor(.primary)
@@ -374,7 +374,7 @@ struct ExamDetailView: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.secondary)
             }
-            .padding(14)
+            .padding(16)
             .contentShape(Rectangle())
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
         }
@@ -410,7 +410,7 @@ struct ExamDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(exam.title)
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.system(size: 22, weight: .semibold))
                     .foregroundColor(.primary)
                 Text("JLPT \(exam.tag ?? "")")
                     .font(.system(size: 13, weight: .semibold))
@@ -429,7 +429,7 @@ struct ExamDetailView: View {
                     .tint(.brandAccent)
             }
         }
-        .padding(.top, 2)
+        .padding(.top, 4)
         .padding(.bottom, 4)
     }
 
@@ -459,7 +459,7 @@ struct ExamDetailView: View {
     }
 
     private var errorView: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             Image(systemName: "wifi.exclamationmark")
                 .font(.system(size: 30))
                 .foregroundColor(.secondary)
@@ -521,7 +521,7 @@ private struct ExamAudioCardView: View {
         let isCurrent = player.examID == examID
         let failed = cache.failed.contains(examID) && !local
         let displayTime = scrubTime ?? (isCurrent ? player.currentTime : 0)
-        return VStack(spacing: 10) {
+        return VStack(spacing: 12) {
             HStack(spacing: 12) {
                 Button(action: onPlayPause) {
                     ZStack {
@@ -543,7 +543,7 @@ private struct ExamAudioCardView: View {
                 .disabled(audioEntry == nil || isDownloading)
                 .accessibilityLabel(isCurrent && player.isPlaying ? "暂停" : "播放")
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(statusTitle(local: local, isDownloading: isDownloading, progressValue: progressValue))
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.primary)
@@ -608,12 +608,12 @@ private struct ExamAudioCardView: View {
             }
             if failed {
                 Text("下载失败，点击播放按钮重试")
-                    .font(.system(size: 15))
-                    .foregroundColor(.brandAccent)
+                    .font(.system(size: 14))
+                    .foregroundColor(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(14)
+        .padding(16)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.card))
     }
 
@@ -640,11 +640,11 @@ private struct ExamAudioCardView: View {
             }
         } label: {
             Text(examRateText(Double(player.rate)))
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 14, weight: .medium))
                 .monospacedDigit()
-                .foregroundColor(.brandAccent)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
                 .background(Capsule(style: .continuous).fill(Color.softFill))
         }
         .accessibilityLabel("播放速度")
@@ -668,16 +668,16 @@ private struct ExamMaterialCard: View {
         let attributedTitle = text?.attributedPlainTitle ?? AttributedString(title)
         let attributedScript = text?.attributedPlainSubtitle ?? AttributedString(script)
         let passage = isListening ? attributedTitle : (title.isEmpty ? attributedScript : attributedTitle)
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 12) {
             if isListening {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Spacer(minLength: 0)
                     if !script.isEmpty {
                         Button(showScript ? "收起原文" : "查看原文") {
                             showScript.toggle()
                         }
-                        .font(.system(size: 15))
-                        .foregroundColor(.brandAccent)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.secondary)
                         .buttonStyle(.plain)
                     }
                 }
@@ -699,8 +699,8 @@ private struct ExamMaterialCard: View {
                 Button(showTranslation ? "收起译文" : "查看译文") {
                     showTranslation.toggle()
                 }
-                .font(.system(size: 15))
-                .foregroundColor(.brandAccent)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(.secondary)
                 .buttonStyle(.plain)
                 if showTranslation {
                     Text(translation)
@@ -711,7 +711,7 @@ private struct ExamMaterialCard: View {
                 }
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
     }
@@ -746,28 +746,28 @@ private struct ExamListeningGroupCard: View {
         VStack(alignment: .leading, spacing: 0) {
             // 原文 / 译文控制条（一份材料多题时只显示一次）
             if !script.isEmpty || !translation.isEmpty {
-                HStack(spacing: 14) {
+                HStack(spacing: 16) {
                     Spacer(minLength: 0)
                     if !script.isEmpty {
                         Button(showScript ? "收起原文" : "查看原文") {
                             withAnimation(.easeInOut(duration: 0.2)) { showScript.toggle() }
                         }
-                        .font(.system(size: 14))
-                        .foregroundColor(.brandAccent)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.secondary)
                         .buttonStyle(.plain)
                     }
                     if !translation.isEmpty {
                         Button(showTranslation ? "收起译文" : "查看译文") {
                             withAnimation(.easeInOut(duration: 0.2)) { showTranslation.toggle() }
                         }
-                        .font(.system(size: 14))
-                        .foregroundColor(.brandAccent)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.secondary)
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .padding(.top, 12)
-                .padding(.bottom, showScript || showTranslation ? 6 : 0)
+                .padding(.bottom, showScript || showTranslation ? 8 : 0)
                 if showScript && !script.isEmpty {
                     Text(attributedScript)
                         .font(.system(size: 15))
@@ -775,7 +775,7 @@ private struct ExamListeningGroupCard: View {
                         .foregroundColor(.primary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 16)
                         .padding(.bottom, 8)
                 }
                 if showTranslation && !translation.isEmpty {
@@ -785,10 +785,10 @@ private struct ExamListeningGroupCard: View {
                         .foregroundColor(.secondary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 16)
                         .padding(.bottom, 8)
                 }
-                Divider().padding(.horizontal, 14)
+                Divider().padding(.horizontal, 16)
             }
             ForEach(Array(questions.enumerated()), id: \.element.id) { offset, question in
                 let selected = selectedFor(question.id)
@@ -807,7 +807,7 @@ private struct ExamListeningGroupCard: View {
                     onChoose: { onChoose($0, question) }
                 )
                 if offset + 1 < questions.count {
-                    Divider().padding(.horizontal, 14)
+                    Divider().padding(.horizontal, 16)
                 }
             }
         }
@@ -854,7 +854,7 @@ private struct ExamQuestionCard: View {
         let options = text?.optionLines ?? []
         let attributedOptions = text?.attributedOptionLines ?? options.map { AttributedString($0) }
         let analysis = text?.plainAnalysis ?? ""
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 12) {
             if showAnswers {
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
@@ -871,7 +871,7 @@ private struct ExamQuestionCard: View {
             }
             HStack(alignment: .top, spacing: 8) {
                 Text("\(question.number)")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.brandAccent)
                     .frame(minWidth: 24, alignment: .leading)
                 if stem.isEmpty {
@@ -904,13 +904,13 @@ private struct ExamQuestionCard: View {
                         .foregroundColor(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.top, 2)
+                .padding(.top, 4)
             }
             if showAnswers {
                 aiSection
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(showsCard ? Color.card : Color.clear))
         .onAppear {
@@ -922,7 +922,7 @@ private struct ExamQuestionCard: View {
 
     /// AI 解析默认收起，点按展开后再生成 / 查看内容。
     private var aiSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             if !AIService.isConfigured(store.settings) {
                 NavigationLink {
                     AISettingsView()
@@ -936,17 +936,15 @@ private struct ExamQuestionCard: View {
                         aiExpanded.toggle()
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 13))
+                    HStack(spacing: 4) {
                         Text("AI 解析")
                             .font(.system(size: 14, weight: .medium))
                         Image(systemName: aiExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 12, weight: .medium))
                     }
                 }
                 .buttonStyle(.plain)
-                .foregroundColor(.brandAccent)
+                .foregroundColor(.secondary)
 
                 if aiExpanded {
                     if let aiText {
@@ -957,7 +955,7 @@ private struct ExamQuestionCard: View {
                                 .font(.system(size: 13))
                                 .foregroundColor(.secondary)
                         }
-                        .padding(.top, 2)
+                        .padding(.top, 4)
                     }
                     if let aiError {
                         Text(aiError)
@@ -977,12 +975,12 @@ private struct ExamQuestionCard: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .foregroundColor(.brandAccent)
+                    .foregroundColor(.secondary)
                     .disabled(aiLoading)
                 }
             }
         }
-        .padding(.top, 2)
+        .padding(.top, 4)
     }
 
     private func generateAIExplanation() {
@@ -1035,7 +1033,7 @@ private struct ExamQuestionCard: View {
         return Button {
             onChoose(index)
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Text("\(index + 1)")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.secondary)
@@ -1053,9 +1051,9 @@ private struct ExamQuestionCard: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(background))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(background))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1122,7 +1120,7 @@ private struct ExamCountdownView: View {
     private var canSubmit: Bool { unanswered == 0 }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: expired ? "clock.badge.exclamationmark" : "timer")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundColor(expired ? .brandAccent : .primary)
@@ -1141,8 +1139,8 @@ private struct ExamCountdownView: View {
                     Text(canSubmit ? "交卷" : "还剩 \(unanswered) 题")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(canSubmit ? Color.brandAccent : .secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
                         .background(Capsule(style: .continuous).fill(canSubmit ? Color.brandAccent.opacity(0.12) : Color.softFill))
                 }
                 .buttonStyle(.plain)
@@ -1171,8 +1169,8 @@ private struct ExamCountdownView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("重新开始考试")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
         .alert("交卷", isPresented: $showSubmitConfirm) {
             Button("交卷", role: .destructive) { onSubmit() }

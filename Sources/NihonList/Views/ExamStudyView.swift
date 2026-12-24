@@ -19,16 +19,16 @@ struct ExamStudyView: View {
             List {
                 Section {
                     if exams.isEmpty {
-                        VStack(spacing: 10) {
+                        VStack(spacing: 12) {
                             Image(systemName: "doc.text.magnifyingglass")
-                                .font(.system(size: 32))
+                                .font(.system(size: 28))
                                 .foregroundColor(.secondary)
                             Text("该级别暂无试卷")
                                 .font(.system(size: 15))
                                 .foregroundColor(.secondary)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 28)
+                        .padding(.vertical, 32)
                         .listRowSeparator(.hidden)
                     } else {
                         ForEach(exams) { exam in
@@ -43,7 +43,7 @@ struct ExamStudyView: View {
                 } header: {
                     HStack(spacing: 8) {
                         Text("\(selectedLevel) · \(exams.count) 套真题")
-                            .font(.system(size: 15))
+                            .font(.system(size: 13))
                             .foregroundColor(.secondary)
                             .textCase(nil)
                         Spacer(minLength: 8)
@@ -52,9 +52,9 @@ struct ExamStudyView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "bookmark")
-                                    .font(.system(size: 13, weight: .medium))
+                                    .font(.system(size: 13))
                                 Text("错题本")
-                                    .font(.system(size: 14, weight: .medium))
+                                    .font(.system(size: 13, weight: .medium))
                             }
                             .foregroundColor(.brandAccent)
                         }
@@ -89,19 +89,19 @@ struct ExamStudyView: View {
                 Text(exam.title)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(.primary)
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Text("JLPT \(exam.tag ?? "") · 真题")
                     if !examID.isEmpty, audioCache.hasLocal(examID) {
-                        Image(systemName: "arrow.down.circle.fill")
+                        Image(systemName: "checkmark.circle")
                             .foregroundColor(.doneGreen)
                     }
                 }
-                .font(.system(size: 15))
+                .font(.system(size: 14))
                 .foregroundColor(.secondary)
             }
             Spacer(minLength: 8)
             Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundColor(Color.secondary.opacity(0.5))
         }
         .contentShape(Rectangle())
