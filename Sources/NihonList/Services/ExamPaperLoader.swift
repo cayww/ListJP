@@ -44,6 +44,7 @@ final class ExamPaperLoader: ObservableObject {
                 try? fm.removeItem(at: item)
             }
         }
+        Task { @MainActor in SearchIndexStore.shared.invalidateExamIndex() }
     }
 
     func load(exam: ExamIndexEntry) {
@@ -95,6 +96,8 @@ final class ExamPaperLoader: ObservableObject {
                 self.paper = decoded
                 self.isLoading = false
                 self.errorText = nil
+                // 新试卷落盘后让搜索/阅读索引重新构建
+                Task { @MainActor in SearchIndexStore.shared.invalidateExamIndex() }
             }
         }
         task?.resume()

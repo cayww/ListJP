@@ -202,10 +202,14 @@ private struct ExamRecordRow: View {
     }
 
     private var dateText: String {
+        Self.dateFormatter.string(from: record.finishedAt)
+    }
+
+    private static let dateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "MM-dd HH:mm"
-        return f.string(from: record.finishedAt)
-    }
+        return f
+    }()
 
     private var durationText: String {
         "\(max(1, Int(ceil(Double(record.elapsedSeconds) / 60.0)))) 分钟"

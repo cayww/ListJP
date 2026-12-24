@@ -2,43 +2,28 @@ import SwiftUI
 
 /// 例句搜索：在词库例句与语法例句中按日文 / 中文 / 读音关键词检索。
 struct ExampleSearchView: View {
+    @ObservedObject private var indexStore = SearchIndexStore.shared
     @State private var query = ""
     @State private var sourceFilter: String = "全部"
     @State private var analysisTarget: ExampleHit? = nil
 
     private let sources = ["全部", "单词", "语法"]
 
-    private var results: [ExampleHit] {
-        guard !SearchIndex.tokens(from: query).isEmpty else { return [] }
-        let hits = SearchIndex.searchExamples(query, limit: 300)
-        if sourceFilter == "全部" { return hits }
-        return hits.filter { $0.source == sourceFilter }
-    }
-
     var body: some View {
+        let all = indexStore.examples
+        let loaded = indexStore.examplesLoaded
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let results = SearchIndex.filterExamples(
+            query,
+            in: all,
+            source: sourceFilter == "全部" ? nil : sourceFilter,
+            limit: 300
+        )
+
         VStack(spacing: 0) {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 15))
-                            .foregroundColor(.secondary)
-                        TextField("搜例句：日文、中文或读音", text: $query)
-                            .font(.system(size: 16))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if !query.isEmpty {
-                            Button { query = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.card))
-
+                    SearchField(placeholder: "搜例句：日文、中文或读音", text: $query)
                     Menu {
                         ForEach(sources, id: \.self) { s in
                             Button {
@@ -60,8 +45,8 @@ struct ExampleSearchView: View {
                     }
                 }
                 HStack {
-                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                         ? "本地收录 \(SearchIndex.allExamples().count) 条例句"
+                    Text(trimmed.isEmpty
+                         ? (loaded ? "本地收录 \(all.count) 条例句" : "正在整理例句…")
                          : "找到 \(results.count) 条例句")
                         .font(.system(size: 13))
                         .foregroundColor(.secondary)
@@ -73,14 +58,22 @@ struct ExampleSearchView: View {
             .padding(.bottom, 8)
 
             List {
-                if results.isEmpty {
+                if !loaded {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在整理本地例句")
+                            .font(.system(size: 14))
+                            .foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                    .listRowSeparator(.hidden)
+                } else if results.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "text.quote")
                             .font(.system(size: 30))
                             .foregroundColor(.secondary)
-                        Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                             ? "输入关键词搜索例句"
-                             : "没有匹配的例句")
+                        Text(trimmed.isEmpty ? "输入关键词搜索例句" : "没有匹配的例句")
                             .font(.system(size: 15))
                             .foregroundColor(.secondary)
                     }
@@ -138,6 +131,7 @@ struct ExampleSearchView: View {
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
         }
+        .task { await indexStore.loadExamples() }
         .sheet(item: $analysisTarget) { hit in
             SentenceAnalysisView(initialSentence: hit.jp, initialReference: hit.zh)
         }

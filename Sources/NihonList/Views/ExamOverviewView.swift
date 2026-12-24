@@ -5,6 +5,7 @@ import SwiftUI
 struct ExamOverviewView: View {
     let exam: ExamIndexEntry
     @EnvironmentObject private var presenter: ExamDetailPresenter
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject private var audioCache = ExamAudioCache.shared
     @ObservedObject private var progress = ExamProgressStore.shared
 
@@ -29,12 +30,15 @@ struct ExamOverviewView: View {
         .navigationTitle(exam.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    presenter.close()
-                } label: {
-                    Label("返回", systemImage: "chevron.left")
-                        .font(.system(size: 15))
+            // iPad 分栏时左侧试卷列表始终可见，不需要返回按钮
+            if horizontalSizeClass != .regular {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        presenter.close()
+                    } label: {
+                        Label("返回", systemImage: "chevron.left")
+                            .font(.system(size: 15))
+                    }
                 }
             }
         }

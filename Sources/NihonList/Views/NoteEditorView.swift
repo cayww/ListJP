@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 个人笔记编辑器：支持 Markdown，保存后即时持久化，空内容即删除笔记。
+/// 个人笔记编辑器：支持 Markdown，离开页面或点「返回」即自动保存，空内容即删除笔记。
 struct NoteEditorView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -8,91 +8,119 @@ struct NoteEditorView: View {
     let noteKey: String
     let title: String
     let subtitle: String?
+    /// 由 NavigationLink 推入时由外层 NavigationStack 提供导航栏，避免嵌套 NavigationStack。
+    let embeddedInNavigation: Bool
 
     @State private var text: String
     @State private var showPreview = false
+    @State private var showDeleteConfirm = false
 
-    init(noteKey: String, title: String, subtitle: String? = nil, initialText: String = "") {
+    init(noteKey: String, title: String, subtitle: String? = nil, initialText: String = "", embeddedInNavigation: Bool = false) {
         self.noteKey = noteKey
         self.title = title
         self.subtitle = subtitle
+        self.embeddedInNavigation = embeddedInNavigation
         _text = State(initialValue: initialText)
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if !showPreview {
-                    TextEditor(text: $text)
-                        .font(.system(size: 16))
-                        .padding(.horizontal, 12)
-                        .scrollDismissesKeyboard(.interactively)
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                Text("（暂无笔记）")
-                                    .font(.system(size: 15))
-                                    .foregroundColor(.secondary)
-                            } else {
-                                MarkdownContentView(source: text)
-                            }
-                        }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }
-            .background(AppBackground())
-            .navigationTitle("笔记")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        save()
-                        dismiss()
-                    } label: {
-                        Label("保存", systemImage: "chevron.left")
-                            .font(.system(size: 15))
-                    }
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button(showPreview ? "编辑" : "预览") {
-                        showPreview.toggle()
-                    }
-                    if store.hasNote(for: noteKey) {
-                        Button(role: .destructive) {
-                            store.setNote("", for: noteKey)
-                            text = ""
-                            dismiss()
-                        } label: {
-                            Text("删除")
-                        }
-                    }
-                }
-            }
-            .safeAreaInset(edge: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.primary)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                    }
-                    Text("支持 Markdown · 自动保存到本机")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AppBackground())
+        Group {
+            if embeddedInNavigation {
+                content
+            } else {
+                NavigationStack { content }
             }
         }
+        .onDisappear { save() }
         .presentationDragIndicator(.visible)
+    }
+
+    private var content: some View {
+        VStack(spacing: 0) {
+            if !showPreview {
+                TextEditor(text: $text)
+                    .font(.system(size: 16))
+                    .padding(.horizontal, 12)
+                    .scrollContentBackground(.hidden)
+                    .scrollDismissesKeyboard(.interactively)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("（暂无笔记）")
+                                .font(.system(size: 15))
+                                .foregroundColor(.secondary)
+                        } else {
+                            MarkdownContentView(source: text)
+                        }
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppBackground())
+        .navigationTitle("笔记")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    save()
+                    dismiss()
+                } label: {
+                    Label("返回", systemImage: "chevron.left")
+                        .font(.system(size: 15))
+                }
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button(showPreview ? "编辑" : "预览") {
+                    showPreview.toggle()
+                }
+                if store.hasNote(for: noteKey) {
+                    Menu {
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
+                            Label("删除笔记", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("更多")
+                }
+            }
+        }
+        .safeAreaInset(edge: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Text("支持 Markdown · 离开时自动保存")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppBackground())
+        }
+        .alert("删除笔记", isPresented: $showDeleteConfirm) {
+            Button("删除", role: .destructive) {
+                store.setNote("", for: noteKey)
+                text = ""
+                dismiss()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除后不可恢复。")
+        }
     }
 
     private func save() {
@@ -106,19 +134,15 @@ struct NotesListView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
-    private var allEntries: [(key: String, note: UserNote)] { store.allNotes() }
-
-    private var filtered: [(key: String, note: UserNote)] {
-        let toks = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !toks.isEmpty else { return allEntries }
-        return allEntries.filter { entry in
-            let text = "\(entry.note.content) \(entry.key) \(title(for: entry.key).title)".lowercased()
+    var body: some View {
+        let allEntries = store.allNotes()
+        let toks = SearchIndex.tokens(from: query)
+        let filtered: [(key: String, note: UserNote)] = toks.isEmpty ? allEntries : allEntries.filter { entry in
+            let info = title(for: entry.key)
+            let text = "\(entry.note.content) \(entry.key) \(info.title) \(info.kind)".lowercased()
             return toks.allSatisfy { text.contains($0) }
         }
-    }
 
-    var body: some View {
         NavigationStack {
             List {
                 if filtered.isEmpty {
@@ -145,7 +169,8 @@ struct NotesListView: View {
                                 noteKey: entry.key,
                                 title: info.title,
                                 subtitle: info.subtitle,
-                                initialText: entry.note.content
+                                initialText: entry.note.content,
+                                embeddedInNavigation: true
                             )
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
@@ -195,9 +220,12 @@ struct NotesListView: View {
             let g = GrammarStore.shared.point(id: id)
             return ("语法", g?.pattern ?? id, g?.displayMeaning ?? "")
         case "exam":
-            let components = id.split(separator: ":").map(String.init)
-            let examTitle = components.first ?? id
-            return ("题目", examTitle, "真题题目笔记")
+            var comps = id.split(separator: ":").map(String.init)
+            // 兼容旧键名 exam:exam:<examID>:<questionID>
+            if comps.first == "exam", comps.count > 1 { comps.removeFirst() }
+            let examID = comps.first ?? id
+            let exam = ExamStore.shared.allExams.first { ($0.examID ?? "") == examID }
+            return ("真题", exam?.title ?? "真题题目", "题目笔记")
         default:
             return ("笔记", id, "")
         }

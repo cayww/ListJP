@@ -6,18 +6,15 @@ struct SentenceAnalysisView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
-    let initialSentence: String?
-    let initialReference: String?
-
     @State private var sentence: String
     @State private var reference: String
     @State private var result: String? = nil
     @State private var loading = false
     @State private var errorText: String? = nil
+    /// 请求令牌：换句子或重新发起时递增，避免旧请求回写覆盖新结果。
+    @State private var requestToken = 0
 
     init(initialSentence: String? = nil, initialReference: String? = nil) {
-        self.initialSentence = initialSentence
-        self.initialReference = initialReference
         _sentence = State(initialValue: initialSentence ?? "")
         _reference = State(initialValue: initialReference ?? "")
     }
@@ -40,7 +37,9 @@ struct SentenceAnalysisView: View {
                             .font(.system(size: 16))
                             .frame(minHeight: 96)
                             .padding(8)
+                            .scrollContentBackground(.hidden)
                             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.card))
+                            .accessibilityLabel("日语句子")
                         Text("参考译文（可选）")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(.secondary)
@@ -51,7 +50,7 @@ struct SentenceAnalysisView: View {
                     }
 
                     Button {
-                        analyze()
+                        analyze(force: result != nil)
                     } label: {
                         HStack {
                             if loading { ProgressView().controlSize(.small) }
@@ -60,7 +59,7 @@ struct SentenceAnalysisView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.brandAccent))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentFill))
                         .foregroundColor(.white)
                     }
                     .buttonStyle(.plain)
@@ -101,11 +100,14 @@ struct SentenceAnalysisView: View {
                 }
             }
             .onAppear {
-                if let initialSentence, !initialSentence.isEmpty {
-                    result = store.cachedAIExplanation(kind: .sentence, id: initialSentence)
+                let initial = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !initial.isEmpty, result == nil {
+                    result = store.cachedAIExplanation(kind: .sentence, id: initial)
                 }
             }
             .onChange(of: sentence) { _, _ in
+                requestToken += 1
+                loading = false
                 result = nil
                 errorText = nil
             }
@@ -113,14 +115,16 @@ struct SentenceAnalysisView: View {
         .presentationDragIndicator(.visible)
     }
 
-    private func analyze() {
+    private func analyze(force: Bool) {
         guard !cacheKey.isEmpty, configured, !loading else { return }
-        if let cached = store.cachedAIExplanation(kind: .sentence, id: cacheKey) {
+        if !force, let cached = store.cachedAIExplanation(kind: .sentence, id: cacheKey) {
             result = cached
             return
         }
         loading = true
         errorText = nil
+        requestToken += 1
+        let token = requestToken
         let text = cacheKey
         let ref = reference
         let settings = store.settings
@@ -128,11 +132,15 @@ struct SentenceAnalysisView: View {
             do {
                 let out = try await AIService.analyzeSentence(text, reference: ref, settings: settings)
                 store.saveAIExplanation(kind: .sentence, id: text, content: out)
+                guard token == requestToken else { return }
                 result = out
             } catch {
+                guard token == requestToken else { return }
                 errorText = error.localizedDescription
             }
-            loading = false
+            if token == requestToken {
+                loading = false
+            }
         }
     }
 }

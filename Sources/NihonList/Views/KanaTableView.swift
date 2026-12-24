@@ -4,6 +4,7 @@ import SwiftUI
 struct KanaTableView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var script: KanaScript = .hiragana
     @State private var activeKana: String? = nil
 
@@ -14,88 +15,78 @@ struct KanaTableView: View {
         var title: String { self == .hiragana ? "平假名" : "片假名" }
     }
 
-    private struct Cell: Identifiable {
-        let id: String
-        let row: String
-        let col: Int
-        let base: String   // 清音
-        let voiced: String?   // 浊音
-        let semiVoiced: String?  // 半浊音
+    private static let colCount = 5
+
+    /// 清音十行，每行五列；空缺位置为空串。
+    private static let baseRows: [[String]] = [
+        ["あ", "い", "う", "え", "お"],
+        ["か", "き", "く", "け", "こ"],
+        ["さ", "し", "す", "せ", "そ"],
+        ["た", "ち", "つ", "て", "と"],
+        ["な", "に", "ぬ", "ね", "の"],
+        ["は", "ひ", "ふ", "へ", "ほ"],
+        ["ま", "み", "む", "め", "も"],
+        ["や", "", "ゆ", "", "よ"],
+        ["ら", "り", "る", "れ", "ろ"],
+        ["わ", "", "", "", "を"],
+    ]
+
+    private struct VoicedRow {
+        let voiced: [String]
+        let semi: [String]?
     }
 
-    private let rows = ["あ", "か", "さ", "た", "な", "は", "ま", "や", "ら", "わ"]
-    private let cols = ["あ", "い", "う", "え", "お"]
+    /// 浊音四行与半浊音一行，与清音列对齐。
+    private static let voicedRows: [VoicedRow] = [
+        VoicedRow(voiced: ["が", "ぎ", "ぐ", "げ", "ご"], semi: nil),
+        VoicedRow(voiced: ["ざ", "じ", "ず", "ぜ", "ぞ"], semi: nil),
+        VoicedRow(voiced: ["だ", "ぢ", "づ", "で", "ど"], semi: nil),
+        VoicedRow(voiced: ["ば", "び", "ぶ", "べ", "ぼ"], semi: ["ぱ", "ぴ", "ぷ", "ぺ", "ぽ"]),
+    ]
 
-    private func cell(row: String, col: Int) -> Cell {
-        let map: [String: [String]] = [
-            "あ": ["あ", "い", "う", "え", "お"],
-            "か": ["か", "き", "く", "け", "こ"],
-            "さ": ["さ", "し", "す", "せ", "そ"],
-            "た": ["た", "ち", "つ", "て", "と"],
-            "な": ["な", "に", "ぬ", "ね", "の"],
-            "は": ["は", "ひ", "ふ", "へ", "ほ"],
-            "ま": ["ま", "み", "む", "め", "も"],
-            "や": ["や", "", "ゆ", "", "よ"],
-            "ら": ["ら", "り", "る", "れ", "ろ"],
-            "わ": ["わ", "", "", "", "を"],
-        ]
-        let voicedMap: [String: [String]] = [
-            "か": ["が", "ぎ", "ぐ", "げ", "ご"],
-            "さ": ["ざ", "じ", "ず", "ぜ", "ぞ"],
-            "た": ["だ", "ぢ", "づ", "で", "ど"],
-            "は": ["ば", "び", "ぶ", "べ", "ぼ"],
-        ]
-        let semiMap: [String: [String]] = ["は": ["ぱ", "ぴ", "ぷ", "ぺ", "ぽ"]]
-        let base = map[row]?[col] ?? ""
-        let voiced = voicedMap[row]?[col]
-        let semi = semiMap[row]?[col]
-        return Cell(
-            id: "\(row)\(col)",
-            row: row,
-            col: col,
-            base: base,
-            voiced: voiced,
-            semiVoiced: semi
-        )
-    }
+    private static let youon: [String] = [
+        "きゃ", "きゅ", "きょ", "しゃ", "しゅ", "しょ", "ちゃ", "ちゅ", "ちょ",
+        "にゃ", "にゅ", "にょ", "ひゃ", "ひゅ", "ひょ", "みゃ", "みゅ", "みょ",
+        "りゃ", "りゅ", "りょ", "ぎゃ", "ぎゅ", "ぎょ", "じゃ", "じゅ", "じょ",
+        "びゃ", "びゅ", "びょ", "ぴゃ", "ぴゅ", "ぴょ",
+    ]
 
-    private let youon: [String] = ["きゃ", "きゅ", "きょ", "しゃ", "しゅ", "しょ", "ちゃ", "ちゅ", "ちょ",
-                                   "にゃ", "にゅ", "にょ", "ひゃ", "ひゅ", "ひょ", "みゃ", "みゅ", "みょ",
-                                   "りゃ", "りゅ", "りょ", "ぎゃ", "ぎゅ", "ぎょ", "じゃ", "じゅ", "じょ",
-                                   "びゃ", "びゅ", "びょ", "ぴゃ", "ぴゅ", "ぴょ"]
+    private static let katakanaSmall: [String: String] = [
+        "ゃ": "ャ", "ゅ": "ュ", "ょ": "ョ", "っ": "ッ",
+    ]
+
+    private static let katakanaMain: [String: String] = [
+        "あ": "ア", "い": "イ", "う": "ウ", "え": "エ", "お": "オ",
+        "か": "カ", "き": "キ", "く": "ク", "け": "ケ", "こ": "コ",
+        "さ": "サ", "し": "シ", "す": "ス", "せ": "セ", "そ": "ソ",
+        "た": "タ", "ち": "チ", "つ": "ツ", "て": "テ", "と": "ト",
+        "な": "ナ", "に": "ニ", "ぬ": "ヌ", "ね": "ネ", "の": "ノ",
+        "は": "ハ", "ひ": "ヒ", "ふ": "フ", "へ": "ヘ", "ほ": "ホ",
+        "ま": "マ", "み": "ミ", "む": "ム", "め": "メ", "も": "モ",
+        "や": "ヤ", "ゆ": "ユ", "よ": "ヨ",
+        "ら": "ラ", "り": "リ", "る": "ル", "れ": "レ", "ろ": "ロ",
+        "わ": "ワ", "を": "ヲ", "ん": "ン",
+        "が": "ガ", "ぎ": "ギ", "ぐ": "グ", "げ": "ゲ", "ご": "ゴ",
+        "ざ": "ザ", "じ": "ジ", "ず": "ズ", "ぜ": "ゼ", "ぞ": "ゾ",
+        "だ": "ダ", "ぢ": "ヂ", "づ": "ヅ", "で": "デ", "ど": "ド",
+        "ば": "バ", "び": "ビ", "ぶ": "ブ", "べ": "ベ", "ぼ": "ボ",
+        "ぱ": "パ", "ぴ": "ピ", "ぷ": "プ", "ぺ": "ペ", "ぽ": "ポ",
+    ]
+
+    private var contentMaxWidth: CGFloat { horizontalSizeClass == .regular ? 720 : .infinity }
 
     private func kana(_ hira: String) -> String {
         guard script == .katakana else { return hira }
         var out = ""
         let chars = Array(hira)
         var i = 0
-        let small: [String: String] = [
-            "ゃ": "ャ", "ゅ": "ュ", "ょ": "ョ", "っ": "ッ",
-        ]
-        let main: [String: String] = [
-            "あ": "ア", "い": "イ", "う": "ウ", "え": "エ", "お": "オ",
-            "か": "カ", "き": "キ", "く": "ク", "け": "ケ", "こ": "コ",
-            "さ": "サ", "し": "シ", "す": "ス", "せ": "セ", "そ": "ソ",
-            "た": "タ", "ち": "チ", "つ": "ツ", "て": "テ", "と": "ト",
-            "な": "ナ", "に": "ニ", "ぬ": "ヌ", "ね": "ネ", "の": "ノ",
-            "は": "ハ", "ひ": "ヒ", "ふ": "フ", "へ": "ヘ", "ほ": "ホ",
-            "ま": "マ", "み": "ミ", "む": "ム", "め": "メ", "も": "モ",
-            "や": "ヤ", "ゆ": "ユ", "よ": "ヨ",
-            "ら": "ラ", "り": "リ", "る": "ル", "れ": "レ", "ろ": "ロ",
-            "わ": "ワ", "を": "ヲ", "ん": "ン",
-            "が": "ガ", "ぎ": "ギ", "ぐ": "グ", "げ": "ゲ", "ご": "ゴ",
-            "ざ": "ザ", "じ": "ジ", "ず": "ズ", "ぜ": "ゼ", "ぞ": "ゾ",
-            "だ": "ダ", "ぢ": "ヂ", "づ": "ヅ", "で": "デ", "ど": "ド",
-            "ば": "バ", "び": "ビ", "ぶ": "ブ", "べ": "ベ", "ぼ": "ボ",
-            "ぱ": "パ", "ぴ": "ピ", "ぷ": "プ", "ぺ": "ペ", "ぽ": "ポ",
-        ]
         while i < chars.count {
             let c = String(chars[i])
-            if i + 1 < chars.count, let s = small[String(chars[i + 1])], let m = main[c] {
+            if i + 1 < chars.count, let s = Self.katakanaSmall[String(chars[i + 1])], let m = Self.katakanaMain[c] {
                 out += m + s
                 i += 2
             } else {
-                out += main[c] ?? c
+                out += Self.katakanaMain[c] ?? c
                 i += 1
             }
         }
@@ -122,32 +113,21 @@ struct KanaTableView: View {
                         .font(.system(size: 13))
                         .foregroundColor(.secondary)
 
-                    // 清音表
+                    // 清音
                     VStack(alignment: .leading, spacing: 8) {
                         sectionTitle("清音")
-                        HStack(spacing: 4) {
-                            kanaCell("")
-                                .frame(width: 28)
-                            ForEach(cols, id: \.self) { col in
-                                kanaCell(kana(col))
-                                    .frame(maxWidth: .infinity)
-                            }
-                        }
-                        ForEach(rows, id: \.self) { row in
+                        ForEach(Array(Self.baseRows.enumerated()), id: \.offset) { _, row in
                             HStack(spacing: 4) {
-                                kanaCell(kana(row))
-                                    .frame(width: 28)
-                                ForEach(0..<cols.count, id: \.self) { col in
-                                    kanaCell(kana(cell(row: row, col: col).base))
+                                ForEach(0..<Self.colCount, id: \.self) { c in
+                                    kanaCell(kana(row[c]))
                                         .frame(maxWidth: .infinity)
                                 }
                             }
                         }
+                        // ん 与お列对齐
                         HStack(spacing: 4) {
-                            kanaCell(kana("ん"))
-                                .frame(width: 28)
-                            ForEach(0..<cols.count, id: \.self) { _ in
-                                kanaCell("")
+                            ForEach(0..<Self.colCount, id: \.self) { c in
+                                kanaCell(c == Self.colCount - 1 ? kana("ん") : "")
                                     .frame(maxWidth: .infinity)
                             }
                         }
@@ -156,19 +136,17 @@ struct KanaTableView: View {
                     // 浊音 / 半浊音
                     VStack(alignment: .leading, spacing: 8) {
                         sectionTitle("浊音 · 半浊音")
-                        ForEach(["か", "さ", "た", "は"], id: \.self) { row in
+                        ForEach(Array(Self.voicedRows.enumerated()), id: \.offset) { _, row in
                             HStack(spacing: 4) {
-                                Spacer().frame(width: 28)
-                                ForEach(0..<cols.count, id: \.self) { col in
-                                    let c = cell(row: row, col: col)
-                                    if let v = c.voiced, let s = c.semiVoiced {
-                                        VStack(spacing: 2) {
-                                            kanaCell(kana(v))
-                                            kanaCell(kana(s))
+                                ForEach(0..<Self.colCount, id: \.self) { c in
+                                    if let semi = row.semi {
+                                        VStack(spacing: 4) {
+                                            kanaCell(kana(row.voiced[c]))
+                                            kanaCell(kana(semi[c]))
                                         }
                                         .frame(maxWidth: .infinity)
                                     } else {
-                                        kanaCell(c.voiced.map { kana($0) } ?? "")
+                                        kanaCell(kana(row.voiced[c]))
                                             .frame(maxWidth: .infinity)
                                     }
                                 }
@@ -179,14 +157,18 @@ struct KanaTableView: View {
                     // 拗音
                     VStack(alignment: .leading, spacing: 8) {
                         sectionTitle("拗音")
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 56), spacing: 6)], spacing: 6) {
-                            ForEach(youon, id: \.self) { y in
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3),
+                            spacing: 4
+                        ) {
+                            ForEach(Self.youon, id: \.self) { y in
                                 kanaCell(kana(y))
                             }
                         }
                     }
                 }
                 .padding(16)
+                .frame(maxWidth: contentMaxWidth)
             }
             .background(AppBackground())
             .navigationTitle("五十音表")

@@ -27,7 +27,6 @@ struct ExamDetailView: View {
     @State private var examPaused = false
     @State private var examTimeUp = false
     @State private var examWasPlaying = false
-    @State private var examStartDate: Date? = nil
     @State private var loadedRowLimit = 60
     private var audioCache: ExamAudioCache { ExamAudioCache.shared }
     @ObservedObject private var clipCache = ExamClipCache.shared
@@ -172,7 +171,6 @@ struct ExamDetailView: View {
         examTimeUp = false
         examPaused = false
         examWasPlaying = false
-        examStartDate = Date()
         examStarted = true
         examPlayer.stop()
         loadedRowLimit = max(loadedRowLimit, 120)
@@ -190,7 +188,6 @@ struct ExamDetailView: View {
         examPaused = false
         examTimeUp = false
         examWasPlaying = false
-        examStartDate = nil
     }
 
     /// 交卷或时间到：锁定答案，并把本次答错的真题收入错题本。
@@ -236,8 +233,8 @@ struct ExamDetailView: View {
                     catStats[key] = stat
                 }
             }
-            let elapsed = examStartDate.map { Int(Date().timeIntervalSince($0)) }
-                ?? Int(examDurationSeconds) - examRemaining
+            // 用剩余时间反推实际用时：暂停期间不倒计时，也不计入用时
+            let elapsed = Int(examDurationSeconds) - examRemaining
             store.addExamRecord(ExamRecord(
                 id: UUID().uuidString,
                 examID: examID,

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @StateObject private var store = AppStore()
     @StateObject private var examPresenter = ExamDetailPresenter()
 
@@ -14,39 +15,9 @@ struct RootView: View {
                     MainStudyView()
                 }
             }
-            // 试卷信息页常驻层。
-            ForEach(examPresenter.openedExams) { exam in
-                let active = examPresenter.activeID == "overview:\(exam.id)"
-                NavigationStack {
-                    ExamOverviewView(exam: exam)
-                }
-                .opacity(active ? 1 : 0)
-                .allowsHitTesting(active)
-            }
-            // 试卷做题页常驻层（按 试卷+模式 区分）：保留滚动位置与展开状态，与三页常驻同一机制。
-            ForEach(examPresenter.sessions) { session in
-                let active = examPresenter.activeID == "session:\(session.id)"
-                NavigationStack {
-                    ExamDetailView(
-                        exam: session.exam,
-                        mode: session.mode,
-                        isActive: active,
-                        examRunning: $examPresenter.examRunning
-                    )
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button {
-                                examPresenter.backToOverview(session.exam)
-                            } label: {
-                                Label("返回", systemImage: "chevron.left")
-                                    .font(.system(size: 15))
-                            }
-                            .disabled(active && examPresenter.examRunning)
-                        }
-                    }
-                }
-                .opacity(active ? 1 : 0)
-                .allowsHitTesting(active)
+            // 试卷信息页 / 做题页常驻层：iPhone 全屏覆盖；iPad 由真题页右侧分栏承载。
+            if horizontalSizeClass != .regular {
+                ExamOverlayHost()
             }
         }
         .tint(.brandBlue)

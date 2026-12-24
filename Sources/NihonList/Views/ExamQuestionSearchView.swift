@@ -1,49 +1,31 @@
 import SwiftUI
 
 /// 真题题目搜索：对本地已缓存的试卷题干 / 选项 / 解析做全文检索。
-/// 点结果可跳转到对应试卷详情并定位到该题。
+/// 点结果关闭搜索并打开对应试卷详情。
 struct ExamQuestionSearchView: View {
     @EnvironmentObject private var presenter: ExamDetailPresenter
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var indexStore = SearchIndexStore.shared
     @State private var query = ""
     @State private var levelFilter: String = "全部"
 
     private let levels = ["全部", "N5", "N4", "N3", "N2", "N1"]
 
-    private var results: [ExamQuestionHit] {
-        guard !SearchIndex.tokens(from: query).isEmpty else { return [] }
-        let hits = SearchIndex.searchExamQuestions(query, limit: 300)
-        if levelFilter == "全部" { return hits }
-        return hits.filter { ($0.examTag ?? "") == levelFilter }
-    }
-
-    private var cachedPaperCount: Int {
-        Set(SearchIndex.allExamQuestions().map(\.examID)).count
-    }
-
     var body: some View {
+        let index = indexStore.examIndex
+        let loaded = index != nil
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let results = SearchIndex.filterExamQuestions(
+            query,
+            in: index?.questions ?? [],
+            level: levelFilter == "全部" ? nil : levelFilter,
+            limit: 300
+        )
+
         VStack(spacing: 0) {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 15))
-                            .foregroundColor(.secondary)
-                        TextField("搜真题：题干、选项或解析", text: $query)
-                            .font(.system(size: 16))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if !query.isEmpty {
-                            Button { query = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.card))
-
+                    SearchField(placeholder: "搜真题：题干、选项或解析", text: $query)
                     Menu {
                         ForEach(levels, id: \.self) { lv in
                             Button {
@@ -65,8 +47,8 @@ struct ExamQuestionSearchView: View {
                     }
                 }
                 HStack {
-                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                         ? "已缓存 \(cachedPaperCount) 套试卷 · \(SearchIndex.allExamQuestions().count) 道题"
+                    Text(trimmed.isEmpty
+                         ? (loaded ? "已缓存 \(index?.cachedPaperCount ?? 0) 套试卷 · \(index?.questions.count ?? 0) 道题" : "正在读取已缓存试卷…")
                          : "找到 \(results.count) 道题目")
                         .font(.system(size: 13))
                         .foregroundColor(.secondary)
@@ -78,22 +60,37 @@ struct ExamQuestionSearchView: View {
             .padding(.bottom, 8)
 
             List {
-                if results.isEmpty {
+                if !loaded {
                     VStack(spacing: 10) {
-                        Image(systemName: "doc.text.magnifyingglass")
-                            .font(.system(size: 30))
-                            .foregroundColor(.secondary)
-                        Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                             ? "输入关键词搜索真题题目"
-                             : "没有匹配的题目")
-                            .font(.system(size: 15))
-                            .foregroundColor(.secondary)
-                        if cachedPaperCount == 0 {
+                        if indexStore.examIndexLoading {
+                            ProgressView()
+                            Text("正在检索本地已缓存试卷")
+                                .font(.system(size: 14))
+                                .foregroundColor(.secondary)
+                        } else {
+                            Image(systemName: "doc.text.magnifyingglass")
+                                .font(.system(size: 30))
+                                .foregroundColor(.secondary)
+                            Text("暂无可检索的试卷")
+                                .font(.system(size: 15))
+                                .foregroundColor(.secondary)
                             Text("真题试卷首次打开时会按需下载，下载后即可在此搜索。")
                                 .font(.system(size: 13))
                                 .foregroundColor(.secondary)
                                 .multilineTextAlignment(.center)
                         }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                    .listRowSeparator(.hidden)
+                } else if results.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "doc.text.magnifyingglass")
+                            .font(.system(size: 30))
+                            .foregroundColor(.secondary)
+                        Text(trimmed.isEmpty ? "输入关键词搜索真题题目" : "没有匹配的题目")
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
@@ -120,14 +117,14 @@ struct ExamQuestionSearchView: View {
                                         .foregroundColor(.secondary)
                                 }
                                 if !hit.stem.isEmpty {
-                                    Text(examAttributedText(hit.stem, singleLine: false))
+                                    Text(hit.stem)
                                         .font(.system(size: 15))
                                         .foregroundColor(.primary)
                                         .lineLimit(3)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 if !hit.analysis.isEmpty {
-                                    Text("解析：\(examPlainText(hit.analysis).replacingOccurrences(of: "\n", with: " "))")
+                                    Text("解析：\(hit.analysis.replacingOccurrences(of: "\n", with: " "))")
                                         .font(.system(size: 12))
                                         .foregroundColor(.secondary)
                                         .lineLimit(2)
@@ -142,10 +139,15 @@ struct ExamQuestionSearchView: View {
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
         }
+        .task(id: indexStore.examIndexVersion) {
+            await indexStore.loadExamIndex()
+        }
     }
 
     private func open(_ hit: ExamQuestionHit) {
         guard let exam = ExamStore.shared.allExams.first(where: { ($0.examID ?? "") == hit.examID }) else { return }
+        // 先收起搜索 sheet，否则试卷详情会被盖在下面看不到
+        dismiss()
         presenter.openOverview(exam)
     }
 }

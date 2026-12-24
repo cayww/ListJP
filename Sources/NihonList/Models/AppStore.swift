@@ -202,7 +202,7 @@ final class AppStore: ObservableObject {
         let all = wrongBookEntries()
         switch filter {
         case .all: return all
-        case .wrong: return all.filter { !($0.isFavorite ?? false) || $0.source != "收藏" }
+        case .wrong: return all.filter { $0.source != "收藏" }
         case .favorite: return all.filter { $0.isFavorite ?? false }
         }
     }
@@ -237,10 +237,13 @@ final class AppStore: ObservableObject {
         scheduleSave()
     }
 
-    /// 移出错题本时，若该题同时被收藏，则保留收藏条目而非整体删除。
+    /// 移出错题本时：纯收藏条目直接移除；错题且被收藏的只去掉错题身份、保留在收藏；否则移除条目。
     func removeWrongBookKeepingFavorite(id: String) {
         guard var list = state.wrongBook, let idx = list.firstIndex(where: { $0.id == id }) else { return }
-        if list[idx].isFavorite ?? false {
+        let entry = list[idx]
+        if entry.source == "收藏" {
+            list.remove(at: idx)
+        } else if entry.isFavorite ?? false {
             list[idx].source = "收藏"
             list[idx].selectedIndex = nil
         } else {
@@ -305,7 +308,8 @@ final class AppStore: ObservableObject {
         // 只保留最近 1000 段会话
         if list.count > 1000 { list = Array(list.suffix(1000)) }
         state.studySessions = list
-        scheduleSave()
+        // 退到后台/切走时立即落盘，避免延迟写入被系统挂起
+        saveNow(notifySync: false)
     }
 
     /// 指定日期（dayKey）的学习时长（秒）。
@@ -1177,7 +1181,9 @@ final class AppStore: ObservableObject {
     }
 
     private func recordQuizBucket(kind: String, level: String, correct: Bool) {
-        let key = "\(kind):\(level)"
+        let trimmed = level.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = trimmed.isEmpty ? "未分级" : trimmed
+        let key = "\(kind):\(normalized)"
         var map = state.quizBuckets ?? [:]
         var bucket = map[key] ?? QuizBucket()
         bucket.total += 1

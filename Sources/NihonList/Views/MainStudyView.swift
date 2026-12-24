@@ -4,6 +4,7 @@ import SwiftUI
 /// 保留各自的滚动位置与界面状态；不使用 PageTabViewStyle，避免其破坏底部 safeAreaInsets。
 struct MainStudyView: View {
     @EnvironmentObject var store: AppStore
+    @EnvironmentObject private var examPresenter: ExamDetailPresenter
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var mode: StudyMode = .words
@@ -36,10 +37,21 @@ struct MainStudyView: View {
         }
         .onChange(of: mode) { _, newValue in
             store.updateSettings { $0.studyModeRaw = newValue.rawValue }
+            // iPad 分栏时，考试进行中不允许切走 tab，避免计时在不可见时继续跑
+            if horizontalSizeClass == .regular, newValue != .exam,
+               examPresenter.activeID != nil, examPresenter.examRunning {
+                mode = .exam
+            }
         }
         .onChange(of: store.settings.studyModeRaw) { _, raw in
             guard let raw, let saved = StudyMode(rawValue: raw), saved != mode else { return }
             mode = saved
+        }
+        .onChange(of: examPresenter.activeID) { _, newValue in
+            // iPad：从搜索打开真题时切到真题 tab，让分栏右侧显示详情
+            if horizontalSizeClass == .regular, newValue != nil, mode != .exam {
+                mode = .exam
+            }
         }
     }
 

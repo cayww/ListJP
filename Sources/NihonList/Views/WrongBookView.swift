@@ -70,7 +70,7 @@ struct WrongBookView: View {
                     .listRowSeparator(.hidden)
                 } else {
                     Section {
-                        Text("共 \(entries.count) \(filter == .favorite ? "道收藏" : "道错题") · \(groups.count) 套试卷")
+                        Text("共 \(entries.count) \(filter == .favorite ? "道收藏" : filter == .wrong ? "道错题" : "道题") · \(groups.count) 套试卷")
                             .font(.system(size: 13))
                             .foregroundColor(.secondary)
                             .listRowSeparator(.hidden)
@@ -87,13 +87,16 @@ struct WrongBookView: View {
                                 }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button(role: .destructive) {
-                                        if filter == .favorite {
+                                        switch filter {
+                                        case .favorite:
                                             store.toggleFavorite(entry)
-                                        } else {
+                                        case .wrong:
                                             store.removeWrongBookKeepingFavorite(id: entry.id)
+                                        case .all:
+                                            store.removeWrongBook(id: entry.id)
                                         }
                                     } label: {
-                                        Label(filter == .favorite ? "取消收藏" : "移除", systemImage: "trash")
+                                        Label(filter == .favorite ? "取消收藏" : filter == .wrong ? "移出错题本" : "删除", systemImage: "trash")
                                     }
                                 }
                             }
@@ -234,7 +237,9 @@ private struct WrongBookDetailView: View {
     @State private var showRemoveConfirm = false
     @State private var showNote = false
 
-    private var noteKey: String { "exam:\(entry.id)" }
+    private var noteKey: String { entry.id }
+    /// 仅是收藏（不是错题）的条目。
+    private var isFavoriteOnly: Bool { entry.source == "收藏" }
 
     private var hasOptions: Bool { !(entry.options ?? []).isEmpty }
     private var hasAnalysis: Bool { !(entry.analysis ?? "").isEmpty }
@@ -280,14 +285,20 @@ private struct WrongBookDetailView: View {
                 initialText: store.note(for: noteKey)
             )
         }
-        .alert("移除错题", isPresented: $showRemoveConfirm) {
-            Button("移除", role: .destructive) {
+        .alert(isFavoriteOnly ? "取消收藏" : "移除错题", isPresented: $showRemoveConfirm) {
+            Button(isFavoriteOnly ? "取消收藏" : "移除", role: .destructive) {
                 store.removeWrongBookKeepingFavorite(id: entry.id)
                 dismiss()
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("移除后不再显示在这本错题本里；若已收藏，会保留在「收藏」中。")
+            if isFavoriteOnly {
+                Text("取消后不再显示在收藏里。")
+            } else if entry.isFavorite ?? false {
+                Text("移除后不再显示在错题本里，会保留在「收藏」中。")
+            } else {
+                Text("移除后不再显示在这本错题本里。")
+            }
         }
     }
 
@@ -321,6 +332,7 @@ private struct WrongBookDetailView: View {
                 .accessibilityLabel("笔记")
                 Button {
                     store.toggleFavorite(entry)
+                    if isFavoriteOnly { dismiss() }
                 } label: {
                     let fav = store.isFavorite(entry.id)
                     Label(fav ? "已收藏" : "收藏", systemImage: fav ? "star.fill" : "star")
@@ -512,7 +524,7 @@ private struct WrongBookDetailView: View {
         Button {
             showRemoveConfirm = true
         } label: {
-            Text("移除这道错题")
+            Text(isFavoriteOnly ? "取消收藏" : "移除这道错题")
                 .font(.system(size: 15))
                 .foregroundColor(.brandAccent)
                 .frame(maxWidth: .infinity)

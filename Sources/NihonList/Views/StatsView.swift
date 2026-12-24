@@ -138,7 +138,9 @@ struct StatsView: View {
                         dailyGoalCard
                     }
                     summaryGrid
-                    studyReportCard
+                    if scope == .all {
+                        studyReportCard
+                    }
                     quizAnalysisCard
                     calendarCard
                     dayDetail
@@ -160,10 +162,9 @@ struct StatsView: View {
     }
 
     private var dailyGoalCard: some View {
-        let done = (store.record(key: AppStore.dayKey())?.learned ?? 0)
-            + (store.record(key: AppStore.dayKey())?.reviewed ?? 0)
-            + (store.record(key: AppStore.dayKey())?.grammarLearned ?? 0)
-            + (store.record(key: AppStore.dayKey())?.grammarReviewed ?? 0)
+        let rec = store.record(key: AppStore.dayKey())
+        let done = (rec?.learned ?? 0) + (rec?.reviewed ?? 0)
+            + (rec?.grammarLearned ?? 0) + (rec?.grammarReviewed ?? 0)
         let goal = store.settings.dailyGoal
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -517,26 +518,30 @@ struct StatsView: View {
     }
 
     private static func shortDayLabel(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "d"
-        return f.string(from: date)
+        String(Calendar.current.component(.day, from: date))
     }
 
     // MARK: 测试结果分析（按级别强弱项）
 
     private var quizAnalysisCard: some View {
-        let buckets = store.quizBuckets()
-        let levelOrder = ["N5", "N4", "N3", "N2", "N1", "未分级", ""]
+        let allBuckets = store.quizBuckets()
+        let kinds: [String] = scope == .all ? ["word", "grammar"] : (scope == .words ? ["word"] : ["grammar"])
+        let levelOrder = ["N5", "N4", "N3", "N2", "N1", "未分级"]
         let rows: [(label: String, kind: String, bucket: QuizBucket)] = levelOrder.compactMap { lv in
-            let wKey = "word:\(lv)"
-            let gKey = "grammar:\(lv)"
-            let w = buckets[wKey]
-            let g = buckets[gKey]
-            if w == nil && g == nil { return nil }
-            let total = (w?.total ?? 0) + (g?.total ?? 0)
+            var correct = 0
+            var total = 0
+            for kind in kinds {
+                // 兼容旧数据：空级别曾分别以未分级 / "" 记录
+                let keys = lv == "未分级" ? ["\(kind):未分级", "\(kind):"] : ["\(kind):\(lv)"]
+                for key in keys {
+                    if let b = allBuckets[key] {
+                        correct += b.correct
+                        total += b.total
+                    }
+                }
+            }
             guard total > 0 else { return nil }
-            let correct = (w?.correct ?? 0) + (g?.correct ?? 0)
-            let label = lv.isEmpty ? "未分级" : (lv == "未分级" ? lv : "JLPT \(lv)")
+            let label = lv == "未分级" ? lv : "JLPT \(lv)"
             return (label, lv, QuizBucket(correct: correct, total: total))
         }
         let ranked = rows.filter { $0.bucket.total >= 3 }.sorted { $0.bucket.accuracy < $1.bucket.accuracy }
@@ -554,26 +559,14 @@ struct StatsView: View {
                     .foregroundColor(.secondary)
             }
             if rows.isEmpty {
-                Text("完成几次单词或语法强化测试后，这里会按级别显示正确率，帮你找到强弱项。")
+                Text("完成强化测试后，这里会按级别统计正确率。")
                     .font(.system(size: 13))
                     .foregroundColor(.secondary)
             } else {
                 if let w = weakest, let s = strongest, w.label != s.label {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 12))
-                            .foregroundColor(.green)
-                        Text("较强：\(s.label) \(Int((s.bucket.accuracy * 100).rounded()))%")
-                            .font(.system(size: 12))
-                            .foregroundColor(.secondary)
-                        Spacer(minLength: 8)
-                        Image(systemName: "arrow.down.right")
-                            .font(.system(size: 12))
-                            .foregroundColor(.orange)
-                        Text("较弱：\(w.label) \(Int((w.bucket.accuracy * 100).rounded()))%")
-                            .font(.system(size: 12))
-                            .foregroundColor(.secondary)
-                    }
+                    Text("较强：\(s.label) \(Self.percentText(s.bucket.accuracy))　较弱：\(w.label) \(Self.percentText(w.bucket.accuracy))")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
                 }
                 ForEach(rows, id: \.kind) { row in
                     VStack(alignment: .leading, spacing: 4) {
@@ -581,7 +574,7 @@ struct StatsView: View {
                             Text(row.label)
                                 .font(.system(size: 13, weight: .medium))
                             Spacer(minLength: 8)
-                            Text("\(Int((row.bucket.accuracy * 100).rounded()))% · \(row.bucket.correct)/\(row.bucket.total)")
+                            Text("\(Self.percentText(row.bucket.accuracy)) · \(row.bucket.correct)/\(row.bucket.total)")
                                 .font(.system(size: 12))
                                 .foregroundColor(.secondary)
                         }
@@ -600,5 +593,9 @@ struct StatsView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+    }
+
+    private static func percentText(_ accuracy: Double) -> String {
+        "\(Int((accuracy * 100).rounded()))%"
     }
 }

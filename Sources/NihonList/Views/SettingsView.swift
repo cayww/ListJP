@@ -12,7 +12,6 @@ struct SettingsView: View {
     @State private var showNotes = false
     @State private var showKanaTable = false
     @State private var showSentenceAnalysis = false
-    @State private var showReading = false
 
     private var enabledDictionaryCount: Int {
         store.settings.dictionaries.filter { $0.enabled }.count
@@ -70,6 +69,9 @@ struct SettingsView: View {
                             detail: "N1–N5 · \(ExamStore.shared.allExams.count) 套"
                         )
                     }
+                }
+
+                Section("学习工具") {
                     Button {
                         showKanaTable = true
                     } label: {
@@ -90,18 +92,6 @@ struct SettingsView: View {
                             color: .indigo,
                             title: "句子结构解析",
                             detail: "用 AI 拆解长难句主干与修饰",
-                            showsChevron: true
-                        )
-                    }
-                    .foregroundColor(.primary)
-                    Button {
-                        showReading = true
-                    } label: {
-                        SettingsRow(
-                            icon: "book.pages",
-                            color: .teal,
-                            title: "阅读精读",
-                            detail: "\(SearchIndex.allReadingPassages().count) 篇真题阅读",
                             showsChevron: true
                         )
                     }
@@ -140,7 +130,7 @@ struct SettingsView: View {
                             icon: "bookmark.fill",
                             color: .red,
                             title: "错题本与收藏",
-                            detail: "\(store.wrongBookEntries().count) 题 · \(store.favoriteCount()) 收藏",
+                            detail: "错题 \(store.wrongBookEntries(filter: .wrong).count) · 收藏 \(store.favoriteCount())",
                             showsChevron: true
                         )
                     }
@@ -186,7 +176,7 @@ struct SettingsView: View {
                         }
                         .padding(.vertical, 4)
                     }
-                    Text("软目标：记单词与记语法每天合计掌握/复习的条目数，不影响固定学习计划。")
+                    Text("每天新学与复习的单词、语法条数合计，不会改动原有学习计划。")
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
                 }
@@ -267,7 +257,6 @@ struct SettingsView: View {
             .sheet(isPresented: $showNotes) { NotesListView() }
             .sheet(isPresented: $showKanaTable) { KanaTableView() }
             .sheet(isPresented: $showSentenceAnalysis) { SentenceAnalysisView() }
-            .sheet(isPresented: $showReading) { ReadingView() }
         }
         .presentationDragIndicator(.visible)
     }
