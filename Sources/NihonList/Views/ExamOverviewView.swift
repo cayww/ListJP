@@ -5,7 +5,6 @@ import SwiftUI
 struct ExamOverviewView: View {
     let exam: ExamIndexEntry
     @EnvironmentObject private var presenter: ExamDetailPresenter
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject private var audioCache = ExamAudioCache.shared
     @ObservedObject private var progress = ExamProgressStore.shared
     @State private var showClearRecordConfirm = false
@@ -31,16 +30,15 @@ struct ExamOverviewView: View {
         .navigationTitle(exam.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // iPad 分栏时左侧试卷列表始终可见，不需要返回按钮
-            if horizontalSizeClass != .regular {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        presenter.close()
-                    } label: {
-                        Label("返回", systemImage: "chevron.left")
-                            .font(.system(size: 15))
-                    }
+            // 返回试卷列表：iPhone 关闭整层；iPad 关闭右侧详情，回到当前级别试卷列表。
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    presenter.close()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 16, weight: .semibold))
                 }
+                .accessibilityLabel("返回试卷列表")
             }
         }
         .alert("清除本套答题记录？", isPresented: $showClearRecordConfirm) {

@@ -29,9 +29,10 @@ struct ExamOverlayHost: View {
                             Button {
                                 examPresenter.backToOverview(session.exam)
                             } label: {
-                                Label("返回", systemImage: "chevron.left")
-                                    .font(.system(size: 15))
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 16, weight: .semibold))
                             }
+                            .accessibilityLabel("返回试卷信息")
                             .disabled(active && examPresenter.examRunning)
                         }
                     }

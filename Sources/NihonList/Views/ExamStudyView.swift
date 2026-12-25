@@ -1,7 +1,9 @@
 import SwiftUI
 
 /// 真题首页：按级别（N5–N1）列出试卷，点击进入试卷详情（听力播放 + 题目 + 解析）。
-/// 布局与记单词 / 记语法保持一致：iPhone 为液态玻璃顶栏 + 列表；iPad 为 300pt 左侧栏 + 右侧详情。
+/// 布局对齐记单词 / 记语法：
+/// - iPhone：液态玻璃顶栏（搜索 + 排序 / 真题 / 真题成绩 + 更多）+ 级别 Chips + 列表
+/// - iPad：300pt 侧栏（级别分类 + 工具）+ 右侧主屏（当前级别全部试卷 / 试卷详情）
 struct ExamStudyView: View {
     @AppStorage("examSelectedLevel") private var selectedLevel: String = "N1"
     @AppStorage("examSortNewestFirst") private var sortNewestFirst: Bool = true
@@ -9,9 +11,20 @@ struct ExamStudyView: View {
     @ObservedObject private var progress = ExamProgressStore.shared
     @EnvironmentObject private var examPresenter: ExamDetailPresenter
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var showSearch = false
+    @State private var sheetItem: ExamSheet?
 
-    private let levels = ["N5", "N4", "N3", "N2", "N1"]
+    private enum ExamSheet: String, Identifiable {
+        case search
+        case stats
+        case records
+        case wrongBook
+        case favoriteBook
+        case notes
+
+        var id: String { rawValue }
+    }
+
+    private let levels = ["N1", "N2", "N3", "N4", "N5"]
 
     private var isWide: Bool { horizontalSizeClass == .regular }
 
@@ -20,26 +33,8 @@ struct ExamStudyView: View {
         return sortNewestFirst ? list : Array(list.reversed())
     }
 
-    private var levelIndex: Int {
-        levels.firstIndex(of: selectedLevel) ?? 0
-    }
-
-    private var practicedCount: Int {
-        exams.reduce(into: 0) { count, exam in
-            guard let examID = exam.examID, !examID.isEmpty else { return }
-            if progress.answeredCount(examID: examID) > 0 { count += 1 }
-        }
-    }
-
-    private var levelProgressTitle: String {
-        if exams.isEmpty { return "该级别暂无试卷" }
-        if practicedCount == 0 { return "尚未开始练习" }
-        return "已练 \(practicedCount) / \(exams.count) 套"
-    }
-
-    private var levelProgressFraction: Double {
-        guard !exams.isEmpty else { return 0 }
-        return Double(practicedCount) / Double(exams.count)
+    private var allExamCount: Int {
+        ExamStore.shared.allExams.count
     }
 
     var body: some View {
@@ -51,7 +46,9 @@ struct ExamStudyView: View {
             }
         }
         .background(AppBackground())
-        .sheet(isPresented: $showSearch) { ExamPaperSearchView() }
+        .sheet(item: $sheetItem) { sheet in
+            sheetContent(for: sheet)
+        }
     }
 
     // MARK: - iPhone
@@ -59,24 +56,36 @@ struct ExamStudyView: View {
     private var compactLayout: some View {
         VStack(spacing: 0) {
             topBar
-            examList
+            levelChipsRow
+            examList(showsHeader: true)
         }
     }
 
     private var topBar: some View {
         HStack(alignment: .center, spacing: 8) {
             LiquidGlassGroup(spacing: 8) {
-                searchGlassButton
+                HStack(spacing: 8) {
+                    searchGlassButton
+                    sortGlassMenu
+                }
             }
 
             Spacer(minLength: 0)
 
-            levelStepper
+            Text("真题")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.primary)
+                .padding(.horizontal, 18)
+                .frame(height: StudyTopBarMetrics.glassButtonSize)
+                .liquidGlassCapsule()
 
             Spacer(minLength: 0)
 
             LiquidGlassGroup(spacing: 8) {
-                sortGlassMenu
+                HStack(spacing: 8) {
+                    recordsGlassButton
+                    moreGlassMenu
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -86,7 +95,7 @@ struct ExamStudyView: View {
 
     private var searchGlassButton: some View {
         Button {
-            showSearch = true
+            sheetItem = .search
         } label: {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 17, weight: .medium))
@@ -113,6 +122,35 @@ struct ExamStudyView: View {
         .accessibilityLabel("试卷排序")
     }
 
+    private var recordsGlassButton: some View {
+        Button {
+            sheetItem = .records
+        } label: {
+            Image(systemName: "checkmark.seal")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(.primary)
+                .frame(width: StudyTopBarMetrics.glassButtonSize, height: StudyTopBarMetrics.glassButtonSize)
+                .contentShape(Circle())
+                .liquidGlassCircle()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("真题成绩")
+    }
+
+    private var moreGlassMenu: some View {
+        Menu {
+            moreMenuContent
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(.primary)
+                .frame(width: StudyTopBarMetrics.glassButtonSize, height: StudyTopBarMetrics.glassButtonSize)
+                .contentShape(Circle())
+                .liquidGlassCircle()
+        }
+        .accessibilityLabel("更多")
+    }
+
     @ViewBuilder
     private var sortMenuContent: some View {
         Button {
@@ -133,49 +171,56 @@ struct ExamStudyView: View {
         }
     }
 
-    /// 级别切换：与单词 / 语法页的「第 N 天」胶囊保持一致，左右箭头切换相邻级别。
-    private var levelStepper: some View {
-        HStack(spacing: 0) {
-            Button {
-                moveLevel(-1)
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(levelIndex <= 0 ? Color.secondary.opacity(0.35) : .primary)
-                    .frame(width: 32, height: StudyTopBarMetrics.glassButtonSize)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(levelIndex <= 0)
-            .accessibilityLabel("前一个级别")
-
-            Text(selectedLevel)
-                .font(.system(size: 15, weight: .semibold))
-                .monospacedDigit()
-                .foregroundColor(.primary)
-                .lineLimit(1)
-                .fixedSize()
-
-            Button {
-                moveLevel(1)
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(levelIndex >= levels.count - 1 ? Color.secondary.opacity(0.35) : .primary)
-                    .frame(width: 32, height: StudyTopBarMetrics.glassButtonSize)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(levelIndex >= levels.count - 1)
-            .accessibilityLabel("后一个级别")
+    @ViewBuilder
+    private var moreMenuContent: some View {
+        Button {
+            sheetItem = .stats
+        } label: {
+            Label("学习统计", systemImage: "chart.bar")
         }
-        .liquidGlassCapsule()
+        Button {
+            sheetItem = .wrongBook
+        } label: {
+            Label("错题本", systemImage: "bookmark")
+        }
+        Button {
+            sheetItem = .favoriteBook
+        } label: {
+            Label("收藏本", systemImage: "heart")
+        }
+        Button {
+            sheetItem = .notes
+        } label: {
+            Label("笔记本", systemImage: "note.text")
+        }
     }
 
-    private func moveLevel(_ offset: Int) {
-        let next = levelIndex + offset
-        guard levels.indices.contains(next) else { return }
-        selectedLevel = levels[next]
+    /// 级别 Chips：与单词 / 语法页的任务 Chips 同一套样式。
+    private var levelChipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(levels, id: \.self) { level in
+                    let selected = level == selectedLevel
+                    Button {
+                        selectLevel(level)
+                    } label: {
+                        Text(level)
+                            .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                            .foregroundColor(selected ? .brandAccent : .primary)
+                            .padding(.horizontal, 14)
+                            .frame(height: 34)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(selected ? Color.brandAccent.opacity(0.14) : Color.card)
+                            )
+                            .contentShape(Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+        }
     }
 
     // MARK: - iPad 分栏
@@ -198,59 +243,70 @@ struct ExamStudyView: View {
                         Text("真题")
                             .font(.system(size: 28, weight: .bold))
                             .foregroundColor(.primary)
-                        Text("JLPT \(selectedLevel) · \(exams.count) 套")
+                        Text("JLPT N1–N5 · \(allExamCount) 套")
                             .font(.system(size: 15))
                             .foregroundColor(.secondary)
                     }
                     Spacer(minLength: 0)
-                    HStack(spacing: 0) {
-                        sidebarIcon("magnifyingglass") { showSearch = true }
-                        sidebarSortMenu
-                    }
+                    sidebarIcon("magnifyingglass") { sheetItem = .search }
                 }
 
-                HStack(spacing: 10) {
-                    Button {
-                        moveLevel(-1)
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(levelIndex <= 0 ? Color.secondary.opacity(0.35) : .primary)
-                            .frame(width: 36, height: 36)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(levelIndex <= 0)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(levelProgressTitle)
-                            .font(.system(size: 15))
-                            .foregroundColor(.secondary)
-                        ProgressView(value: levelProgressFraction)
-                            .tint(.brandAccent)
-                            .animation(.easeInOut(duration: 0.25), value: levelProgressFraction)
-                            .accessibilityLabel("本级别练习进度")
-                            .accessibilityValue("\(Int((levelProgressFraction * 100).rounded()))%")
-                    }
-
-                    Button {
-                        moveLevel(1)
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(levelIndex >= levels.count - 1 ? Color.secondary.opacity(0.35) : .primary)
-                            .frame(width: 36, height: 36)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(levelIndex >= levels.count - 1)
-                }
+                Text("大屏刷题更沉浸，选一个级别开始吧。")
+                    .font(.system(size: 15))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
             }
             .padding(16)
 
             Divider()
 
-            examList
+            List {
+                Section("级别") {
+                    ForEach(levels, id: \.self) { level in
+                        let selected = level == selectedLevel
+                        Button {
+                            selectLevel(level)
+                        } label: {
+                            levelSidebarRow(level, selected: selected)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(selected ? Color.brandAccent.opacity(0.12) : nil)
+                    }
+                }
+
+                Section("工具") {
+                    Button {
+                        sheetItem = .stats
+                    } label: {
+                        Label("学习统计", systemImage: "chart.bar")
+                    }
+                    Button {
+                        sheetItem = .records
+                    } label: {
+                        Label("真题成绩", systemImage: "checkmark.seal")
+                    }
+                    Button {
+                        sheetItem = .wrongBook
+                    } label: {
+                        Label("错题本", systemImage: "bookmark")
+                    }
+                    Button {
+                        sheetItem = .favoriteBook
+                    } label: {
+                        Label("收藏本", systemImage: "heart")
+                    }
+                    Button {
+                        sheetItem = .notes
+                    } label: {
+                        Label("笔记本", systemImage: "note.text")
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
         }
         .background(Color(.secondarySystemGroupedBackground))
     }
@@ -266,61 +322,98 @@ struct ExamStudyView: View {
         .buttonStyle(.plain)
     }
 
-    private var sidebarSortMenu: some View {
-        Menu {
-            sortMenuContent
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundColor(.primary)
-                .frame(width: 36, height: 40)
-                .contentShape(Rectangle())
+    private func levelSidebarRow(_ level: String, selected: Bool) -> some View {
+        let count = ExamStore.shared.exams(level: level).count
+        return HStack(spacing: 10) {
+            Text(level)
+                .font(.system(size: 17, weight: selected ? .semibold : .regular))
+                .foregroundColor(selected ? .brandAccent : .primary)
+            Spacer(minLength: 8)
+            Text("\(count) 套")
+                .font(.system(size: 14))
+                .monospacedDigit()
+                .foregroundColor(.secondary)
+            if selected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.brandAccent)
+            }
         }
-        .accessibilityLabel("试卷排序")
+        .contentShape(Rectangle())
     }
 
     private var wideDetail: some View {
-        ZStack {
-            if examPresenter.activeID == nil {
-                VStack(spacing: 10) {
-                    Image(systemName: "book.closed")
-                        .font(.system(size: 30))
-                        .foregroundColor(.secondary)
-                    Text("从左侧选择一套真题")
-                        .font(.system(size: 15))
-                        .foregroundColor(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(AppBackground())
+        let isShowingExam = examPresenter.activeID != nil
+        return ZStack {
+            VStack(spacing: 0) {
+                mainHeader
+                examList(showsHeader: false)
             }
+            .opacity(isShowingExam ? 0 : 1)
+            .allowsHitTesting(!isShowingExam)
+
             ExamOverlayHost()
         }
     }
 
+    private var mainHeader: some View {
+        HStack(spacing: 12) {
+            Text("\(selectedLevel) · \(exams.count) 套真题")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundColor(.primary)
+            Spacer(minLength: 0)
+            Menu {
+                sortMenuContent
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(.primary)
+                    .frame(width: 36, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("试卷排序")
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+
     // MARK: - 列表
 
-    private var examList: some View {
-        List {
-            Section {
-                if exams.isEmpty {
-                    emptyRow
-                } else {
-                    ForEach(exams) { exam in
-                        let selected = isWide && isExamSelected(exam)
-                        Button {
-                            open(exam)
-                        } label: {
-                            examRow(exam, selected: selected)
-                        }
-                        .buttonStyle(.plain)
-                        .listRowBackground(selected ? Color.brandAccent.opacity(0.12) : nil)
-                    }
+    @ViewBuilder
+    private var examRows: some View {
+        if exams.isEmpty {
+            emptyRow
+        } else {
+            ForEach(exams) { exam in
+                let selected = isWide && examPresenter.activeID == nil && isExamSelected(exam)
+                Button {
+                    open(exam)
+                } label: {
+                    examRow(exam, selected: selected)
                 }
-            } header: {
-                Text("\(selectedLevel) · \(exams.count) 套真题")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .textCase(nil)
+                .buttonStyle(.plain)
+                .listRowBackground(selected ? Color.brandAccent.opacity(0.12) : nil)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func examList(showsHeader: Bool) -> some View {
+        List {
+            if showsHeader {
+                Section {
+                    examRows
+                } header: {
+                    Text("\(selectedLevel) · \(exams.count) 套真题")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .textCase(nil)
+                }
+            } else {
+                Section {
+                    examRows
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -344,6 +437,14 @@ struct ExamStudyView: View {
 
     private func open(_ exam: ExamIndexEntry) {
         examPresenter.openOverview(exam)
+    }
+
+    private func selectLevel(_ level: String) {
+        selectedLevel = level
+        // iPad 上切级别时先退出当前试卷详情，回到该级别的试卷列表。
+        if examPresenter.activeID != nil {
+            examPresenter.close()
+        }
     }
 
     private func isExamSelected(_ exam: ExamIndexEntry) -> Bool {
@@ -398,5 +499,23 @@ struct ExamStudyView: View {
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func sheetContent(for sheet: ExamSheet) -> some View {
+        switch sheet {
+        case .search:
+            ExamPaperSearchView()
+        case .stats:
+            StatsView(initialScope: .exam)
+        case .records:
+            ExamRecordsView()
+        case .wrongBook:
+            WrongBookView(kind: .wrong)
+        case .favoriteBook:
+            WrongBookView(kind: .favorite)
+        case .notes:
+            NotesListView()
+        }
     }
 }

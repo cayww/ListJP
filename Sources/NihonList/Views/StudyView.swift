@@ -70,7 +70,7 @@ struct StudyView: View {
         .background(AppBackground())
         .sheet(isPresented: $showPlan) { PlanSheet() }
         .sheet(isPresented: $showSearch) { SearchView() }
-        .sheet(isPresented: $showStats) { StatsView() }
+        .sheet(isPresented: $showStats) { StatsView(initialScope: .words) }
         .sheet(isPresented: $showQuiz) { QuizView() }
         .sheet(isPresented: $showWordbook) { WordbookView() }
         .sheet(isPresented: $showPlanCenter) {

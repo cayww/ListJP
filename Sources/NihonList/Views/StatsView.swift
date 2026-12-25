@@ -5,7 +5,7 @@ struct StatsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
-    private enum Scope: String, CaseIterable, Identifiable {
+    enum Scope: String, CaseIterable, Identifiable {
         case all
         case words
         case grammar
@@ -25,6 +25,13 @@ struct StatsView: View {
     @State private var scope: Scope = .all
     @State private var monthAnchor: Date = StatsView.startOfMonth(Date())
     @State private var selectedKey: String = AppStore.dayKey()
+    /// 从单词 / 语法 / 真题 tab 进入时锁定统计范围，只显示对应内容；首页入口传 nil 可看汇总和切换视角。
+    private let lockedScope: Scope?
+
+    init(initialScope: Scope? = nil) {
+        self.lockedScope = initialScope
+        _scope = State(initialValue: initialScope ?? .all)
+    }
 
     private var calendar: Calendar {
         var c = Calendar(identifier: .gregorian)
@@ -158,12 +165,14 @@ struct StatsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Picker("", selection: $scope) {
-                        ForEach(Scope.allCases) { item in
-                            Text(item.title).tag(item)
+                    if lockedScope == nil {
+                        Picker("", selection: $scope) {
+                            ForEach(Scope.allCases) { item in
+                                Text(item.title).tag(item)
+                            }
                         }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
 
                     if scope == .exam {
                         examTodayCard

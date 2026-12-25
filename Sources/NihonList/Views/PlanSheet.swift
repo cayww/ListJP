@@ -39,7 +39,7 @@ struct PlanSheet: View {
                     Button("统计") { showStats = true }
                 }
             }
-            .sheet(isPresented: $showStats) { StatsView() }
+            .sheet(isPresented: $showStats) { StatsView(initialScope: .words) }
         }
         .presentationDragIndicator(.visible)
     }
