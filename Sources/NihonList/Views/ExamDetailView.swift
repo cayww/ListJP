@@ -490,9 +490,20 @@ struct ExamDetailView: View {
 
     private var loadingView: some View {
         VStack(spacing: 12) {
-            ProgressView()
-            Text("正在加载试卷…")
+            Group {
+                if loader.progress > 0 {
+                    ProgressView(value: loader.progress)
+                } else {
+                    ProgressView()
+                }
+            }
+            .progressViewStyle(.linear)
+            .tint(.brandAccent)
+            .frame(maxWidth: 240)
+
+            Text(loader.progress > 0 ? "正在加载试卷… \(Int((loader.progress * 100).rounded()))%" : "正在加载试卷…")
                 .font(.system(size: 15))
+                .monospacedDigit()
                 .foregroundColor(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
