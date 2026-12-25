@@ -193,6 +193,8 @@ struct StorageSettingsView: View {
                 title: "已下载资源",
                 value: byteText(totalDownloadedBytes)
             )
+        } footer: {
+            Text("未预下载也可正常学习，使用时会自动按需下载并缓存。")
         }
     }
 
@@ -228,8 +230,6 @@ struct StorageSettingsView: View {
             clipRow
         } header: {
             Text("真题资源")
-        } footer: {
-            Text("不预下载也可以正常学习：点读发音、例句，或打开试卷 / 播放听力时，会自行按需下载并缓存。")
         }
     }
 
