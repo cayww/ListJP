@@ -1,12 +1,16 @@
 import Foundation
 import SwiftUI
+import Combine
 import CryptoKit
 
 /// 真题试卷配图缓存。
 /// 通过 App 内置的 `exam_picture_map.json`（归一化 imageId 的 SHA256 → R2 相对路径）定位配图，
 /// 命中后下载并缓存到 `Application Support/NihonList/exam-pictures`，供离线查看。
-final class ExamPictureStore {
+final class ExamPictureStore: ObservableObject {
     static let shared = ExamPictureStore()
+
+    @Published private(set) var cachedCount = 0
+    @Published private(set) var cachedBytes: Int64 = 0
 
     private let map: [String: String]
     private let cacheRoot: URL
@@ -46,6 +50,7 @@ final class ExamPictureStore {
         } else {
             map = [:]
         }
+        refreshStats()
     }
 
     func hasPicture(for imageId: String) -> Bool {
@@ -74,10 +79,42 @@ final class ExamPictureStore {
                   Self.isImageData(data), let img = UIImage(data: data) else { return nil }
             try? data.write(to: dest, options: .atomic)
             memory.setObject(img, forKey: key)
+            DispatchQueue.main.async { [weak self] in self?.refreshStats() }
             return img
         } catch {
             return nil
         }
+    }
+
+    // MARK: - 缓存统计与清理
+
+    func refreshStats() {
+        guard let enumerator = FileManager.default.enumerator(
+            at: cacheRoot,
+            includingPropertiesForKeys: [.fileSizeKey]
+        ) else {
+            cachedCount = 0
+            cachedBytes = 0
+            return
+        }
+        var count = 0
+        var total: Int64 = 0
+        for case let url as URL in enumerator {
+            let ext = url.pathExtension.lowercased()
+            guard ["jpg", "jpeg", "png", "webp", "gif"].contains(ext) else { continue }
+            count += 1
+            total += Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        cachedCount = count
+        cachedBytes = total
+    }
+
+    func clearCache() {
+        let fm = FileManager.default
+        try? fm.removeItem(at: cacheRoot)
+        try? fm.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
+        memory.removeAllObjects()
+        refreshStats()
     }
 
     private static func isImageData(_ data: Data) -> Bool {

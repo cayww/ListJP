@@ -8,6 +8,7 @@ struct StorageSettingsView: View {
     @ObservedObject private var paperCache = ExamPaperCache.shared
     @ObservedObject private var examAudioCache = ExamAudioCache.shared
     @ObservedObject private var clipCache = ExamClipCache.shared
+    @ObservedObject private var pictureStore = ExamPictureStore.shared
 
     /// 真题预下载的级别，独立于真题首页的级别筛选。
     @AppStorage("examPreloadSelectedLevel") private var selectedLevel: String = "N1"
@@ -29,6 +30,7 @@ struct StorageSettingsView: View {
         case examAudioLevel(level: String, examIDs: [String])
         case clip
         case clipLevel(level: String, examIDs: [String])
+        case pictures
 
         var id: String {
             switch self {
@@ -41,6 +43,7 @@ struct StorageSettingsView: View {
             case .examAudioLevel(let level, _): return "examAudio-\(level)"
             case .clip: return "clip"
             case .clipLevel(let level, _): return "clip-\(level)"
+            case .pictures: return "pictures"
             }
         }
 
@@ -55,6 +58,7 @@ struct StorageSettingsView: View {
             case .examAudioLevel(let level, _): return "删除 \(level) 整套听力缓存？"
             case .clip: return "删除逐题听力片段缓存？"
             case .clipLevel(let level, _): return "删除 \(level) 逐题听力片段？"
+            case .pictures: return "删除真题配图缓存？"
             }
         }
 
@@ -103,7 +107,7 @@ struct StorageSettingsView: View {
 
     private var totalDownloadedBytes: Int64 {
         audioCache.cachedBytes + exampleAudioCache.cachedBytes + paperCache.cachedBytes
-            + examAudioCache.cachedBytes + clipCache.cachedBytes
+            + examAudioCache.cachedBytes + clipCache.cachedBytes + pictureStore.cachedBytes
     }
 
     var body: some View {
@@ -118,6 +122,7 @@ struct StorageSettingsView: View {
         .onAppear {
             paperCache.refresh()
             exampleAudioCache.refreshStats()
+            pictureStore.refreshStats()
             bumpAudioStat()
         }
         .confirmationDialog(
@@ -239,6 +244,7 @@ struct StorageSettingsView: View {
             cachedRow(icon: "doc.text", title: "试卷", value: byteText(paperCache.cachedBytes), clear: .paper, disabled: paperCache.cachedBytes == 0)
             cachedRow(icon: "headphones", title: "整套听力", value: byteText(examAudioCache.cachedBytes), clear: .examAudio, disabled: examAudioCache.cachedBytes == 0)
             cachedRow(icon: "waveform.path.ecg", title: "逐题听力片段", value: byteText(clipCache.cachedBytes), clear: .clip, disabled: clipCache.cachedBytes == 0)
+            cachedRow(icon: "photo", title: "真题配图", value: byteText(pictureStore.cachedBytes), clear: .pictures, disabled: pictureStore.cachedBytes == 0)
         }
     }
 
@@ -286,6 +292,8 @@ struct StorageSettingsView: View {
             clipCache.clearAll()
         case .clipLevel(_, let examIDs):
             clipCache.remove(examIDs: examIDs)
+        case .pictures:
+            pictureStore.clearCache()
         }
     }
 
@@ -579,7 +587,7 @@ struct StorageSettingsView: View {
     static var totalCachedText: String {
         let total = AudioCache.shared.cachedBytes + ExampleAudioCache.shared.cachedBytes
             + ExamPaperCache.shared.cachedBytes + ExamAudioCache.shared.cachedBytes
-            + ExamClipCache.shared.cachedBytes
+            + ExamClipCache.shared.cachedBytes + ExamPictureStore.shared.cachedBytes
         if total <= 0 { return "暂无离线资源" }
         let mb = Double(total) / 1_048_576
         if mb >= 1024 {
