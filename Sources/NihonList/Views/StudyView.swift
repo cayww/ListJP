@@ -107,7 +107,7 @@ struct StudyView: View {
         ) {
             if let t = task {
                 Button("查看词单\(t.listNumber)已掌握") { knownTarget = KnownListTarget(id: t.listIndex) }
-                Button("锁屏听本组词单") { startListening() }
+                Button("锁屏听词单") { startListening() }
                 Button("清空当前词单的「不会程度」", role: .destructive) {
                     store.clearHardness(listIndex: t.listIndex)
                     store.toast = "已清空词单\(t.listNumber)的「不会程度」记录"
@@ -327,7 +327,7 @@ struct StudyView: View {
         Button {
             startListening()
         } label: {
-            Label("锁屏听本组词单", systemImage: "headphones")
+            Label("锁屏听词单", systemImage: "headphones")
         }
         Button {
             showSpelling = true
@@ -577,7 +577,7 @@ struct StudyView: View {
                     Button { showWordbook = true } label: { Label("生词本", systemImage: "character.book.closed") }
                     Button { showNotes = true } label: { Label("笔记本", systemImage: "note.text") }
                     Button { showDictation = true } label: { Label("听写模式", systemImage: "ear") }
-                    Button { startListening() } label: { Label("锁屏听本组词单", systemImage: "headphones") }
+                    Button { startListening() } label: { Label("锁屏听词单", systemImage: "headphones") }
                     Button { showSpelling = true } label: { Label("拼词模式", systemImage: "square.grid.3x3") }
                     Button { showQuiz = true } label: { Label("强化测试", systemImage: "checkmark.circle") }
                     Button { showPlanCenter = true } label: { Label("学习计划", systemImage: "list.bullet.rectangle") }

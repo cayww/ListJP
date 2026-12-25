@@ -119,7 +119,7 @@ final class ListeningQueueService: ObservableObject, NowPlayingControllable {
         currentWord = word
         publishNowPlaying()
 
-        SpeechService.shared.speak(word: word, rate: rate) { [weak self] in
+        SpeechService.shared.speak(word: word, rate: rate, background: true) { [weak self] in
             DispatchQueue.main.async {
                 guard let self, gen == self.generation, self.isActive, self.isPlaying else { return }
                 self.speakMeaning(for: word, generation: gen)
@@ -134,7 +134,7 @@ final class ListeningQueueService: ObservableObject, NowPlayingControllable {
             return
         }
         let meaningRate = Float(min(max(rate + 0.05, 0.36), 0.62))
-        SpeechService.shared.speak(meaning, language: "zh-CN", rate: meaningRate) { [weak self] in
+        SpeechService.shared.speak(meaning, language: "zh-CN", rate: meaningRate, background: true) { [weak self] in
             DispatchQueue.main.async {
                 guard let self, gen == self.generation, self.isActive, self.isPlaying else { return }
                 self.advance(generation: gen)
@@ -167,7 +167,7 @@ final class ListeningQueueService: ObservableObject, NowPlayingControllable {
         let info: [String: Any] = [
             MPMediaItemPropertyTitle: display,
             MPMediaItemPropertyArtist: subtitle.isEmpty ? playlistTitle : subtitle,
-            MPMediaItemPropertyAlbumTitle: "NihonList · 锁屏听词单",
+            MPMediaItemPropertyAlbumTitle: playlistTitle.isEmpty ? "听词单" : "NihonList · \(playlistTitle)",
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyPlaybackQueueIndex: index,
             MPNowPlayingInfoPropertyPlaybackQueueCount: total,

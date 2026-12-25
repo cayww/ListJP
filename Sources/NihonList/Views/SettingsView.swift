@@ -50,7 +50,7 @@ struct SettingsView: View {
                             icon: "square.grid.2x2.fill",
                             color: .brandAccent,
                             title: "小组件与角标",
-                            detail: "今日计划 · 连续打卡"
+                            detail: "桌面查看今日进度"
                         )
                     }
                 }

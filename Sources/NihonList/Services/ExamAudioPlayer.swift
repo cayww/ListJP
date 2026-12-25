@@ -15,7 +15,7 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     private var player: AVAudioPlayer?
     private var timer: Timer?
     private var nowPlayingTitle = "真题听力"
-    private var nowPlayingSubtitle = "NihonList 锁屏精听"
+    private var nowPlayingSubtitle = "真题听力"
     private var lastNowPlayingUpdate: TimeInterval = 0
 
     var supportsSeek: Bool { true }
@@ -48,17 +48,16 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     private func configureNowPlayingMetadata(examID: String, clip: Bool) {
         let exam = ExamStore.shared.allExams.first { $0.examID == examID }
         let title = exam?.title ?? "真题听力"
-        nowPlayingTitle = clip ? "\(title) · 逐题精听" : "\(title) · 听力"
+        nowPlayingTitle = clip ? "\(title) · 逐题" : title
         if let tag = exam?.tag, !tag.isEmpty {
-            nowPlayingSubtitle = "JLPT \(tag) · NihonList 锁屏精听"
+            nowPlayingSubtitle = "JLPT \(tag) · 真题听力"
         } else {
-            nowPlayingSubtitle = "NihonList 锁屏精听"
+            nowPlayingSubtitle = "真题听力"
         }
     }
 
     private func loadResolved(id: String, url: URL) {
         stop()
-        configureSpeechAudioSession()
         guard let p = try? AVAudioPlayer(contentsOf: url) else { return }
         p.enableRate = true
         p.rate = rate
@@ -84,13 +83,14 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         if player.currentTime >= player.duration - 0.05 {
             player.currentTime = 0
         }
-        configureSpeechAudioSession()
         player.rate = rate
+        NowPlayingCenter.shared.activate(self)
         if player.play() {
             isPlaying = true
             startTimer()
-            NowPlayingCenter.shared.activate(self)
             publishNowPlaying()
+        } else {
+            NowPlayingCenter.shared.deactivate(self)
         }
     }
 
@@ -143,7 +143,7 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         let info: [String: Any] = [
             MPMediaItemPropertyTitle: nowPlayingTitle,
             MPMediaItemPropertyArtist: nowPlayingSubtitle,
-            MPMediaItemPropertyAlbumTitle: "NihonList · JLPT 真题听力",
+            MPMediaItemPropertyAlbumTitle: "NihonList",
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0.0,

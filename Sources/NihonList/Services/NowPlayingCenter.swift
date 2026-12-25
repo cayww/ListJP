@@ -23,11 +23,14 @@ final class NowPlayingCenter {
     private weak var active: NowPlayingControllable?
     private var configured = false
 
+    var hasActivePlayback: Bool { active != nil }
+
     private init() {}
 
     func activate(_ controller: NowPlayingControllable) {
         configureIfNeeded()
         active = controller
+        configureContinuousAudioSession()
         let cc = MPRemoteCommandCenter.shared()
         cc.playCommand.isEnabled = true
         cc.pauseCommand.isEnabled = true
@@ -43,12 +46,17 @@ final class NowPlayingCenter {
         guard active === controller else { return }
         active = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
+        deactivateAudioSessionIfIdle()
     }
 
     func update(_ info: [String: Any]) {
         var payload = info
         payload[MPMediaItemPropertyArtwork] = Self.artwork
         MPNowPlayingInfoCenter.default().nowPlayingInfo = payload
+        if let active {
+            MPNowPlayingInfoCenter.default().playbackState = active.isPlaying ? .playing : .paused
+        }
     }
 
     private func configureIfNeeded() {

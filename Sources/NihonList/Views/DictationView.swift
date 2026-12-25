@@ -29,7 +29,6 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
 
     override init() {
         super.init()
-        configureSpeechAudioSession()
         synth.delegate = self
     }
 
@@ -74,6 +73,7 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
         synth.stopSpeaking(at: .immediate)
         isPlaying = false
         isPaused = false
+        deactivateAudioSessionIfIdle()
     }
 
     func pause() {
@@ -83,6 +83,7 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
         synth.stopSpeaking(at: .immediate)
         isPlaying = false
         isPaused = true
+        deactivateAudioSessionIfIdle()
     }
 
     func resume() {
@@ -194,6 +195,7 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
         let u = AVSpeechUtterance(string: meaningText)
         u.voice = AVSpeechSynthesisVoice(language: "zh-CN")
         u.rate = min(0.8, speechRate + 0.05)
+        configureShortSpeechAudioSession(tts: true)
         synth.speak(u)
     }
 
@@ -241,6 +243,7 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
 
     /// Only Chinese meaning utterances still go through this local synthesizer.
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        deactivateAudioSessionIfIdle()
         let gen = generation
         if speakingMeaning {
             speakingMeaning = false
@@ -255,6 +258,7 @@ struct DictationView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
 
     let words: [VocabWord]
     let title: String
@@ -340,6 +344,9 @@ struct DictationView: View {
         .sheet(isPresented: $showPlaylist) { playlistSheet }
         .onAppear { setupIfNeeded() }
         .onDisappear { controller.stop() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { controller.pause() }
+        }
     }
 
     private var topBar: some View {

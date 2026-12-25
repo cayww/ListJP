@@ -4,15 +4,37 @@ import AVFoundation
 import UIKit
 #endif
 
-/// Route TTS through the media volume and ignore the hardware ringer/silent switch.
-/// By default AVSpeechSynthesizer follows the ringer volume and is silenced by the mute switch.
-func configureSpeechAudioSession() {
+/// 单次发音：走媒体音量并压低其他音频；只在前台播放，结束后立即释放会话，
+/// 因此不会留下 Now Playing / 灵动岛入口。
+func configureShortSpeechAudioSession(tts: Bool = false) {
     let session = AVAudioSession.sharedInstance()
     do {
-        try session.setCategory(.playback, mode: .default, options: [])
+        try session.setCategory(.playback, mode: tts ? .voicePrompt : .default, options: [.duckOthers])
         try session.setActive(true)
     } catch {
-        print("AVAudioSession setup failed: \(error)")
+        print("AVAudioSession short speech setup failed: \(error)")
+    }
+}
+
+/// 连续后台播放（锁屏听词单 / 真题听力）：由 NowPlayingCenter 统一激活。
+func configureContinuousAudioSession() {
+    let session = AVAudioSession.sharedInstance()
+    do {
+        try session.setCategory(.playback, mode: .spokenAudio, options: [])
+        try session.setActive(true)
+    } catch {
+        print("AVAudioSession continuous playback setup failed: \(error)")
+    }
+}
+
+/// 仅当没有连续后台播放占用会话时才关闭音频会话，让被压低的音乐恢复。
+func deactivateAudioSessionIfIdle() {
+    guard !NowPlayingCenter.shared.hasActivePlayback else { return }
+    let session = AVAudioSession.sharedInstance()
+    do {
+        try session.setActive(false, options: .notifyOthersOnDeactivation)
+    } catch {
+        print("AVAudioSession deactivation failed: \(error)")
     }
 }
 
@@ -28,8 +50,15 @@ final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelega
 
     override private init() {
         super.init()
-        configureSpeechAudioSession()
         synthesizer.delegate = self
+        #if canImport(UIKit)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        #endif
     }
 
     var isSpeaking: Bool { synthesizer.isSpeaking || (audioPlayer?.isPlaying ?? false) }
@@ -39,10 +68,16 @@ final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         AVSpeechSynthesisVoice(language: "ja-JP") != nil
     }
 
-    /// 优先播放词库对应的已下载发音，缺失时回退系统日语 TTS。
-    func speak(word: VocabWord, rate: Double = 0.45, completion: (() -> Void)? = nil) {
+    /// 普通单次发音只在 App 内播放；离开 App 就停掉，避免短音频出现在灵动岛。
+    @objc private func handleDidEnterBackground() {
+        guard !NowPlayingCenter.shared.hasActivePlayback else { return }
         stop()
-        configureSpeechAudioSession()
+    }
+
+    /// 优先播放词库对应的已下载发音，缺失时回退系统日语 TTS。
+    /// `background` 仅在连续听词单队列里传 true，沿用 NowPlayingCenter 的后台会话。
+    func speak(word: VocabWord, rate: Double = 0.45, background: Bool = false, completion: (() -> Void)? = nil) {
+        stop()
         requestGeneration += 1
         let gen = requestGeneration
         let library = VocabStore.shared.library(for: word.id) ?? VocabStore.shared.library
@@ -52,10 +87,17 @@ final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelega
                 self.audioPlayer = player
                 player.delegate = self
                 self.finishHandler = completion
+                if background {
+                    configureContinuousAudioSession()
+                } else {
+                    configureShortSpeechAudioSession()
+                }
                 if player.play() { return }
                 self.audioPlayer = nil
+                self.finishHandler = nil
+                deactivateAudioSessionIfIdle()
             }
-            self.speak(word.k, language: "ja-JP", rate: Float(rate), completion: completion)
+            self.speak(word.k, language: "ja-JP", rate: Float(rate), background: background, completion: completion)
         }
     }
 
@@ -63,15 +105,16 @@ final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelega
     @discardableResult
     func speakKana(clip: String, text: String, rate: Float = 0.45) -> Bool {
         stop()
-        configureSpeechAudioSession()
         requestGeneration += 1
         if let url = Bundle.module.url(forResource: "kana-\(clip)", withExtension: "mp3"),
            let player = try? AVAudioPlayer(contentsOf: url) {
             audioPlayer = player
             player.delegate = self
             finishHandler = nil
+            configureShortSpeechAudioSession()
             if player.play() { return true }
             audioPlayer = nil
+            deactivateAudioSessionIfIdle()
         }
         speak(text, language: "ja-JP", rate: rate)
         return false
@@ -85,7 +128,6 @@ final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         completion: (() -> Void)? = nil
     ) {
         stop()
-        configureSpeechAudioSession()
         requestGeneration += 1
         let gen = requestGeneration
         ExampleAudioCache.shared.requestAudio(for: rawText) { [weak self] url in
@@ -94,8 +136,11 @@ final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelega
                 self.audioPlayer = player
                 player.delegate = self
                 self.finishHandler = completion
+                configureShortSpeechAudioSession()
                 if player.play() { return }
                 self.audioPlayer = nil
+                self.finishHandler = nil
+                deactivateAudioSessionIfIdle()
             }
             guard let speech = fallbackSpeech else {
                 completion?()
@@ -105,9 +150,14 @@ final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         }
     }
 
-    func speak(_ text: String, language: String = "ja-JP", rate: Float = 0.45, completion: (() -> Void)? = nil) {
+    func speak(
+        _ text: String,
+        language: String = "ja-JP",
+        rate: Float = 0.45,
+        background: Bool = false,
+        completion: (() -> Void)? = nil
+    ) {
         stop()
-        configureSpeechAudioSession()
         finishHandler = completion
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // 系统没有对应语言的 TTS 语音时不发音，避免回退成其他语言的声音。
@@ -120,27 +170,39 @@ final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         utterance.voice = voice
         utterance.rate = max(0.1, min(0.8, rate))
         utterance.pitchMultiplier = 1.0
+        if background {
+            configureContinuousAudioSession()
+        } else {
+            configureShortSpeechAudioSession(tts: true)
+        }
         synthesizer.speak(utterance)
     }
 
     func stop() {
         requestGeneration += 1
         finishHandler = nil
+        audioPlayer?.delegate = nil
         audioPlayer?.stop()
         audioPlayer = nil
         synthesizer.stopSpeaking(at: .immediate)
+        deactivateAudioSessionIfIdle()
+    }
+
+    private func finishPlayback() -> (() -> Void)? {
+        let handler = finishHandler
+        finishHandler = nil
+        // 先释放短语音会话，再交给调用方决定是否继续下一段。
+        deactivateAudioSessionIfIdle()
+        return handler
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let handler = finishHandler
-        finishHandler = nil
-        handler?()
+        finishPlayback()?()
     }
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        let handler = finishHandler
-        finishHandler = nil
-        handler?()
+        audioPlayer = nil
+        finishPlayback()?()
     }
 }
 

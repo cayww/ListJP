@@ -15,7 +15,7 @@ struct NihonListStampWidget: Widget {
             NihonListWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("NihonList 朱印")
-        .description("今日计划、连续打卡与近 7 天朱印，一眼知道今天还差多少。")
+        .description("今日学习进度与近 7 天打卡")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
         .contentMarginsDisabled()
     }
@@ -174,23 +174,19 @@ struct NihonListWidgetEntryView: View {
     }
 
     private func headline(_ state: WidgetDisplayState) -> String {
-        if state.isStale { return "打开 App 同步" }
-        if state.checkedInToday { return "今日已打卡" }
+        if state.isStale { return "待同步" }
+        if state.checkedInToday { return "已打卡" }
         if state.hasTasks { return "还剩 \(state.remaining) 组" }
-        if let notice = state.deferredNotice { return "明天开始" }
-        return "今日休整"
+        if state.deferredNotice != nil { return "明天开始" }
+        return "今日无任务"
     }
 
-    private func subline(_ state: WidgetDisplayState) -> String {
-        if state.isStale { return "同步今日学习计划" }
-        if state.checkedInToday {
-            return state.streak > 0 ? "连续 \(state.streak) 天" : "今天已留下朱印"
+    private func subline(_ state: WidgetDisplayState) -> String? {
+        if state.isStale { return "打开 App" }
+        if state.checkedInToday || state.hasTasks {
+            return state.streak > 0 ? "连续 \(state.streak) 天" : nil
         }
-        if state.hasTasks {
-            return state.streak > 0 ? "连续 \(state.streak) 天" : "完成今日任务盖朱印"
-        }
-        if let notice = state.deferredNotice { return notice }
-        return "没有需要新学或复习的内容"
+        return nil
     }
 
     private func sealText(_ state: WidgetDisplayState) -> String {
@@ -205,6 +201,16 @@ struct NihonListWidgetEntryView: View {
         return "\(comps.month ?? 1).\(comps.day ?? 1)"
     }
 
+    private func statusLabel(_ state: WidgetDisplayState) -> String {
+        if state.isStale { return "待同步，打开 App" }
+        if state.checkedInToday {
+            return state.streak > 0 ? "今日已打卡，连续 \(state.streak) 天" : "今日已打卡"
+        }
+        if state.hasTasks { return "还剩 \(state.remaining) 组" }
+        if let notice = state.deferredNotice { return notice }
+        return "今日无任务"
+    }
+
     // MARK: Small
 
     private func smallView(_ state: WidgetDisplayState) -> some View {
@@ -215,30 +221,34 @@ struct NihonListWidgetEntryView: View {
                     .foregroundColor(.stampInk)
                 Spacer(minLength: 4)
                 Text(dateText(entry.date))
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .monospacedDigit()
-                    .foregroundColor(.stampInk.opacity(0.55))
+                    .foregroundColor(.stampMuted)
             }
-            Spacer(minLength: 4)
-            HStack(spacing: 9) {
-                SealBadge(text: sealText(state), filled: state.checkedInToday, size: 54)
+            Spacer(minLength: 8)
+            HStack(spacing: 10) {
+                SealBadge(text: sealText(state), filled: state.checkedInToday, size: 52)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(headline(state))
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 16, weight: .bold))
                         .foregroundColor(.stampInk)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                    Text(subline(state))
-                        .font(.system(size: 10))
-                        .foregroundColor(.stampInk.opacity(0.62))
-                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                    if let subline = subline(state) {
+                        Text(subline)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.stampMuted)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
             }
-            Spacer(minLength: 4)
-            WeekStampRow(marks: state.marks, stampSize: 13, showWeekday: false)
+            Spacer(minLength: 8)
+            if !state.isStale {
+                WeekStampRow(marks: state.marks, stampSize: 16)
+            }
         }
-        .padding(13)
+        .padding(14)
         .widgetURL(URL(string: "nihonlist://today"))
     }
 
@@ -253,27 +263,32 @@ struct NihonListWidgetEntryView: View {
                         .foregroundColor(.stampInk)
                     Spacer(minLength: 0)
                     Text(dateText(entry.date))
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .monospacedDigit()
-                        .foregroundColor(.stampInk.opacity(0.55))
+                        .foregroundColor(.stampMuted)
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: 8)
                 HStack(spacing: 10) {
-                    SealBadge(text: sealText(state), filled: state.checkedInToday, size: 58)
-                    VStack(alignment: .leading, spacing: 3) {
+                    SealBadge(text: sealText(state), filled: state.checkedInToday, size: 56)
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(headline(state))
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: 16, weight: .bold))
                             .foregroundColor(.stampInk)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
-                        Text(subline(state))
-                            .font(.system(size: 10))
-                            .foregroundColor(.stampInk.opacity(0.62))
-                            .lineLimit(2)
+                        if let subline = subline(state) {
+                            Text(subline)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.stampMuted)
+                                .lineLimit(1)
+                        }
                     }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 6)
-                WeekStampRow(marks: state.marks, stampSize: 16, showWeekday: true)
+                Spacer(minLength: 8)
+                if !state.isStale {
+                    WeekStampRow(marks: state.marks, stampSize: 16)
+                }
             }
             .frame(width: 132, alignment: .leading)
 
@@ -298,8 +313,8 @@ struct NihonListWidgetEntryView: View {
                     }
                     if let notice = state.deferredNotice {
                         Label(notice, systemImage: "calendar.badge.clock")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.stampInk.opacity(0.62))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.stampMuted)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -314,18 +329,14 @@ struct NihonListWidgetEntryView: View {
     }
 
     private var stalePanel: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Spacer(minLength: 0)
             Image(systemName: "arrow.clockwise.circle")
-                .font(.system(size: 22, weight: .medium))
+                .font(.system(size: 24, weight: .medium))
                 .foregroundColor(.stampVermilion)
-            Text("打开 NihonList")
-                .font(.system(size: 14, weight: .bold))
+            Text("点按同步")
+                .font(.system(size: 16, weight: .bold))
                 .foregroundColor(.stampInk)
-            Text("同步今天的单词与语法计划，小组件会自动更新。")
-                .font(.system(size: 11))
-                .foregroundColor(.stampInk.opacity(0.62))
-                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
     }
@@ -338,34 +349,29 @@ struct NihonListWidgetEntryView: View {
                     .font(.system(size: 22))
                     .foregroundColor(.stampVermilion)
                 Text("今日计划已完成")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.stampInk)
                 if let notice = state.deferredNotice {
                     Text(notice)
-                        .font(.system(size: 11))
-                        .foregroundColor(.stampInk.opacity(0.62))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.stampMuted)
+                        .lineLimit(1)
                 }
             } else if let notice = state.deferredNotice {
                 Image(systemName: "moon.stars")
                     .font(.system(size: 22))
                     .foregroundColor(.stampVermilion)
                 Text(notice)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.stampInk)
-                Text("今天先好好休息，明天按新计划开始。")
-                    .font(.system(size: 11))
-                    .foregroundColor(.stampInk.opacity(0.62))
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2)
             } else {
                 Image(systemName: "book.closed")
                     .font(.system(size: 22))
                     .foregroundColor(.stampVermilion)
-                Text("今日没有学习任务")
-                    .font(.system(size: 14, weight: .bold))
+                Text("今日无任务")
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.stampInk)
-                Text("点一下回到首页看看计划。")
-                    .font(.system(size: 11))
-                    .foregroundColor(.stampInk.opacity(0.62))
             }
             Spacer(minLength: 0)
         }
@@ -391,12 +397,9 @@ struct NihonListWidgetEntryView: View {
                 Text("済")
                     .font(.system(size: 21, weight: .bold, design: .serif))
             } else if state.hasTasks {
-                VStack(spacing: -2) {
-                    Text("\(state.remaining)")
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                    Text("组")
-                        .font(.system(size: 8, weight: .semibold))
-                }
+                Text("\(state.remaining)")
+                    .font(.system(size: 21, weight: .bold, design: .rounded))
+                    .monospacedDigit()
             } else {
                 Text("休")
                     .font(.system(size: 20, weight: .bold, design: .serif))
@@ -404,22 +407,24 @@ struct NihonListWidgetEntryView: View {
         }
         .padding(3)
         .widgetURL(URL(string: "nihonlist://today"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(statusLabel(state))
     }
 
     private func rectangularView(_ state: WidgetDisplayState) -> some View {
         HStack(spacing: 8) {
             SealBadge(text: sealText(state), filled: state.checkedInToday, size: 32)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("NihonList · 今日学習")
-                    .font(.system(size: 11, weight: .bold))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(rectangularTitle(state))
+                    .font(.system(size: 14, weight: .bold))
                     .lineLimit(1)
-                Text(rectangularDetail(state))
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-                Text(rectangularFooter(state))
-                    .font(.system(size: 10))
-                    .opacity(0.65)
-                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if let detail = rectangularDetail(state) {
+                    Text(detail)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -428,24 +433,24 @@ struct NihonListWidgetEntryView: View {
         .widgetURL(URL(string: "nihonlist://today"))
     }
 
-    private func rectangularDetail(_ state: WidgetDisplayState) -> String {
-        if state.isStale { return "打开 App 同步今日计划" }
+    private func rectangularTitle(_ state: WidgetDisplayState) -> String {
+        if state.isStale { return "待同步" }
+        if state.checkedInToday { return "已打卡" }
+        if state.hasTasks { return "还剩 \(state.remaining) 组" }
+        if let notice = state.deferredNotice { return notice }
+        return "今日无任务"
+    }
+
+    private func rectangularDetail(_ state: WidgetDisplayState) -> String? {
+        if state.isStale { return "打开 App" }
         if state.hasTasks {
             var parts: [String] = []
             if let word = state.word { parts.append("单词 \(word.doneTasks)/\(word.totalTasks)") }
             if let grammar = state.grammar { parts.append("语法 \(grammar.doneTasks)/\(grammar.totalTasks)") }
-            return parts.joined(separator: " · ")
+            if !parts.isEmpty { return parts.joined(separator: " · ") }
         }
-        if state.checkedInToday { return "今日计划已完成" }
-        return state.deferredNotice ?? "今日没有学习任务"
-    }
-
-    private func rectangularFooter(_ state: WidgetDisplayState) -> String {
-        if state.checkedInToday {
-            return state.streak > 0 ? "今日已打卡 · 连续 \(state.streak) 天" : "今日已打卡"
-        }
-        if state.hasTasks { return "还剩 \(state.remaining) 组" }
-        return "点按打开 NihonList"
+        if state.checkedInToday, state.streak > 0 { return "连续 \(state.streak) 天" }
+        return nil
     }
 }
 
@@ -474,47 +479,45 @@ private struct SealBadge: View {
                     .stroke(Color.stampVermilion.opacity(0.45), lineWidth: 0.7)
                     .padding(size * 0.09)
             )
+            .accessibilityHidden(true)
     }
 }
 
 private struct ModuleWidgetRow: View {
     let module: WidgetModuleSnapshot
 
+    private var accessibilityText: String {
+        if module.isDone { return "\(module.title)，已完成" }
+        return "\(module.title)，已完成 \(module.doneTasks) 组，共 \(module.totalTasks) 组"
+    }
+
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             ZStack {
                 Circle()
                     .fill(module.isDone ? Color.stampVermilion : Color.stampVermilion.opacity(0.12))
-                    .frame(width: 24, height: 24)
+                    .frame(width: 28, height: 28)
                 if module.isDone {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 10, weight: .heavy))
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundColor(.white)
                 } else {
-                    Text("\(module.doneTasks)")
-                        .font(.system(size: 10, weight: .bold))
+                    Text(String(module.title.prefix(1)))
+                        .font(.system(size: 12, weight: .bold, design: .serif))
                         .foregroundColor(.stampVermilion)
                 }
             }
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(module.title)
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.stampInk)
-                    Spacer(minLength: 2)
-                    Text(module.isDone ? "已完成" : "\(module.doneTasks)/\(module.totalTasks)")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundColor(module.isDone ? .stampDoneGreen : .stampInk.opacity(0.55))
-                }
-                Text(module.detail)
-                    .font(.system(size: 10))
-                    .foregroundColor(.stampInk.opacity(0.62))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
+            Text(module.title)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.stampInk)
+            Spacer(minLength: 4)
+            Text(module.isDone ? "完成" : "\(module.doneTasks)/\(module.totalTasks)")
+                .font(.system(size: 12, weight: .semibold))
+                .monospacedDigit()
+                .foregroundColor(module.isDone ? .stampDoneGreen : .stampMuted)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .fill(Color.white.opacity(0.55))
@@ -523,47 +526,47 @@ private struct ModuleWidgetRow: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .stroke(Color.stampInk.opacity(0.07), lineWidth: 0.6)
         )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
     }
 }
 
 private struct WeekStampRow: View {
     let marks: [WidgetDayMark]
     let stampSize: CGFloat
-    let showWeekday: Bool
+
+    private var checkedCount: Int {
+        marks.filter { $0.checked }.count
+    }
 
     var body: some View {
-        HStack(spacing: showWeekday ? 3 : 2) {
+        HStack(spacing: 2) {
             ForEach(marks) { mark in
-                VStack(spacing: 2) {
-                    if showWeekday {
-                        Text(mark.weekday)
-                            .font(.system(size: 7, weight: .medium))
-                            .foregroundColor(mark.isToday ? .stampVermilion : .stampInk.opacity(0.45))
-                    }
-                    ZStack {
-                        RoundedRectangle(cornerRadius: stampSize * 0.24, style: .continuous)
-                            .fill(mark.checked ? Color.stampVermilion : Color.clear)
-                            .frame(width: stampSize, height: stampSize)
-                        RoundedRectangle(cornerRadius: stampSize * 0.24, style: .continuous)
-                            .stroke(
-                                mark.checked ? Color.clear : Color.stampInk.opacity(mark.isToday ? 0.42 : 0.16),
-                                lineWidth: mark.isToday ? 1 : 0.7
-                            )
-                            .frame(width: stampSize, height: stampSize)
-                        if mark.checked {
-                            Text("済")
-                                .font(.system(size: stampSize * 0.62, weight: .bold, design: .serif))
-                                .foregroundColor(.white)
-                        } else if mark.isToday {
-                            Text("\(mark.day)")
-                                .font(.system(size: stampSize * 0.5, weight: .bold))
-                                .foregroundColor(.stampVermilion)
-                        }
+                ZStack {
+                    RoundedRectangle(cornerRadius: stampSize * 0.24, style: .continuous)
+                        .fill(mark.checked ? Color.stampVermilion : Color.clear)
+                        .frame(width: stampSize, height: stampSize)
+                    RoundedRectangle(cornerRadius: stampSize * 0.24, style: .continuous)
+                        .stroke(
+                            mark.checked ? Color.clear : Color.stampInk.opacity(mark.isToday ? 0.42 : 0.16),
+                            lineWidth: mark.isToday ? 1 : 0.7
+                        )
+                        .frame(width: stampSize, height: stampSize)
+                    if mark.checked {
+                        Text("済")
+                            .font(.system(size: max(11, stampSize * 0.68), weight: .bold, design: .serif))
+                            .foregroundColor(.white)
+                    } else if mark.isToday {
+                        Text("今")
+                            .font(.system(size: max(11, stampSize * 0.68), weight: .bold))
+                            .foregroundColor(.stampVermilion)
                     }
                 }
                 .frame(maxWidth: .infinity)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("近 7 天已打卡 \(checkedCount) 天")
     }
 }
 
@@ -597,6 +600,8 @@ private extension Color {
     static let stampVermilion = Color(red: 0.698, green: 0.227, blue: 0.153)
     static let stampDoneGreen = Color(red: 0.184, green: 0.490, blue: 0.310)
     static let stampInk = Color(red: 0.255, green: 0.215, blue: 0.175)
+    /// 次级文字：纸色上 6.15:1、深纸色上 5.37:1，满足小字 4.5:1。
+    static let stampMuted = Color(red: 0.40, green: 0.35, blue: 0.29)
     static let stampPaper = Color(red: 0.973, green: 0.955, blue: 0.918)
     static let stampPaperDeep = Color(red: 0.929, green: 0.894, blue: 0.835)
 }
