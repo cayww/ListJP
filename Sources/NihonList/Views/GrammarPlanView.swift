@@ -99,14 +99,12 @@ struct GrammarPlanStudyView: View {
             } else {
                 VStack(spacing: 0) {
                     topBar
+                    taskChipsRow
                     planList
                 }
             }
         }
         .background(AppBackground())
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if horizontalSizeClass != .regular { bottomBar }
-        }
         .sheet(item: $libraryTarget) { target in
             GrammarLibraryView(startSearch: target.startSearch, masteredOnly: target.masteredOnly)
                 .presentationDragIndicator(.visible)
@@ -171,10 +169,7 @@ struct GrammarPlanStudyView: View {
             Spacer(minLength: 0)
 
             LiquidGlassGroup(spacing: 8) {
-                HStack(spacing: 8) {
-                    quizGlassButton
-                    moreGlassMenu
-                }
+                moreGlassMenu
             }
         }
         .padding(.horizontal, 16)
@@ -219,22 +214,6 @@ struct GrammarPlanStudyView: View {
                 .liquidGlassCircle()
         }
         .accessibilityLabel("筛选当前语法")
-    }
-
-    /// 强化测试从「更多」移出，做成工具栏玻璃按钮。
-    private var quizGlassButton: some View {
-        Button {
-            showQuiz = true
-        } label: {
-            Image(systemName: "checkmark.circle")
-                .font(.system(size: 17, weight: .medium))
-                .foregroundColor(.primary)
-                .frame(width: StudyTopBarMetrics.glassButtonSize, height: StudyTopBarMetrics.glassButtonSize)
-                .contentShape(Circle())
-                .liquidGlassCircle()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("强化测试")
     }
 
     /// 天数切换：左右箭头 + 「第 N 天」放进同一个玻璃胶囊，居中显示。
@@ -553,11 +532,22 @@ struct GrammarPlanStudyView: View {
     @ViewBuilder
     private var moreMenuContent: some View {
         displayModeMenu
+        sortMenu
+        Button {
+            showPlan = true
+        } label: {
+            Label("复习计划", systemImage: "calendar")
+        }
         Divider()
         Button {
             showSpelling = true
         } label: {
             Label("拼句模式", systemImage: "square.grid.3x3")
+        }
+        Button {
+            showQuiz = true
+        } label: {
+            Label("强化测试", systemImage: "checkmark.circle")
         }
         Divider()
         Button {
@@ -716,46 +706,17 @@ struct GrammarPlanStudyView: View {
         }
     }
 
-    // MARK: - Bottom bar
+    // MARK: - 任务切换 chips（标题下方一行胶囊，替代原底栏）
 
-    private var bottomBar: some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 12) {
-                sortMenu
-
-                Divider().frame(height: 22)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 22) {
-                        ForEach(tasks) { item in
-                            tabButton(item)
-                        }
-                    }
-                    .padding(.horizontal, 2)
+    private var taskChipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(tasks) { item in
+                    taskChip(item)
                 }
-                .frame(maxWidth: .infinity)
-
-                Divider().frame(height: 22)
-
-                Button {
-                    showPlan = true
-                } label: {
-                    Image(systemName: "calendar")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundColor(.primary)
-                        .frame(width: 32, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("语法复习计划")
             }
             .padding(.horizontal, 16)
-            .frame(height: 48)
-        }
-        .background {
-            Rectangle()
-                .fill(.bar)
-                .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
+            .padding(.bottom, 8)
         }
     }
 
@@ -808,7 +769,7 @@ struct GrammarPlanStudyView: View {
         }
     }
 
-    private func tabButton(_ item: GrammarTask) -> some View {
+    private func taskChip(_ item: GrammarTask) -> some View {
         let selected = task?.id == item.id
         return Button {
             store.selectGrammarTask(item)
@@ -816,22 +777,19 @@ struct GrammarPlanStudyView: View {
             HStack(spacing: 4) {
                 if item.done {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                 }
                 Text(item.displayName)
-                    .font(.system(size: 16, weight: selected ? .semibold : .regular))
+                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
             }
-            .foregroundColor(item.done ? .doneGreen : (selected ? .brandAccent : .secondary))
-            .frame(height: 44)
-            .overlay(alignment: .bottom) {
-                if selected {
-                    Capsule(style: .continuous)
-                        .fill(Color.brandAccent)
-                        .frame(height: 2)
-                        .padding(.horizontal, 4)
-                }
-            }
-            .contentShape(Rectangle())
+            .foregroundColor(item.done ? .doneGreen : (selected ? .brandAccent : .primary))
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(selected ? Color.brandAccent.opacity(0.14) : Color.card)
+            )
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
     }
