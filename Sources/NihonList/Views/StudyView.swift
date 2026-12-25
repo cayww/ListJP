@@ -152,7 +152,10 @@ struct StudyView: View {
             Spacer(minLength: 0)
 
             LiquidGlassGroup(spacing: 8) {
-                moreGlassMenu
+                HStack(spacing: 8) {
+                    planGlassButton
+                    moreGlassMenu
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -239,6 +242,22 @@ struct StudyView: View {
         .liquidGlassCapsule()
     }
 
+    /// 复习计划从「更多」移到工具栏，和左侧两个按钮对称，让天数胶囊保持居中。
+    private var planGlassButton: some View {
+        Button {
+            showPlan = true
+        } label: {
+            Image(systemName: "calendar")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(.primary)
+                .frame(width: StudyTopBarMetrics.glassButtonSize, height: StudyTopBarMetrics.glassButtonSize)
+                .contentShape(Circle())
+                .liquidGlassCircle()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("复习计划")
+    }
+
     private var moreGlassMenu: some View {
         Menu {
             dayMenuContent
@@ -257,11 +276,6 @@ struct StudyView: View {
     private var dayMenuContent: some View {
         displayModeMenu
         sortMenu
-        Button {
-            showPlan = true
-        } label: {
-            Label("复习计划", systemImage: "calendar")
-        }
         Divider()
         Button {
             showDictation = true
