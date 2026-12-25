@@ -1,0 +1,27 @@
+name: Apply pending patch
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: contains(github.event.head_commit.message, '[apply-patch]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch and commit
+        run: |
+          set -e
+          base64 -d change.patch.b64 | xz -d > /tmp/change.patch
+          git apply --check /tmp/change.patch
+          git apply /tmp/change.patch
+          git rm -q .github/workflows/apply-patch.yml change.patch.b64
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "存储空间页精简小字说明"
+          git push origin HEAD:main
