@@ -26,12 +26,20 @@
 - 文件命名：`<note_id>.mp3`，与 `vocab.json` 中的 `id` 对应。
 - 使用限制：仅限个人学习、非商业用途；版权归原作者及录音权利人所有。
 
-## 4. 参考与致谢
+## 4. 五十音真人发音音频（Kana Sounds）
+
+- 来源：Kana Sounds 数据集 <https://huggingface.co/datasets/arsalan-anwari/kana-sounds>（整理者 Arsalan Anwari，即 Kana Trainer 作者 <https://github.com/arsalan-anwari/kana-trainer>），录音出自 FUN Japanese Learning 片假名课程 <https://funjapaneselearning.com>。
+- 许可：Creative Commons Attribution 4.0 International（CC BY 4.0）
+  <https://creativecommons.org/licenses/by/4.0/>
+- 本仓库中的位置：`Sources/NihonList/Resources/kana-*.mp3`（五十音表用 104 条：清音 46、浊音 20、半浊音 5、拗音 33）与 `Sources/NihonList/Resources/kana-tokushon-*.mp3`（片假名外来音 43 条）。
+- 修改说明：仅重命名文件（与 App 的罗马音拼写对应；ぢ / づ 与 しゃ / ちゃ / じゃ 行沿用原录音文件名 di / du / sya / cya / zya），音频内容未改动；使用时不作音高与响度调整。App 在五十音表页署名「真人发音：FUN Japanese Learning（CC BY 4.0）」。
+
+## 5. 参考与致谢
 
 - 学习流程与产品思路参考了 List背单词。
 - 本项目的界面、文案与代码为独立实现，与 List背单词及其他商业背单词应用无任何关联、合作或授权关系。
 - 列表式词单记忆与 1/2/4/7/15 天复习节奏属于通用的学习方法。
 
-## 5. 其他开源引用
+## 6. 其他开源引用
 
 - [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/)：`CODE_OF_CONDUCT.md` 采用的行为准则模板。

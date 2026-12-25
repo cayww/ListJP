@@ -126,10 +126,30 @@ struct KanaTableView: View {
         return out
     }
 
-    private func speak(_ text: String) {
+    /// 少数假名的录音文件名沿用原录音的训令式拼写（与界面显示的罗马音不同）。
+    private static let clipOverrides: [String: String] = [
+        "ぢ": "di", "づ": "du",
+        "しゃ": "sya", "しゅ": "syu", "しょ": "syo",
+        "ちゃ": "cya", "ちゅ": "cyu", "ちょ": "cyo",
+        "じゃ": "zya", "じゅ": "zyu", "じょ": "zyo",
+    ]
+
+    /// 假名 → 内置真人录音文件名（`kana-<clip>.mp3`）。
+    private static func clipKey(for hira: String) -> String? {
+        guard let roman = romaji[hira] else { return nil }
+        return clipOverrides[hira] ?? roman
+    }
+
+    private func speak(_ hira: String, display text: String) {
         guard !text.isEmpty else { return }
         activeKana = text
-        SpeechService.shared.speak(text, language: "ja-JP", rate: Float(store.settings.speechRate))
+        let rate = Float(store.settings.speechRate)
+        if let clip = Self.clipKey(for: hira) {
+            // 优先播随包附带的真人录音，缺失时由 speakKana 内部回退系统 TTS
+            SpeechService.shared.speakKana(clip: clip, text: text, rate: rate)
+        } else {
+            SpeechService.shared.speak(text, language: "ja-JP", rate: rate)
+        }
         ToolHaptic.tap()
     }
 
@@ -144,6 +164,10 @@ struct KanaTableView: View {
 
                     Text("点按任意假名朗读")
                         .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+
+                    Text("真人发音：FUN Japanese Learning（CC BY 4.0）")
+                        .font(.system(size: 11))
                         .foregroundColor(.secondary)
 
                     // 清音
@@ -232,7 +256,7 @@ struct KanaTableView: View {
                 let roman = Self.romaji[hira] ?? ""
                 let isActive = activeKana == text
                 Button {
-                    speak(text)
+                    speak(hira, display: text)
                 } label: {
                     VStack(spacing: 2) {
                         Text(text)

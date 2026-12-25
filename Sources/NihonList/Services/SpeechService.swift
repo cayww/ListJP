@@ -59,6 +59,24 @@ final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         }
     }
 
+    /// 优先播放随 App 附带的假名真人录音（`kana-<clip>.mp3`），缺失时回退系统日语 TTS。
+    @discardableResult
+    func speakKana(clip: String, text: String, rate: Float = 0.45) -> Bool {
+        stop()
+        configureSpeechAudioSession()
+        requestGeneration += 1
+        if let url = Bundle.module.url(forResource: "kana-\(clip)", withExtension: "mp3"),
+           let player = try? AVAudioPlayer(contentsOf: url) {
+            audioPlayer = player
+            player.delegate = self
+            finishHandler = nil
+            if player.play() { return true }
+            audioPlayer = nil
+        }
+        speak(text, language: "ja-JP", rate: rate)
+        return false
+    }
+
     /// 优先播放例句 / 句型的真实音频（按原始文本查表），未命中回退系统 TTS（使用清洗后的朗读文本）。
     func speakExample(
         rawText: String,
