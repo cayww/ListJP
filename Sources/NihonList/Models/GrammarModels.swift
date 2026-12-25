@@ -106,6 +106,8 @@ struct GrammarPlanProgress: Codable, Equatable {
     /// 可选字段：兼容已保存的旧语法计划。
     var sortMode: SortMode? = nil
     var shuffleSeed: UInt64? = nil
+    /// 可选：计划开始日期（yyyy-MM-dd）；晚于今天时表示计划延后到该日开始显示。
+    var startDate: String? = nil
 }
 
 struct GrammarTask: Identifiable, Hashable {

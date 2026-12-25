@@ -137,6 +137,7 @@ struct PlanConfigView: View {
     @State private var listCount = 15
     @State private var sequential = false
     @State private var reviewPreset: ReviewPreset = .standard
+    @State private var showCheckedInDialog = false
 
     var body: some View {
         Form {
@@ -194,14 +195,34 @@ struct PlanConfigView: View {
                 .background(.bar)
             }
         }
+        .confirmationDialog(
+            "今天已完成打卡",
+            isPresented: $showCheckedInDialog,
+            titleVisibility: .visible
+        ) {
+            Button("明天开始（推荐）") { startPlan(deferToTomorrow: true) }
+            Button("今天先学新计划") { startPlan(deferToTomorrow: false) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("今天的打卡记录会保留。新计划要从明天开始，还是今天就开始学？")
+        }
     }
 
     private func start() {
+        if store.hasCheckedInToday(for: source.subject) {
+            showCheckedInDialog = true
+        } else {
+            startPlan(deferToTomorrow: false)
+        }
+    }
+
+    private func startPlan(deferToTomorrow: Bool) {
         let ok = store.startPlan(
             from: source,
             totalLists: listCount,
             sequential: sequential,
-            reviewOffsets: reviewPreset.offsets
+            reviewOffsets: reviewPreset.offsets,
+            deferToTomorrow: deferToTomorrow
         )
         guard ok else { return }
         ToolHaptic.success()

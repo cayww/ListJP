@@ -8,22 +8,34 @@ let package = Package(
         .iOS(.v17),
     ],
     products: [
-        // An xtool project should contain exactly one library product,
-        // representing the main app.
+        // Main app library bundled by xtool / SweetPad.
         .library(
             name: "NihonList",
             targets: ["NihonList"]
         ),
+        // WidgetKit extension for the home screen and lock screen.
+        .library(
+            name: "NihonListWidget",
+            targets: ["NihonListWidget"]
+        ),
     ],
     targets: [
         .target(
+            name: "NihonListShared"
+        ),
+        .target(
             name: "NihonList",
+            dependencies: ["NihonListShared"],
             resources: [
                 .process("Resources"),
             ],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
             ]
+        ),
+        .target(
+            name: "NihonListWidget",
+            dependencies: ["NihonListShared"]
         ),
     ],
     swiftLanguageModes: [.v5]

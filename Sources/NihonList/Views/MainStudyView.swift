@@ -35,6 +35,15 @@ struct MainStudyView: View {
                     router.selection = .exam
                 }
             }
+            .onOpenURL { url in
+                guard url.scheme?.lowercased() == "nihonlist" else { return }
+                switch url.host?.lowercased() {
+                case "words": router.selection = .words
+                case "grammar": router.selection = .grammar
+                case "exam": router.selection = .exam
+                default: router.selection = .home
+                }
+            }
     }
 
     private var tabView: some View {

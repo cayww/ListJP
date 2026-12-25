@@ -163,6 +163,9 @@ struct ReminderSettingsSection: View {
             if !granted && s.reminderEnabled {
                 store.updateSettings { $0.reminderEnabled = false }
                 showDenied = true
+            } else if granted && s.reminderEnabled && s.widgetBadgeEnabledValue {
+                // 刚授予通知权限（含 badge），顺手把今日剩余任务角标显示出来。
+                store.syncAppBadge(requestPermission: false)
             }
         }
     }

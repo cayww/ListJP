@@ -312,10 +312,20 @@ struct HomeView: View {
                     .foregroundColor(.primary)
                 Spacer(minLength: 8)
                 if plan.hasTasks {
-                    Text("已完成 \(plan.completedTasks) / \(plan.totalTasks) 组")
-                        .font(.system(size: 13))
-                        .monospacedDigit()
-                        .foregroundColor(.secondary)
+                    HStack(spacing: 6) {
+                        if plan.todayCheckedIn && !plan.allDone {
+                            Text("今日已打卡")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.doneGreen)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Capsule(style: .continuous).fill(Color.doneGreen.opacity(0.12)))
+                        }
+                        Text("已完成 \(plan.completedTasks) / \(plan.totalTasks) 组")
+                            .font(.system(size: 13))
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                    }
                 }
             }
             if plan.hasTasks {
@@ -332,10 +342,44 @@ struct HomeView: View {
                         moduleRow(title: "语法", module: grammar, tab: .grammar)
                     }
                 }
+                if let notice = plan.deferredNotice {
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar.badge.clock")
+                        Text(notice)
+                    }
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                }
                 if isWide {
                     Spacer(minLength: 0)
                 }
                 callToAction(plan)
+            } else if let notice = plan.deferredNotice {
+                ProgressView(value: plan.todayCheckedIn ? 1 : 0)
+                    .tint(plan.todayCheckedIn ? .doneGreen : .brandAccent)
+                VStack(spacing: 8) {
+                    if plan.todayCheckedIn {
+                        CompletionStamp()
+                        Text("今日计划已完成")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(.doneGreen)
+                    } else {
+                        Image(systemName: "calendar.badge.clock")
+                            .font(.system(size: 24))
+                            .foregroundColor(.brandAccent)
+                        Text("今天暂无学习任务")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(.secondary)
+                    }
+                    Text(notice)
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+                if isWide {
+                    Spacer(minLength: 0)
+                }
             } else {
                 Text("今天没有需要新学或复习的内容")
                     .font(.system(size: 14))

@@ -107,6 +107,7 @@ struct StudyView: View {
         ) {
             if let t = task {
                 Button("查看词单\(t.listNumber)已掌握") { knownTarget = KnownListTarget(id: t.listIndex) }
+                Button("锁屏听本组词单") { startListening() }
                 Button("清空当前词单的「不会程度」", role: .destructive) {
                     store.clearHardness(listIndex: t.listIndex)
                     store.toast = "已清空词单\(t.listNumber)的「不会程度」记录"
@@ -322,6 +323,11 @@ struct StudyView: View {
             showDictation = true
         } label: {
             Label("听写模式", systemImage: "ear")
+        }
+        Button {
+            startListening()
+        } label: {
+            Label("锁屏听本组词单", systemImage: "headphones")
         }
         Button {
             showSpelling = true
@@ -571,6 +577,7 @@ struct StudyView: View {
                     Button { showWordbook = true } label: { Label("生词本", systemImage: "character.book.closed") }
                     Button { showNotes = true } label: { Label("笔记本", systemImage: "note.text") }
                     Button { showDictation = true } label: { Label("听写模式", systemImage: "ear") }
+                    Button { startListening() } label: { Label("锁屏听本组词单", systemImage: "headphones") }
                     Button { showSpelling = true } label: { Label("拼词模式", systemImage: "square.grid.3x3") }
                     Button { showQuiz = true } label: { Label("强化测试", systemImage: "checkmark.circle") }
                     Button { showPlanCenter = true } label: { Label("学习计划", systemImage: "list.bullet.rectangle") }
@@ -624,7 +631,29 @@ struct StudyView: View {
     private func wordList(showsSectionHeader: Bool) -> some View {
         List {
             Section {
-                if words.isEmpty {
+                if store.isPlanDeferred(startDate: store.plan?.startDate) {
+                    VStack(spacing: 10) {
+                        Image(systemName: "calendar.badge.clock")
+                            .font(.system(size: 34))
+                            .foregroundColor(.brandAccent)
+                        Text("单词新计划明天开始")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(.primary)
+                        Text("今天的打卡记录会保留，明天再按新计划开始学习。")
+                            .font(.system(size: 14))
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("今天立即开始") {
+                            _ = store.switchWordPlan(key: store.activePlanKey ?? "", deferToTomorrow: false)
+                        }
+                        .font(.system(size: 15, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 48)
+                    .listRowSeparator(.hidden)
+                } else if words.isEmpty {
                     VStack(spacing: 10) {
                     if wordFilter != .all && !baseWords.isEmpty {
                         Image(systemName: "line.3.horizontal.decrease.circle")
@@ -902,6 +931,19 @@ struct StudyView: View {
     }
 
     // MARK: - Actions
+
+    private func startListening() {
+        guard !baseWords.isEmpty else {
+            store.toast = "当前词单没有可播放的单词"
+            return
+        }
+        ListeningQueueService.shared.start(
+            words: baseWords,
+            title: task?.displayName ?? "",
+            rate: settings.speechRate
+        )
+        ToolHaptic.success()
+    }
 
     private func handleTap(word: VocabWord, isLeftHalf: Bool) {
         let behavior = settings.tapBehavior

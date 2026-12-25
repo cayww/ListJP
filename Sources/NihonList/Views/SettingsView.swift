@@ -42,6 +42,19 @@ struct SettingsView: View {
 
                 ReminderSettingsSection()
 
+                Section("桌面") {
+                    NavigationLink {
+                        DesktopWidgetSettingsView()
+                    } label: {
+                        IconRow(
+                            icon: "square.grid.2x2.fill",
+                            color: .brandAccent,
+                            title: "小组件与角标",
+                            detail: "今日计划 · 连续打卡"
+                        )
+                    }
+                }
+
                 Section("词典与 AI") {
                     NavigationLink {
                         DictionarySettingsView()

@@ -14,7 +14,7 @@ final class NotificationService {
             DispatchQueue.main.async { completion?(true) }
             return
         }
-        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
             guard granted else {
                 DispatchQueue.main.async { completion?(false) }
                 return
@@ -31,6 +31,41 @@ final class NotificationService {
             let request = UNNotificationRequest(identifier: self.identifier, content: content, trigger: trigger)
             center.add(request) { error in
                 DispatchQueue.main.async { completion?(error == nil) }
+            }
+        }
+    }
+
+    /// 更新桌面图标角标。首次在桌面设置页开启时再请求角标权限，避免启动即弹窗。
+    func updateBadge(
+        count: Int,
+        enabled: Bool,
+        requestAuthorization: Bool = false,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        let center = UNUserNotificationCenter.current()
+        let finish: (Bool) -> Void = { granted in
+            DispatchQueue.main.async { completion?(granted) }
+        }
+        guard enabled, count > 0 else {
+            center.setBadgeCount(0) { _ in finish(true) }
+            return
+        }
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral:
+                center.setBadgeCount(count) { error in finish(error == nil) }
+            case .notDetermined where requestAuthorization:
+                center.requestAuthorization(options: [.badge]) { granted, _ in
+                    guard granted else {
+                        finish(false)
+                        return
+                    }
+                    center.setBadgeCount(count) { error in finish(error == nil) }
+                }
+            case .notDetermined:
+                finish(true)
+            default:
+                finish(false)
             }
         }
     }

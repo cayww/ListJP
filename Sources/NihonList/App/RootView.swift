@@ -31,12 +31,14 @@ struct RootView: View {
                 )
             }
             SyncService.shared.handleForeground()
+            store.syncAppBadge()
             store.beginStudySession()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
                 SyncService.shared.handleForeground()
+                store.syncAppBadge()
                 store.beginStudySession()
             case .background, .inactive:
                 store.endStudySession()
@@ -46,6 +48,10 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { ToastOverlay() }
+        .overlay(alignment: .bottom) {
+            ListeningMiniBar()
+                .padding(.bottom, 68)
+        }
         .animation(.easeInOut(duration: 0.2), value: store.toast)
         .environmentObject(store)
         .environmentObject(examPresenter)

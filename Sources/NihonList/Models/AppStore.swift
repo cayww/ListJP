@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Combine
+import NihonListShared
 
 /// Single source of truth for settings, word states, plans and study progress.
 /// A plan splits a word book into N word lists; day d learns list d and reviews
@@ -20,6 +21,8 @@ final class AppStore: ObservableObject {
 
     private let database: SQLiteDatabase
     private var saveWork: DispatchWorkItem?
+    private var lastWidgetSnapshot: StudyWidgetSnapshot?
+    private var lastBadgeSignature: String?
 
     init() {
         let fm = FileManager.default
@@ -41,11 +44,13 @@ final class AppStore: ObservableObject {
             applyState: { [weak self] newState in self?.applySyncedState(newState) }
         )
         SyncService.shared.start()
+        publishWidgetSnapshot()
     }
 
     // MARK: Persistence
 
     private func scheduleSave() {
+        publishWidgetSnapshot()
         saveWork?.cancel()
         let snapshot = state
         let database = self.database
@@ -68,6 +73,7 @@ final class AppStore: ObservableObject {
         if let data = try? JSONEncoder().encode(state) {
             AutoBackup.shared.backupIfNeeded(data: data, enabled: state.settings.autoBackupEnabled)
         }
+        publishWidgetSnapshot()
         if notifySync {
             SyncService.shared.scheduleSync()
         }
@@ -673,16 +679,75 @@ final class AppStore: ObservableObject {
         return entries.sorted { $0.order < $1.order }
     }
 
+    /// 计划是否被延后到未来某天开始（如「明天开始」）。
+    func isPlanDeferred(startDate: String?) -> Bool {
+        guard let startDate, !startDate.isEmpty else { return false }
+        return startDate > Self.dayKey()
+    }
+
+    /// 今天该模块是否已经完成打卡。
+    func hasCheckedInToday(for subject: PlanSubject) -> Bool {
+        let rec = state.studyLog[Self.dayKey()]
+        switch subject {
+        case .words: return rec?.wordCheckedIn == true
+        case .grammar: return rec?.grammarCheckedIn == true
+        }
+    }
+
+    /// 指定计划今天是否已经完成过打卡（同一天先后打卡多个计划时按计划键区分）。
+    func isPlanCompletedToday(subject: PlanSubject, key: String) -> Bool {
+        let rec = state.studyLog[Self.dayKey()]
+        switch subject {
+        case .words:
+            guard rec?.wordCheckedIn == true else { return false }
+            if let keys = rec?.wordCheckedPlanKeys { return keys.contains(key) }
+            return activePlanKey == key
+        case .grammar:
+            guard rec?.grammarCheckedIn == true else { return false }
+            if let keys = rec?.grammarCheckedPlanKeys { return keys.contains(key) }
+            return grammarActiveKey == key
+        }
+    }
+
     /// 切换单词计划（保留所有计划的原有数据），并同步浏览词库为该计划所属库。目标计划不存在时返回 false。
+    /// - Parameter deferToTomorrow: 今天已打卡后切换计划时，选择把目标计划延后到明天开始。
     @discardableResult
-    func switchWordPlan(key: String) -> Bool {
-        guard let p = state.plans[key] else { return false }
+    func switchWordPlan(key: String, deferToTomorrow: Bool = false) -> Bool {
+        guard var p = state.plans[key] else { return false }
+        if deferToTomorrow {
+            let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+            p.startDate = Self.dayKey(tomorrow)
+        } else if let start = p.startDate, start > Self.dayKey() {
+            // 用户选择「今天先学新计划」或直接切回计划时，取消之前设置的延后开始。
+            p.startDate = nil
+        }
+        state.plans[key] = p
         state.lastLevelRaw = key
         applySelectedVocabLibrary(Self.library(forPlanKey: key))
-        viewDay = min(max(1, p.currentDay), maxDay(p))
+        viewDay = deferToTomorrow ? 1 : min(max(1, p.currentDay), maxDay(p))
         selectedTaskID = nil
         saveNow()
         return true
+    }
+
+    private func markWordPlanCheckedInToday(_ key: String?) {
+        guard let key else { return }
+        let day = Self.dayKey()
+        var rec = state.studyLog[day] ?? StudyDayRecord()
+        var keys = rec.wordCheckedPlanKeys ?? []
+        if !keys.contains(key) { keys.append(key) }
+        rec.wordCheckedPlanKeys = keys
+        state.studyLog[day] = rec
+    }
+
+    private func markGrammarPlanCheckedInToday(_ key: String?) {
+        guard let key else { return }
+        let day = Self.dayKey()
+        var rec = state.studyLog[day] ?? StudyDayRecord()
+        var keys = rec.grammarCheckedPlanKeys ?? []
+        if !keys.contains(key) { keys.append(key) }
+        rec.grammarCheckedPlanKeys = keys
+        state.studyLog[day] = rec
     }
 
     /// 删除计划库中的指定单词计划；删除当前计划时自动切到最近创建的其他计划（可跨库）。
@@ -810,8 +875,16 @@ final class AppStore: ObservableObject {
     }
 
     /// 从统一来源选项创建计划：自动切换到该来源所属词库，并进入对应学习模式。
+    /// 当天已打卡后选择「明天开始」时，把新计划的 startDate 设为明天。
     @discardableResult
-    func startPlan(from source: PlanSourceOption, totalLists: Int, sequential: Bool, reviewOffsets: [Int]?) -> Bool {
+    func startPlan(
+        from source: PlanSourceOption,
+        totalLists: Int,
+        sequential: Bool,
+        reviewOffsets: [Int]?,
+        deferToTomorrow: Bool = false
+    ) -> Bool {
+        let ok: Bool
         switch source.subject {
         case .words:
             state.settings.studyModeRaw = StudyMode.words.rawValue
@@ -819,20 +892,38 @@ final class AppStore: ObservableObject {
             switch source.kind {
             case .level(let raw):
                 guard let level = JLPTLevel(rawValue: raw) else { return false }
-                return startPlan(level: level, totalLists: totalLists, sequential: sequential, reviewOffsets: reviewOffsets, library: lib)
+                ok = startPlan(level: level, totalLists: totalLists, sequential: sequential, reviewOffsets: reviewOffsets, library: lib)
             case .collection(let id):
-                return startCollectionPlan(collectionID: id, totalLists: totalLists, sequential: sequential, reviewOffsets: reviewOffsets, library: lib)
+                ok = startCollectionPlan(collectionID: id, totalLists: totalLists, sequential: sequential, reviewOffsets: reviewOffsets, library: lib)
             }
         case .grammar:
             state.settings.studyModeRaw = StudyMode.grammar.rawValue
             let lib = GrammarLibrary(rawValue: source.libraryRaw) ?? .standard
             switch source.kind {
             case .level(let level):
-                return startGrammarPlan(level: level, totalLists: totalLists, sequential: sequential, reviewOffsets: reviewOffsets, library: lib)
+                ok = startGrammarPlan(level: level, totalLists: totalLists, sequential: sequential, reviewOffsets: reviewOffsets, library: lib)
             case .collection(let id):
-                return startGrammarCollectionPlan(collectionID: id, totalLists: totalLists, sequential: sequential, reviewOffsets: reviewOffsets, library: lib)
+                ok = startGrammarCollectionPlan(collectionID: id, totalLists: totalLists, sequential: sequential, reviewOffsets: reviewOffsets, library: lib)
             }
         }
+        guard ok, deferToTomorrow else { return ok }
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+        let startDate = Self.dayKey(tomorrow)
+        switch source.subject {
+        case .words:
+            if let key = activePlanKey, var p = state.plans[key] {
+                p.startDate = startDate
+                state.plans[key] = p
+            }
+        case .grammar:
+            if let key = grammarActiveKey, var dict = state.grammarPlans, var p = dict[key] {
+                p.startDate = startDate
+                dict[key] = p
+                state.grammarPlans = dict
+            }
+        }
+        saveNow()
+        return ok
     }
 
     private func makePlan(
@@ -1016,10 +1107,18 @@ final class AppStore: ObservableObject {
     /// 当天任务全部完成后计划会自动进入下一天，此时用今日打卡记录回看刚完成的那一天。
     func todayPlanSummary() -> TodayPlanSummary {
         let rec = record(key: Self.dayKey())
+        let wordDeferred = isPlanDeferred(startDate: plan?.startDate)
+        let grammarDeferred = isPlanDeferred(startDate: grammarPlan?.startDate)
         var word: TodayPlanModule?
-        if let p = plan {
+        if let p = plan, !wordDeferred {
+            let activeKey = activePlanKey
+            let checkedForPlan: Bool = {
+                guard rec?.wordCheckedIn == true else { return false }
+                if let keys = rec?.wordCheckedPlanKeys { return activeKey.map(keys.contains) ?? false }
+                return true
+            }()
             word = todayPlanModule(
-                checkedToday: rec?.wordCheckedIn ?? false,
+                checkedToday: checkedForPlan,
                 currentDay: p.currentDay,
                 tasks: { day in
                     tasks(forDay: day).map { (listIndex: $0.listIndex, kind: $0.kind, done: $0.done) }
@@ -1031,9 +1130,15 @@ final class AppStore: ObservableObject {
             )
         }
         var grammar: TodayPlanModule?
-        if let p = grammarPlan {
+        if let p = grammarPlan, !grammarDeferred {
+            let activeKey = grammarActiveKey
+            let checkedForPlan: Bool = {
+                guard rec?.grammarCheckedIn == true else { return false }
+                if let keys = rec?.grammarCheckedPlanKeys { return activeKey.map(keys.contains) ?? false }
+                return true
+            }()
             grammar = todayPlanModule(
-                checkedToday: rec?.grammarCheckedIn ?? false,
+                checkedToday: checkedForPlan,
                 currentDay: p.currentDay,
                 tasks: { day in
                     grammarTasks(forDay: day).map { (listIndex: $0.listIndex, kind: $0.kind, done: $0.done) }
@@ -1044,7 +1149,20 @@ final class AppStore: ObservableObject {
                 unit: "条"
             )
         }
-        return TodayPlanSummary(word: word, grammar: grammar)
+        let notice: String?
+        switch (wordDeferred, grammarDeferred) {
+        case (true, true): notice = "新计划明天开始"
+        case (true, false): notice = "单词新计划明天开始"
+        case (false, true): notice = "语法新计划明天开始"
+        case (false, false): notice = nil
+        }
+        let checkedInToday = rec.map { isPlanCheckedIn(record: $0) } ?? false
+        return TodayPlanSummary(
+            word: word,
+            grammar: grammar,
+            todayCheckedIn: checkedInToday,
+            deferredNotice: notice
+        )
     }
 
     private func todayPlanModule(
@@ -1190,7 +1308,12 @@ final class AppStore: ObservableObject {
         let modules = [summary.word, summary.grammar].compactMap { $0 }
         guard !modules.isEmpty else { return }
         var rec = state.studyLog[key] ?? StudyDayRecord()
-        rec.planCheckedIn = modules.allSatisfy { $0.isDone }
+        if modules.allSatisfy({ $0.isDone }) {
+            rec.planCheckedIn = true
+        } else if rec.planCheckedIn != true {
+            // 已打卡的记录不因当天之后切换计划、继续学新计划而降级。
+            rec.planCheckedIn = false
+        }
         state.studyLog[key] = rec
     }
 
@@ -1227,6 +1350,7 @@ final class AppStore: ObservableObject {
         var rec = state.studyLog[key] ?? StudyDayRecord()
         rec.wordCheckedIn = true
         state.studyLog[key] = rec
+        markWordPlanCheckedInToday(activePlanKey)
     }
 
     /// 测试结果：对错计数，并自动调整「不会程度」。
@@ -1630,11 +1754,20 @@ final class AppStore: ObservableObject {
         state.grammarLastKeyRaw = key
     }
 
-    func switchGrammarPlan(key: String) {
-        guard let p = grammarPlans[key] else { return }
+    func switchGrammarPlan(key: String, deferToTomorrow: Bool = false) {
+        guard var p = grammarPlans[key] else { return }
+        if deferToTomorrow {
+            let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+            p.startDate = Self.dayKey(tomorrow)
+        } else if let start = p.startDate, start > Self.dayKey() {
+            p.startDate = nil
+        }
+        var dict = state.grammarPlans ?? [:]
+        dict[key] = p
+        state.grammarPlans = dict
         state.grammarLastKeyRaw = key
         applySelectedGrammarLibrary(Self.grammarLibrary(forPlanKey: key))
-        grammarViewDay = min(max(1, p.currentDay), grammarMaxDay(p))
+        grammarViewDay = deferToTomorrow ? 1 : min(max(1, p.currentDay), grammarMaxDay(p))
         grammarSelectedTaskID = nil
         saveNow()
     }
@@ -1966,5 +2099,106 @@ final class AppStore: ObservableObject {
         var rec = state.studyLog[key] ?? StudyDayRecord()
         rec.grammarCheckedIn = true
         state.studyLog[key] = rec
+        markGrammarPlanCheckedInToday(grammarActiveKey)
+    }
+
+    // MARK: - 桌面小组件与角标
+
+    private func widgetModule(from module: TodayPlanModule, title: String) -> WidgetModuleSnapshot {
+        WidgetModuleSnapshot(
+            title: title,
+            detail: module.itemsText.isEmpty ? "共 \(module.totalTasks) 组任务" : module.itemsText,
+            doneTasks: module.doneTasks,
+            totalTasks: module.totalTasks,
+            isDone: module.isDone
+        )
+    }
+
+    private func makeWidgetSnapshot() -> StudyWidgetSnapshot {
+        let now = Date()
+        let summary = todayPlanSummary()
+        let calendar = Calendar.current
+        var markedKeys: [String] = []
+        let today = calendar.startOfDay(for: now)
+        if let rec = state.studyLog[Self.dayKey(today)], isPlanCheckedIn(record: rec) {
+            markedKeys.append(Self.dayKey(today))
+        }
+        for offset in 1..<60 {
+            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { break }
+            let key = Self.dayKey(date)
+            if let rec = state.studyLog[key], isPlanCheckedIn(record: rec) {
+                markedKeys.append(key)
+            }
+        }
+        return StudyWidgetSnapshot(
+            updatedAt: now,
+            dayKey: Self.dayKey(now),
+            hasPlan: plan != nil || grammarPlan != nil,
+            checkedInToday: summary.todayCheckedIn,
+            deferredNotice: summary.deferredNotice,
+            word: summary.word.map { widgetModule(from: $0, title: "单词") },
+            grammar: summary.grammar.map { widgetModule(from: $0, title: "语法") },
+            checkedDayKeys: markedKeys
+        )
+    }
+
+    /// 状态变化后写入 App Group 快照并刷新小组件；内容未变化时不重复请求刷新。
+    private func publishWidgetSnapshot() {
+        var snapshot = makeWidgetSnapshot()
+        if let last = lastWidgetSnapshot {
+            var probe = snapshot
+            probe.updatedAt = last.updatedAt
+            if probe == last { return }
+        }
+        lastWidgetSnapshot = snapshot
+        WidgetSyncService.update(snapshot)
+        syncAppBadge()
+    }
+
+    /// 同步桌面角标：数字为今日剩余学习任务组数，全部完成后自动清零。
+    func syncAppBadge(requestPermission: Bool = false, completion: ((Bool) -> Void)? = nil) {
+        let summary = todayPlanSummary()
+        let remaining = summary.hasTasks ? max(0, summary.totalTasks - summary.completedTasks) : 0
+        let enabled = settings.widgetBadgeEnabledValue
+        let signature = enabled ? "\(remaining)" : "off"
+        if !requestPermission && signature == lastBadgeSignature {
+            completion?(true)
+            return
+        }
+        lastBadgeSignature = signature
+        NotificationService.shared.updateBadge(
+            count: remaining,
+            enabled: enabled,
+            requestAuthorization: requestPermission
+        ) { granted in
+            DispatchQueue.main.async { completion?(granted) }
+        }
+    }
+
+    func setWidgetBadgeEnabled(_ enabled: Bool, completion: ((Bool) -> Void)? = nil) {
+        updateSettings { $0.widgetBadgeEnabled = enabled }
+        lastBadgeSignature = nil
+        if enabled {
+            syncAppBadge(requestPermission: true, completion: completion)
+        } else {
+            syncAppBadge(requestPermission: false, completion: completion)
+        }
+    }
+
+    /// 整体打卡连续天数：今天没打卡时从昨天开始倒推（用于桌面小组件与预览）。
+    func overallStreakDays() -> Int {
+        let calendar = Calendar.current
+        var cursor = calendar.startOfDay(for: Date())
+        if !isPlanCheckedIn(record: state.studyLog[Self.dayKey(cursor)]) {
+            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: cursor) else { return 0 }
+            cursor = yesterday
+        }
+        var count = 0
+        while let rec = state.studyLog[Self.dayKey(cursor)], isPlanCheckedIn(record: rec) {
+            count += 1
+            guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = prev
+        }
+        return count
     }
 }

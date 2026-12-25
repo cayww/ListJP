@@ -9,7 +9,14 @@ struct PlanCenterView: View {
     let subject: PlanSubject
 
     @State private var pendingAction: PlanCenterAction?
+    @State private var pendingSwitch: PendingSwitch?
     @State private var showNewPlan = false
+
+    private struct PendingSwitch: Identifiable {
+        let key: String
+        let title: String
+        var id: String { key }
+    }
 
     var body: some View {
         NavigationStack {
@@ -29,6 +36,25 @@ struct PlanCenterView: View {
                 perform(action)
                 ToolHaptic.success()
             }
+            .confirmationDialog(
+                "今天已完成打卡",
+                isPresented: Binding(
+                    get: { pendingSwitch != nil },
+                    set: { if !$0 { pendingSwitch = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingSwitch
+            ) { item in
+                Button("明天开始（推荐）") {
+                    switchTo(item.key, deferToTomorrow: true)
+                }
+                Button("今天先学新计划") {
+                    switchTo(item.key, deferToTomorrow: false)
+                }
+                Button("取消", role: .cancel) {}
+            } message: { item in
+                Text("今天的打卡记录会保留。「\(item.title)」要从明天开始，还是今天就开始学？")
+            }
             .sheet(isPresented: $showNewPlan) {
                 NewPlanFlowView(subject: subject, showsCancel: true) {
                     showNewPlan = false
@@ -45,12 +71,23 @@ struct PlanCenterView: View {
             if let plan = currentPlan {
                 SettingsInfoRow(title: "当前计划", value: currentTitle)
                 SettingsInfoRow(title: "内容来源", value: currentSourceNote)
-                SettingsInfoRow(title: "学习进度", value: "第 \(plan.currentDay) / \(plan.maxDay) 天")
-                ProgressView(
-                    value: Double(min(plan.currentDay, plan.maxDay)),
-                    total: Double(max(1, plan.maxDay))
-                )
-                .tint(.brandAccent)
+                if let p = rawCurrentPlan, store.isPlanDeferred(startDate: p.startDate) {
+                    SettingsInfoRow(title: "学习进度", value: "明天开始 · 共 \(p.maxDay) 天")
+                } else if let plan = currentPlan {
+                    SettingsInfoRow(title: "学习进度", value: "第 \(plan.currentDay) / \(plan.maxDay) 天")
+                }
+                if let plan = currentPlan {
+                    ProgressView(
+                        value: Double(min(plan.currentDay, plan.maxDay)),
+                        total: Double(max(1, plan.maxDay))
+                    )
+                    .tint(.brandAccent)
+                }
+                if let p = rawCurrentPlan, store.isPlanDeferred(startDate: p.startDate), let key = activeKey {
+                    Button("今天立即开始") {
+                        switchTo(key, deferToTomorrow: false)
+                    }
+                }
                 Button("重新开始当前计划", role: .destructive) {
                     pendingAction = .restart
                 }
@@ -72,11 +109,13 @@ struct PlanCenterView: View {
         Section {
             ForEach(entries) { entry in
                 Button {
-                    switchTo(entry.key)
+                    requestSwitch(entry)
                 } label: {
                     PlanLibraryRow(
                         title: entry.title,
-                        detail: "\(entry.subtitle) · 第 \(entry.day)/\(entry.maxDay) 天 · \(entry.count) \(subject.unit)",
+                        detail: entry.deferred
+                            ? "\(entry.subtitle) · 明天开始 · \(entry.count) \(subject.unit)"
+                            : "\(entry.subtitle) · 第 \(entry.day)/\(entry.maxDay) 天 · \(entry.count) \(subject.unit)",
                         active: entry.key == activeKey
                     )
                 }
@@ -108,7 +147,7 @@ struct PlanCenterView: View {
         } header: {
             Text("全部计划")
         } footer: {
-            Text("切换计划不会丢失进度；当前词库会自动跟随所选计划。")
+            Text("切换计划不会丢失进度；当天已打卡时，可自行选择今天或明天开始新计划。")
         }
     }
 
@@ -121,7 +160,19 @@ struct PlanCenterView: View {
         let day: Int
         let maxDay: Int
         let count: Int
+        let deferred: Bool
         var id: String { key }
+    }
+
+    private var rawCurrentPlan: (startDate: String?, maxDay: Int)? {
+        switch subject {
+        case .words:
+            guard let p = store.plan else { return nil }
+            return (p.startDate, store.maxDay(p))
+        case .grammar:
+            guard let p = store.grammarPlan else { return nil }
+            return (p.startDate, store.grammarMaxDay(p))
+        }
     }
 
     private var currentPlan: (currentDay: Int, maxDay: Int)? {
@@ -168,7 +219,8 @@ struct PlanCenterView: View {
                     subtitle: $0.subtitle,
                     day: $0.plan.currentDay,
                     maxDay: store.maxDay($0.plan),
-                    count: $0.wordCount
+                    count: $0.wordCount,
+                    deferred: store.isPlanDeferred(startDate: $0.plan.startDate)
                 )
             }
         case .grammar:
@@ -179,20 +231,35 @@ struct PlanCenterView: View {
                     subtitle: $0.subtitle,
                     day: $0.plan.currentDay,
                     maxDay: store.grammarMaxDay($0.plan),
-                    count: $0.pointCount
+                    count: $0.pointCount,
+                    deferred: store.isPlanDeferred(startDate: $0.plan.startDate)
                 )
             }
         }
     }
 
-    private func switchTo(_ key: String) {
+    private func requestSwitch(_ entry: Entry) {
+        guard entry.key != activeKey else {
+            dismiss()
+            return
+        }
+        if store.hasCheckedInToday(for: subject),
+           !entry.deferred,
+           !store.isPlanCompletedToday(subject: subject, key: entry.key) {
+            pendingSwitch = PendingSwitch(key: entry.key, title: entry.title)
+            return
+        }
+        switchTo(entry.key, deferToTomorrow: entry.deferred)
+    }
+
+    private func switchTo(_ key: String, deferToTomorrow: Bool = false) {
         switch subject {
         case .words:
             store.updateSettings { $0.studyModeRaw = StudyMode.words.rawValue }
-            guard store.switchWordPlan(key: key) else { return }
+            guard store.switchWordPlan(key: key, deferToTomorrow: deferToTomorrow) else { return }
         case .grammar:
             store.updateSettings { $0.studyModeRaw = StudyMode.grammar.rawValue }
-            store.switchGrammarPlan(key: key)
+            store.switchGrammarPlan(key: key, deferToTomorrow: deferToTomorrow)
         }
         dismiss()
     }

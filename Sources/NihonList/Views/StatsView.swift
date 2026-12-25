@@ -239,6 +239,10 @@ struct StatsView: View {
                     Text(allDone ? "已完成" : "未完成")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(allDone ? .doneGreen : .secondary)
+                } else if summary.todayCheckedIn {
+                    Text("今日已打卡")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.doneGreen)
                 }
             }
             if let word {
@@ -247,8 +251,13 @@ struct StatsView: View {
             if let grammar {
                 TodayPlanModuleRow(title: "语法", module: grammar)
             }
+            if hasTasks, let notice = summary.deferredNotice {
+                Text(notice)
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+            }
             if !hasTasks {
-                Text(emptyText)
+                Text(summary.deferredNotice ?? emptyText)
                     .font(.system(size: 13))
                     .foregroundColor(.secondary)
             }

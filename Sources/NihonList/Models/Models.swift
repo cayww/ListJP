@@ -314,6 +314,8 @@ struct AppSettings: Codable, Equatable {
     var dictationAutoNext: Bool? = nil
     var dictationLoopPlaylist: Bool? = nil
     var dictationContentModeRaw: String? = nil
+    /// 桌面图标角标（显示今日剩余学习任务组数）；nil 默认开启。
+    var widgetBadgeEnabled: Bool? = nil
 
     /// 当前生效的 AI 服务商（按接口域名自动识别）。
     var aiProvider: AIProvider {
@@ -371,6 +373,8 @@ extension AppSettings {
         return .chineseOnly
     }
 
+    var widgetBadgeEnabledValue: Bool { widgetBadgeEnabled ?? true }
+
     var grammarTapBehavior: GrammarTapBehavior {
         if let raw = grammarTapBehaviorRaw, let behavior = GrammarTapBehavior(rawValue: raw) {
             return behavior
@@ -419,6 +423,8 @@ struct PlanProgress: Codable, Equatable {
     var currentDay: Int
     var sortMode: SortMode
     var shuffleSeed: UInt64
+    /// 可选：计划开始日期（yyyy-MM-dd）；晚于今天时表示计划延后到该日开始显示。nil 表示立即开始。
+    var startDate: String? = nil
 }
 
 /// 每日学习记录，用于打卡日历与统计。
@@ -439,6 +445,9 @@ struct StudyDayRecord: Codable, Equatable {
     /// 只要当天产生过学习或测试记录就会先置为 false；nil 表示旧版记录，统计时回退到按学习量判断。
     var wordCheckedIn: Bool? = nil
     var grammarCheckedIn: Bool? = nil
+    /// 当日打卡成功对应的计划键（可能一天内先后打卡多个计划，因此用数组）；旧数据为空。
+    var wordCheckedPlanKeys: [String]? = nil
+    var grammarCheckedPlanKeys: [String]? = nil
     /// 当日整体计划是否全部完成：当天计划内的单词 / 语法模块都完成才为 true；真题不计入。
     var planCheckedIn: Bool? = nil
 
@@ -581,12 +590,17 @@ struct TodayPlanModule: Equatable {
 struct TodayPlanSummary: Equatable {
     let word: TodayPlanModule?
     let grammar: TodayPlanModule?
+    /// 今天是否已经完成过打卡（切换计划后会保留）。
+    var todayCheckedIn: Bool = false
+    /// 例如「单词新计划明天开始」；nil 表示没有延后计划。
+    var deferredNotice: String? = nil
 
     var hasTasks: Bool { word != nil || grammar != nil }
 
     var allDone: Bool {
         let modules = [word, grammar].compactMap { $0 }
-        return !modules.isEmpty && modules.allSatisfy { $0.isDone }
+        if modules.isEmpty { return todayCheckedIn }
+        return modules.allSatisfy { $0.isDone }
     }
 
     var completedTasks: Int {

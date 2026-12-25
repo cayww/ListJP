@@ -334,7 +334,29 @@ struct GrammarPlanStudyView: View {
     private func planList(showsSectionHeader: Bool) -> some View {
         List {
             Section {
-                if allTaskPoints.isEmpty {
+                if store.isPlanDeferred(startDate: store.grammarPlan?.startDate) {
+                    VStack(spacing: 10) {
+                        Image(systemName: "calendar.badge.clock")
+                            .font(.system(size: 34))
+                            .foregroundColor(.brandAccent)
+                        Text("语法新计划明天开始")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(.primary)
+                        Text("今天的打卡记录会保留，明天再按新计划开始学习。")
+                            .font(.system(size: 14))
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("今天立即开始") {
+                            store.switchGrammarPlan(key: store.grammarActiveKey ?? "", deferToTomorrow: false)
+                        }
+                        .font(.system(size: 15, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 48)
+                    .listRowSeparator(.hidden)
+                } else if allTaskPoints.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "checkmark.seal")
                             .font(.system(size: 34))
