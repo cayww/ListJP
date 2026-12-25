@@ -73,6 +73,39 @@ struct KanaTableView: View {
         "ぱ": "パ", "ぴ": "ピ", "ぷ": "プ", "ぺ": "ペ", "ぽ": "ポ",
     ]
 
+    /// 假名（平假名写法）→ 罗马音。拗音为两字组合，键与上面的假名列表一致。
+    private static let romaji: [String: String] = [
+        // 清音
+        "あ": "a", "い": "i", "う": "u", "え": "e", "お": "o",
+        "か": "ka", "き": "ki", "く": "ku", "け": "ke", "こ": "ko",
+        "さ": "sa", "し": "shi", "す": "su", "せ": "se", "そ": "so",
+        "た": "ta", "ち": "chi", "つ": "tsu", "て": "te", "と": "to",
+        "な": "na", "に": "ni", "ぬ": "nu", "ね": "ne", "の": "no",
+        "は": "ha", "ひ": "hi", "ふ": "fu", "へ": "he", "ほ": "ho",
+        "ま": "ma", "み": "mi", "む": "mu", "め": "me", "も": "mo",
+        "や": "ya", "ゆ": "yu", "よ": "yo",
+        "ら": "ra", "り": "ri", "る": "ru", "れ": "re", "ろ": "ro",
+        "わ": "wa", "を": "wo", "ん": "n",
+        // 浊音 / 半浊音
+        "が": "ga", "ぎ": "gi", "ぐ": "gu", "げ": "ge", "ご": "go",
+        "ざ": "za", "じ": "ji", "ず": "zu", "ぜ": "ze", "ぞ": "zo",
+        "だ": "da", "ぢ": "ji", "づ": "zu", "で": "de", "ど": "do",
+        "ば": "ba", "び": "bi", "ぶ": "bu", "べ": "be", "ぼ": "bo",
+        "ぱ": "pa", "ぴ": "pi", "ぷ": "pu", "ぺ": "pe", "ぽ": "po",
+        // 拗音
+        "きゃ": "kya", "きゅ": "kyu", "きょ": "kyo",
+        "しゃ": "sha", "しゅ": "shu", "しょ": "sho",
+        "ちゃ": "cha", "ちゅ": "chu", "ちょ": "cho",
+        "にゃ": "nya", "にゅ": "nyu", "にょ": "nyo",
+        "ひゃ": "hya", "ひゅ": "hyu", "ひょ": "hyo",
+        "みゃ": "mya", "みゅ": "myu", "みょ": "myo",
+        "りゃ": "rya", "りゅ": "ryu", "りょ": "ryo",
+        "ぎゃ": "gya", "ぎゅ": "gyu", "ぎょ": "gyo",
+        "じゃ": "ja", "じゅ": "ju", "じょ": "jo",
+        "びゃ": "bya", "びゅ": "byu", "びょ": "byo",
+        "ぴゃ": "pya", "ぴゅ": "pyu", "ぴょ": "pyo",
+    ]
+
     private var contentMaxWidth: CGFloat { horizontalSizeClass == .regular ? 720 : .infinity }
 
     private func kana(_ hira: String) -> String {
@@ -119,7 +152,7 @@ struct KanaTableView: View {
                         ForEach(Array(Self.baseRows.enumerated()), id: \.offset) { _, row in
                             HStack(spacing: 4) {
                                 ForEach(0..<Self.colCount, id: \.self) { c in
-                                    kanaCell(kana(row[c]))
+                                    kanaCell(row[c])
                                         .frame(maxWidth: .infinity)
                                 }
                             }
@@ -127,7 +160,7 @@ struct KanaTableView: View {
                         // ん 与お列对齐
                         HStack(spacing: 4) {
                             ForEach(0..<Self.colCount, id: \.self) { c in
-                                kanaCell(c == Self.colCount - 1 ? kana("ん") : "")
+                                kanaCell(c == Self.colCount - 1 ? "ん" : "")
                                     .frame(maxWidth: .infinity)
                             }
                         }
@@ -141,12 +174,12 @@ struct KanaTableView: View {
                                 ForEach(0..<Self.colCount, id: \.self) { c in
                                     if let semi = row.semi {
                                         VStack(spacing: 4) {
-                                            kanaCell(kana(row.voiced[c]))
-                                            kanaCell(kana(semi[c]))
+                                            kanaCell(row.voiced[c])
+                                            kanaCell(semi[c])
                                         }
                                         .frame(maxWidth: .infinity)
                                     } else {
-                                        kanaCell(kana(row.voiced[c]))
+                                        kanaCell(row.voiced[c])
                                             .frame(maxWidth: .infinity)
                                     }
                                 }
@@ -162,7 +195,7 @@ struct KanaTableView: View {
                             spacing: 4
                         ) {
                             ForEach(Self.youon, id: \.self) { y in
-                                kanaCell(kana(y))
+                                kanaCell(y)
                             }
                         }
                     }
@@ -189,22 +222,33 @@ struct KanaTableView: View {
             .foregroundColor(.primary)
     }
 
-    private func kanaCell(_ text: String) -> some View {
+    /// 传入平假名写法（空串表示空位），内部按当前假名种类显示并附带罗马音。
+    private func kanaCell(_ hira: String) -> some View {
         Group {
-            if text.isEmpty {
-                Color.clear.frame(height: 40)
+            if hira.isEmpty {
+                Color.clear.frame(height: 46)
             } else {
+                let text = kana(hira)
+                let roman = Self.romaji[hira] ?? ""
+                let isActive = activeKana == text
                 Button {
                     speak(text)
                 } label: {
-                    Text(text)
-                        .font(.system(size: 20))
-                        .foregroundColor(activeKana == text ? .white : .primary)
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(activeKana == text ? Color.brandAccent : Color.card)
-                        )
+                    VStack(spacing: 2) {
+                        Text(text)
+                            .font(.system(size: 20))
+                            .foregroundColor(isActive ? .white : .primary)
+                        Text(roman)
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundColor(isActive ? Color.white.opacity(0.85) : .secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isActive ? Color.brandAccent : Color.card)
+                    )
                 }
                 .buttonStyle(.plain)
             }
