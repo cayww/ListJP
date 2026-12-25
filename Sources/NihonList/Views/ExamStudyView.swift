@@ -8,7 +8,6 @@ struct ExamStudyView: View {
     @AppStorage("examSelectedLevel") private var selectedLevel: String = "N1"
     @AppStorage("examSortNewestFirst") private var sortNewestFirst: Bool = true
     @ObservedObject private var audioCache = ExamAudioCache.shared
-    @ObservedObject private var progress = ExamProgressStore.shared
     @EnvironmentObject private var examPresenter: ExamDetailPresenter
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var sheetItem: ExamSheet?
@@ -465,7 +464,6 @@ struct ExamStudyView: View {
 
     private func examRow(_ exam: ExamIndexEntry, selected: Bool = false) -> some View {
         let examID = exam.examID ?? ""
-        let answered = examID.isEmpty ? 0 : progress.answeredCount(examID: examID)
         let downloaded = !examID.isEmpty && audioCache.hasLocal(examID)
         return HStack(spacing: 12) {
             Text(exam.tag ?? "JLPT")
@@ -483,7 +481,7 @@ struct ExamStudyView: View {
                     .foregroundColor(selected ? .brandAccent : .primary)
                     .lineLimit(1)
                 HStack(spacing: 6) {
-                    Text(answered > 0 ? "JLPT \(exam.tag ?? "") · 已答 \(answered) 题" : "JLPT \(exam.tag ?? "")")
+                    Text("JLPT \(exam.tag ?? "")")
                     if downloaded {
                         Image(systemName: "checkmark.circle")
                             .foregroundColor(.doneGreen)
