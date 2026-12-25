@@ -32,8 +32,8 @@ struct GrammarPlanStudyView: View {
     struct LibraryTarget: Identifiable {
         let id = UUID()
         let startSearch: Bool
-        var initialFilter: GrammarFilter = .all
-        var initialLevel: String? = nil
+        /// 「查看已掌握」入口：只看已掌握的语法（不改变搜索页默认的全部范围）。
+        var masteredOnly: Bool = false
     }
 
     private var plan: GrammarPlanProgress? { store.grammarPlan }
@@ -108,7 +108,7 @@ struct GrammarPlanStudyView: View {
             if horizontalSizeClass != .regular { bottomBar }
         }
         .sheet(item: $libraryTarget) { target in
-            GrammarLibraryView(startSearch: target.startSearch)
+            GrammarLibraryView(startSearch: target.startSearch, masteredOnly: target.masteredOnly)
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showPlan) {
@@ -658,11 +658,7 @@ struct GrammarPlanStudyView: View {
     }
 
     private func openMastered() {
-        libraryTarget = LibraryTarget(
-            startSearch: false,
-            initialFilter: .mastered,
-            initialLevel: plan?.config.level
-        )
+        libraryTarget = LibraryTarget(startSearch: false, masteredOnly: true)
     }
 
     /// 底部完成提示：回看历史天只提示已打卡；当天全部完成后会自动进入下一天，这里只兜底旧数据/最后一天。
