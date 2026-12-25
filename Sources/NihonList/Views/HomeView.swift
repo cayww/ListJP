@@ -145,7 +145,7 @@ struct HomeView: View {
                                 .frame(maxWidth: .infinity, alignment: .top)
                         }
                     } else if isPadLayout {
-                        // iPad 竖屏：主卡通栏，学习本与工具并排，本周打卡在底部通栏。
+                        // iPad 竖屏：主卡通栏，学习本与工具并排，本月打卡在底部通栏。
                         heroCard()
                         HStack(alignment: .top, spacing: 16) {
                             booksCard()
@@ -153,7 +153,7 @@ struct HomeView: View {
                             toolsCard()
                                 .frame(maxWidth: .infinity, alignment: .top)
                         }
-                        weekCard
+                        monthCard
                     } else {
                         heroCard()
                         weekCard
@@ -377,7 +377,7 @@ struct HomeView: View {
         return nil
     }
 
-    // MARK: - 本月打卡（iPad 横屏）
+    // MARK: - 本月打卡（iPad 横屏与竖屏）
 
     private var monthColumns: [GridItem] {
         Array(repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 0), count: 7)
