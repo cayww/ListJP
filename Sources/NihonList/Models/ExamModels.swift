@@ -354,7 +354,8 @@ struct ExamPaper: Decodable {
                let parsed = numberedOptions(fromHTML: blocks[materialIndex].subtitle ?? "", count: current.count) {
                 blocks[index].options = parsed
             } else if !(block.imageId ?? "").isEmpty {
-                blocks[index].options = Array(repeating: "图片选项（配图未收录）", count: current.count)
+                // 选项内容画在配图里，清空占位文本，由视图显示配图 + 编号按钮。
+                blocks[index].options = Array(repeating: "", count: current.count)
             } else {
                 blocks[index].options = Array(repeating: "录音选项（原文暂缺）", count: current.count)
             }

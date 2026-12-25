@@ -707,6 +707,7 @@ private struct ExamMaterialCard: View {
         let attributedTitle = text?.attributedPlainTitle ?? AttributedString(title)
         let attributedScript = text?.attributedPlainSubtitle ?? AttributedString(script)
         let passage = isListening ? attributedTitle : (title.isEmpty ? attributedScript : attributedTitle)
+        let pictureID = material.block.imageId ?? ""
         return VStack(alignment: .leading, spacing: 12) {
             if isListening {
                 HStack(spacing: 12) {
@@ -733,6 +734,9 @@ private struct ExamMaterialCard: View {
                     .lineSpacing(4)
                     .foregroundColor(.primary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if !pictureID.isEmpty, ExamPictureStore.shared.hasPicture(for: pictureID) {
+                ExamPictureView(imageId: pictureID)
             }
             if !translation.isEmpty {
                 Button(showTranslation ? "收起译文" : "查看译文") {
@@ -794,6 +798,12 @@ private struct ExamListeningGroupCard: View {
                 onWillPlay: onWillPlayClip,
                 showScript: $showScript
             )
+            if let pictureID = material.block.imageId, !pictureID.isEmpty,
+               ExamPictureStore.shared.hasPicture(for: pictureID) {
+                ExamPictureView(imageId: pictureID)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+            }
             if !translation.isEmpty {
                 HStack(spacing: 16) {
                     Spacer(minLength: 0)
@@ -884,6 +894,8 @@ private struct ExamQuestionCard: View {
         let options = text?.optionLines ?? []
         let attributedOptions = text?.attributedOptionLines ?? options.map { AttributedString($0) }
         let analysis = text?.plainAnalysis ?? ""
+        let pictureID = question.block.imageId ?? ""
+        let isPictureOptions = !options.isEmpty && options.allSatisfy(\.isEmpty)
         return VStack(alignment: .leading, spacing: 12) {
             if showAnswers {
                 HStack(spacing: 14) {
@@ -934,7 +946,16 @@ private struct ExamQuestionCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if !options.isEmpty {
+            if !pictureID.isEmpty, ExamPictureStore.shared.hasPicture(for: pictureID) {
+                ExamPictureView(imageId: pictureID)
+            }
+            if isPictureOptions {
+                HStack(spacing: 10) {
+                    ForEach(options.indices, id: \.self) { index in
+                        pictureOptionButton(index: index)
+                    }
+                }
+            } else if !options.isEmpty {
                 VStack(spacing: 8) {
                     ForEach(options.indices, id: \.self) { index in
                         optionRow(index: index, text: attributedOptions[index], isEmpty: options[index].isEmpty)
@@ -1072,6 +1093,45 @@ private struct ExamQuestionCard: View {
                 aiLoading = false
             }
         }
+    }
+
+    /// 选项内容画在配图里时，只显示 1/2/3/4 编号供选择。
+    private func pictureOptionButton(index: Int) -> some View {
+        let answered = selected != nil
+        let isSelected = selected == index
+        let isCorrect = index == correct
+        var background = Color.softFill
+        var iconName: String?
+        if isExam {
+            if isSelected { background = Color.brandAccent.opacity(0.16) }
+        } else if answered {
+            if isCorrect {
+                background = Color.doneGreen.opacity(0.18)
+                iconName = "checkmark.circle.fill"
+            } else if isSelected {
+                background = Color.brandAccent.opacity(0.16)
+                iconName = "xmark.circle.fill"
+            }
+        }
+        return Button {
+            onChoose(index)
+        } label: {
+            HStack(spacing: 6) {
+                Text("\(index + 1)")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.primary)
+                if let iconName {
+                    Image(systemName: iconName)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(isCorrect ? Color.doneGreen : Color.brandAccent)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(background))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isExam ? locked : (selected != nil && selected == correct))
     }
 
     private func optionRow(index: Int, text: AttributedString, isEmpty: Bool) -> some View {
