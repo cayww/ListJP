@@ -495,6 +495,18 @@ struct UserNote: Codable, Hashable {
     var hasInk: Bool { !(inkData ?? Data()).isEmpty }
 }
 
+/// 句子结构解析记录：每句保留最近一次解析原文、参考译文与结果，供「历史记录」回看。
+struct SentenceAnalysisRecord: Codable, Hashable, Identifiable {
+    /// 与解析键一致：去掉首尾空白的原句。
+    var sentence: String
+    var reference: String
+    var result: String
+    var createdAt: Date
+    var updatedAt: Date
+
+    var id: String { sentence }
+}
+
 /// 测试结果按「单词/语法 × 级别」累计的正确 / 总题数，用于强弱项分析。
 struct QuizBucket: Codable, Hashable {
     var correct: Int = 0
@@ -528,6 +540,8 @@ struct PersistedState: Codable, Equatable {
     var notes: [String: UserNote]? = nil
     /// 测试结果强弱项分析，键为 `word:<级别>` / `grammar:<级别>`。
     var quizBuckets: [String: QuizBucket]? = nil
+    /// 句子结构解析历史记录，键为去掉首尾空白的原句。
+    var sentenceAnalyses: [String: SentenceAnalysisRecord]? = nil
 }
 
 // MARK: - Learning tasks

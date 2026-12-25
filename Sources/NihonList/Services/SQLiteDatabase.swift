@@ -88,6 +88,15 @@ final class SQLiteDatabase {
             json TEXT NOT NULL,
             sort_order INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS notes (
+            note_key TEXT PRIMARY KEY,
+            json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sentence_analyses (
+            sentence TEXT PRIMARY KEY,
+            json TEXT NOT NULL,
+            updated_at REAL NOT NULL
+        );
         """
         exec(sql)
     }
@@ -213,6 +222,31 @@ final class SQLiteDatabase {
                 }
                 sqlite3_finalize(stmt)
                 if !entries.isEmpty { state.wrongBook = entries }
+            }
+
+            // 个人笔记（文字 + 手写墨迹）：键为 `word:<id>` / `grammar:<id>` / `exam:<examID>:<questionID>`。
+            if let stmt = prepare("SELECT note_key, json FROM notes") {
+                var map: [String: UserNote] = [:]
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    if let key = columnText(stmt, 0),
+                       let note = decodeJSON(UserNote.self, from: columnText(stmt, 1)) {
+                        map[key] = note
+                    }
+                }
+                sqlite3_finalize(stmt)
+                if !map.isEmpty { state.notes = map }
+            }
+
+            // 句子结构解析历史记录。
+            if let stmt = prepare("SELECT json FROM sentence_analyses ORDER BY updated_at DESC") {
+                var map: [String: SentenceAnalysisRecord] = [:]
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    if let record = decodeJSON(SentenceAnalysisRecord.self, from: columnText(stmt, 0)) {
+                        map[record.sentence] = record
+                    }
+                }
+                sqlite3_finalize(stmt)
+                if !map.isEmpty { state.sentenceAnalyses = map }
             }
 
             return state
@@ -350,6 +384,33 @@ final class SQLiteDatabase {
                     bindText(stmt, 1, entry.id)
                     bindText(stmt, 2, encodeJSON(entry) ?? "{}")
                     bindInt(stmt, 3, index)
+                    sqlite3_step(stmt)
+                }
+                sqlite3_finalize(stmt)
+            }
+
+            exec("DELETE FROM notes;")
+            if let stmt = prepare("INSERT OR REPLACE INTO notes (note_key, json) VALUES (?, ?)"),
+               let notes = state.notes {
+                for (key, note) in notes {
+                    sqlite3_reset(stmt)
+                    sqlite3_clear_bindings(stmt)
+                    bindText(stmt, 1, key)
+                    bindText(stmt, 2, encodeJSON(note) ?? "{}")
+                    sqlite3_step(stmt)
+                }
+                sqlite3_finalize(stmt)
+            }
+
+            exec("DELETE FROM sentence_analyses;")
+            if let stmt = prepare("INSERT OR REPLACE INTO sentence_analyses (sentence, json, updated_at) VALUES (?, ?, ?)"),
+               let records = state.sentenceAnalyses {
+                for record in records.values {
+                    sqlite3_reset(stmt)
+                    sqlite3_clear_bindings(stmt)
+                    bindText(stmt, 1, record.sentence)
+                    bindText(stmt, 2, encodeJSON(record) ?? "{}")
+                    bindDate(stmt, 3, record.updatedAt)
                     sqlite3_step(stmt)
                 }
                 sqlite3_finalize(stmt)
