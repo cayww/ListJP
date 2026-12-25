@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 全词库浏览与搜索：默认展示全部单词，可按级别 / 掌握状态 / 生词本筛选并搜索；
+/// 全词库浏览与搜索：默认展示全部内容库的单词，可按内容库（标准 / 扩展）筛选并搜索；
 /// 点词发音、加入生词本、查词典、跳到计划中的词单。
 struct SearchView: View {
     @EnvironmentObject var store: AppStore
@@ -8,104 +8,144 @@ struct SearchView: View {
 
     static let allTag = "全部"
 
-    @State private var selectedLevel = SearchView.allTag
-    @State private var filter: WordSearchFilter = .all
+    /// 内容库筛选：全部 / 标准词库 / 扩展词库。
+    enum LibraryScope: String, CaseIterable, Identifiable {
+        case all
+        case standard
+        case extended
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .all: return SearchView.allTag
+            case .standard: return VocabLibrary.standard.title
+            case .extended: return VocabLibrary.extended.title
+            }
+        }
+    }
+
+    @State private var scope: LibraryScope = .all
     @State private var showSearch = true
     @State private var query = ""
     @State private var detailWord: VocabWord?
 
-    private var levelOptions: [String] { [Self.allTag] + VocabStore.shared.levels.map(\.title) }
-
-    private var selectedLevelValue: String? {
-        VocabStore.shared.levels.first { $0.title == selectedLevel }?.rawValue
+    /// 预计算的小写检索串：五万词级别的全词库搜索在每次按键时不再重复拼字符串。
+    private struct SearchRow {
+        let word: VocabWord
+        let text: String
     }
+
+    private static func makeRows(_ words: [VocabWord]) -> [SearchRow] {
+        words.map { SearchRow(word: $0, text: "\($0.w) \($0.k) \($0.m)".lowercased()) }
+    }
+
+    private static let standardRows: [SearchRow] = makeRows(VocabStore.shared.allWords(in: .standard))
+    private static let extendedRows: [SearchRow] = makeRows(VocabStore.shared.allWords(in: .extended))
+
+    /// 「全部」范围的并集：标准词库在前，扩展词库补上不重复的词条；只算一次。
+    private static let allRows: [SearchRow] = {
+        var seen = Set<String>()
+        var out: [SearchRow] = []
+        for row in standardRows + extendedRows where seen.insert(row.word.id).inserted {
+            out.append(row)
+        }
+        return out
+    }()
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var scopeWords: [VocabWord] {
-        if selectedLevel == Self.allTag { return VocabStore.shared.words }
-        guard let value = selectedLevelValue else { return [] }
-        return VocabStore.shared.words.filter { $0.l == value }
+    private var scopeRows: [SearchRow] {
+        switch scope {
+        case .all: return Self.allRows
+        case .standard: return Self.standardRows
+        case .extended: return Self.extendedRows
+        }
     }
 
-    private var masteredInScope: Int {
-        let known = store.knownWordIDs()
-        guard !known.isEmpty else { return 0 }
-        return scopeWords.reduce(0) { $0 + (known.contains($1.id) ? 1 : 0) }
+    private var sectionLevels: [JLPTLevel] {
+        switch scope {
+        case .all, .extended: return [.n5, .n4, .n3, .n2, .n1, .unleveled]
+        case .standard: return [.n5, .n4, .n3, .n2, .n1]
+        }
     }
 
-    private var groups: [(level: JLPTLevel, items: [VocabWord])] {
-        let known = store.knownWordIDs()
+    private struct Snapshot {
+        let countText: String
+        let groups: [(level: JLPTLevel, items: [VocabWord])]
+    }
+
+    private func makeSnapshot() -> Snapshot {
+        let rows = scopeRows
         let tokens = trimmedQuery.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        let matched = scopeWords.filter { word in
-            switch filter {
-            case .all:
-                break
-            case .unmastered:
-                if known.contains(word.id) { return false }
-            case .mastered:
-                if !known.contains(word.id) { return false }
-            case .starred:
-                if !store.isStarred(word.id) { return false }
+        let matched: [SearchRow]
+        if tokens.isEmpty {
+            matched = rows
+        } else {
+            matched = rows.filter { row in
+                tokens.allSatisfy { row.text.contains($0) }
             }
-            guard !tokens.isEmpty else { return true }
-            let text = "\(word.w) \(word.k) \(word.m)".lowercased()
-            return tokens.allSatisfy { text.contains($0) }
         }
-        return VocabStore.shared.levels.compactMap { level in
-            if selectedLevel != Self.allTag && level.title != selectedLevel { return nil }
-            let items = matched.filter { $0.l == level.rawValue }
-            return items.isEmpty ? nil : (level, items)
+        var buckets: [String: [VocabWord]] = [:]
+        for row in matched {
+            buckets[row.word.l, default: []].append(row.word)
         }
+        let groups = sectionLevels.compactMap { level -> (level: JLPTLevel, items: [VocabWord])? in
+            guard let items = buckets[level.rawValue], !items.isEmpty else { return nil }
+            return (level, items)
+        }
+        let countText = tokens.isEmpty ? "共 \(rows.count) 词" : "找到 \(matched.count) 词"
+        return Snapshot(countText: countText, groups: groups)
     }
 
     var body: some View {
+        let snapshot = makeSnapshot()
         NavigationStack {
-            wordSearchContent
-            .navigationTitle("搜索单词")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+            wordSearchContent(snapshot)
+                .navigationTitle("搜索单词")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("完成") { dismiss() }
+                    }
                 }
-            }
-            .sheet(item: $detailWord) { word in
-                DictionarySheet(word: word)
-            }
+                .sheet(item: $detailWord) { word in
+                    DictionarySheet(word: word)
+                }
         }
         .presentationDragIndicator(.visible)
     }
 
-    private var wordSearchContent: some View {
+    private func wordSearchContent(_ snapshot: Snapshot) -> some View {
         VStack(spacing: 0) {
-            header
+            header(snapshot)
             List {
-                    if groups.isEmpty {
-                        Section {
-                            VStack(spacing: 10) {
-                                Image(systemName: "text.magnifyingglass")
-                                    .font(.system(size: 32))
-                                    .foregroundColor(.secondary)
-                                Text(emptyMessage)
-                                    .font(.system(size: 15))
-                                    .foregroundColor(.secondary)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 28)
-                            .listRowSeparator(.hidden)
+                if snapshot.groups.isEmpty {
+                    Section {
+                        VStack(spacing: 10) {
+                            Image(systemName: "text.magnifyingglass")
+                                .font(.system(size: 32))
+                                .foregroundColor(.secondary)
+                            Text(emptyMessage)
+                                .font(.system(size: 15))
+                                .foregroundColor(.secondary)
                         }
-                    } else {
-                        ForEach(groups, id: \.level) { group in
-                            Section("\(group.level.title) · \(group.items.count) 词") {
-                                ForEach(group.items) { word in
-                                    row(word)
-                                }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 28)
+                        .listRowSeparator(.hidden)
+                    }
+                } else {
+                    ForEach(snapshot.groups, id: \.level) { group in
+                        Section("\(group.level.title) · \(group.items.count) 词") {
+                            ForEach(group.items) { word in
+                                row(word)
                             }
                         }
                     }
                 }
+            }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
         }
@@ -113,37 +153,30 @@ struct SearchView: View {
 
     // MARK: - Header
 
-    private var header: some View {
+    private func header(_ snapshot: Snapshot) -> some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                levelMenu
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("已掌握 \(masteredInScope) / \(scopeWords.count)")
-                        .font(.system(size: 15))
-                        .foregroundColor(.secondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                    ProgressView(value: Double(masteredInScope), total: Double(max(scopeWords.count, 1)))
-                        .tint(.brandAccent)
-                }
-                HStack(spacing: 0) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            showSearch.toggle()
-                            if !showSearch { query = "" }
-                        }
-                    } label: {
-                        Image(systemName: showSearch ? "xmark" : "magnifyingglass")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundColor(.primary)
-                            .frame(width: 36, height: 38)
-                            .contentShape(Rectangle())
+                libraryMenu
+                Text(snapshot.countText)
+                    .font(.system(size: 15))
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        showSearch.toggle()
+                        if !showSearch { query = "" }
                     }
-                    .accessibilityLabel(showSearch ? "关闭搜索" : "搜索单词")
-
-                    filterMenu
+                } label: {
+                    Image(systemName: showSearch ? "xmark" : "magnifyingglass")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundColor(.primary)
+                        .frame(width: 36, height: 38)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel(showSearch ? "关闭搜索" : "搜索单词")
             }
             if showSearch {
                 searchField
@@ -154,21 +187,21 @@ struct SearchView: View {
         .padding(.bottom, 8)
     }
 
-    private var levelMenu: some View {
+    private var libraryMenu: some View {
         Menu {
-            ForEach(levelOptions, id: \.self) { level in
+            ForEach(LibraryScope.allCases) { item in
                 Button {
-                    selectedLevel = level
+                    scope = item
                 } label: {
                     HStack {
-                        Text(level)
-                        if selectedLevel == level { Image(systemName: "checkmark") }
+                        Text(item.title)
+                        if scope == item { Image(systemName: "checkmark") }
                     }
                 }
             }
         } label: {
             HStack(spacing: 4) {
-                Text(selectedLevel)
+                Text(scope.title)
                     .font(.system(size: 16, weight: .semibold))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 11, weight: .semibold))
@@ -179,43 +212,15 @@ struct SearchView: View {
             .frame(height: 34)
             .background(Capsule(style: .continuous).fill(Color.card))
         }
-        .accessibilityLabel("选择级别：\(selectedLevel)")
+        .accessibilityLabel("选择内容库：\(scope.title)")
     }
 
     private var searchField: some View {
         SearchField(placeholder: "搜索单词或释义", text: $query)
     }
 
-    private var filterMenu: some View {
-        Menu {
-            ForEach(WordSearchFilter.allCases) { item in
-                Button {
-                    filter = item
-                } label: {
-                    HStack {
-                        Text(item.title)
-                        if filter == item { Image(systemName: "checkmark") }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: filter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundColor(.primary)
-                .frame(width: 36, height: 38)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel("筛选")
-    }
-
     private var emptyMessage: String {
-        if !trimmedQuery.isEmpty { return "没有找到匹配的单词" }
-        switch filter {
-        case .all: return "暂无单词"
-        case .unmastered: return "这一范围内都已经掌握"
-        case .mastered: return "还没有已掌握的单词"
-        case .starred: return "生词本还是空的"
-        }
+        trimmedQuery.isEmpty ? "暂无单词" : "没有找到匹配的单词"
     }
 
     // MARK: - Row
@@ -317,24 +322,6 @@ struct SearchView: View {
         } else {
             dismiss()
             store.toast = "当前词库没有这个词"
-        }
-    }
-}
-
-enum WordSearchFilter: String, CaseIterable, Identifiable {
-    case all
-    case unmastered
-    case mastered
-    case starred
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .all: return "全部单词"
-        case .unmastered: return "未掌握"
-        case .mastered: return "已掌握"
-        case .starred: return "生词本"
         }
     }
 }
