@@ -40,7 +40,7 @@ struct OnlineDictionaryWebView: View {
                 ContentUnavailableView("链接无效", systemImage: "exclamationmark.triangle")
             }
         }
-        .navigationTitle(model.pageTitle?.isEmpty == false ? model.pageTitle! : title)
+        .navigationTitle((model.pageTitle?.isEmpty == false ? model.pageTitle : nil) ?? title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .bottomBar) {

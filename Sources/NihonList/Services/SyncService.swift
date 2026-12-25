@@ -302,8 +302,6 @@ final class SyncService: ObservableObject {
         }
         isSyncing = true
         let gen = connectionGeneration
-        let clock = SyncRevisionClock(defaults: defaults, deviceID: deviceID, deviceName: deviceName)
-        defer { clock.persistCounter() }
 
         do {
             let raw = try await Task.detached(priority: .utility) {
@@ -312,168 +310,212 @@ final class SyncService: ObservableObject {
                     SyncFileStore.loadKnownMeta()
                 )
             }.value
-            let rawFiles = raw.0
-            let knownMeta = raw.1
             guard gen == connectionGeneration, enabled, connected else {
-                isSyncing = false
+                finishSyncAttempt()
                 return
             }
             guard let provideState else {
-                isSyncing = false
+                finishSyncAttempt()
+                return
+            }
+            // PersistedState 只在主线程读取一次快照；解码、逐条 SHA256 合并、生成待写入数据
+            // 全部放到后台，避免上万条词状态合并卡住主线程。
+            let local = provideState()
+            let deviceID = self.deviceID
+            let deviceName = self.deviceName
+            let rawFiles = raw.0
+            let knownMeta = raw.1
+            let computation = try await Task.detached(priority: .utility) {
+                try Self.computeSync(
+                    local: local,
+                    rawFiles: rawFiles,
+                    knownMeta: knownMeta,
+                    deviceID: deviceID,
+                    deviceName: deviceName
+                )
+            }.value
+            guard gen == connectionGeneration, enabled, connected else {
+                finishSyncAttempt()
                 return
             }
 
-            let local = provideState()
-            let state = local
-            let isFirstSync = knownMeta.isEmpty
-
-            func decodeMap<T: Codable & Equatable>(_ domain: SyncDomain, _ type: T.Type) throws -> [SyncRecord<SyncedMap<T>>] {
-                guard let dataList = rawFiles[domain] else { return [] }
-                var records: [SyncRecord<SyncedMap<T>>] = []
-                for data in dataList {
-                    do {
-                        records.append(try JSONDecoder().decode(SyncRecord<SyncedMap<T>>.self, from: data))
-                    } catch {
-                        throw SyncFileError.corrupt("同步文件格式异常，无法读取。")
-                    }
-                }
-                return records
-            }
-
-            let prefRecords = try decodeMap(.preferences, JSONValue.self)
-            let wordRecords = try decodeMap(.wordStates, WordState.self)
-            let grammarRecords = try decodeMap(.grammarStates, GrammarState.self)
-            let wordPlanRecords = try decodeMap(.wordPlans, PlanProgress.self)
-            let grammarPlanRecords = try decodeMap(.grammarPlans, GrammarPlanProgress.self)
-            let studyRecords = try decodeMap(.studyLog, StudyDayRecord.self)
-            let aiRecords = try decodeMap(.aiExplanations, AIExplanation.self)
-            let wrongBookRecords = try decodeMap(.wrongBook, WrongBookEntry.self)
-            let metaRecords = try decodeMap(.meta, String.self)
-
-            func hasEntries<T: Codable & Equatable>(_ records: [SyncRecord<SyncedMap<T>>]) -> Bool {
-                records.contains { !($0.payload?.entries.isEmpty ?? true) }
-            }
-            let hadRemoteEntries = hasEntries(prefRecords) || hasEntries(wordRecords) || hasEntries(grammarRecords)
-                || hasEntries(wordPlanRecords) || hasEntries(grammarPlanRecords) || hasEntries(studyRecords)
-                || hasEntries(aiRecords) || hasEntries(wrongBookRecords) || hasEntries(metaRecords)
-
-            let pref = try SyncMergeEngine.mergePreferences(local: state.settings, known: knownMeta.preferences, records: prefRecords, clock: clock)
-            let words = try SyncMergeEngine.mergeCollection(domain: .wordStates, localItems: state.wordStates, known: knownMeta.known(for: .wordStates), records: wordRecords, clock: clock)
-            let grammar = try SyncMergeEngine.mergeCollection(domain: .grammarStates, localItems: state.grammarStates ?? [:], known: knownMeta.known(for: .grammarStates), records: grammarRecords, clock: clock)
-            let wordPlans = try SyncMergeEngine.mergeCollection(domain: .wordPlans, localItems: state.plans, known: knownMeta.known(for: .wordPlans), records: wordPlanRecords, clock: clock)
-            let grammarPlans = try SyncMergeEngine.mergeCollection(domain: .grammarPlans, localItems: state.grammarPlans ?? [:], known: knownMeta.known(for: .grammarPlans), records: grammarPlanRecords, clock: clock)
-            let study = try SyncMergeEngine.mergeCollection(domain: .studyLog, localItems: state.studyLog, known: knownMeta.known(for: .studyLog), records: studyRecords, clock: clock)
-            let ai = try SyncMergeEngine.mergeCollection(domain: .aiExplanations, localItems: state.aiExplanations ?? [:], known: knownMeta.known(for: .aiExplanations), records: aiRecords, clock: clock)
-            let wrongBook = try SyncMergeEngine.mergeCollection(
-                domain: .wrongBook,
-                localItems: Dictionary((state.wrongBook ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
-                known: knownMeta.known(for: .wrongBook),
-                records: wrongBookRecords,
-                clock: clock
-            )
-            var localMetaItems: [String: String] = [:]
-            if let v = state.lastLevelRaw { localMetaItems["lastLevelRaw"] = v }
-            if let v = state.grammarLastKeyRaw { localMetaItems["grammarLastKeyRaw"] = v }
-            let meta = try SyncMergeEngine.mergeCollection(domain: .meta, localItems: localMetaItems, known: knownMeta.known(for: .meta), records: metaRecords, clock: clock)
-
-            var newState = state
-            newState.settings = pref.settings
-            newState.wordStates = words.items
-            newState.grammarStates = grammar.items
-            newState.plans = wordPlans.items
-            newState.grammarPlans = grammarPlans.items
-            newState.studyLog = study.items
-            newState.aiExplanations = ai.items
-            newState.wrongBook = wrongBook.items.values.sorted { $0.addedAt > $1.addedAt }
-            newState.lastLevelRaw = meta.items["lastLevelRaw"]
-            newState.grammarLastKeyRaw = meta.items["grammarLastKeyRaw"]
-
-            let anyLocalEdits = pref.localEdits || words.localEdits || grammar.localEdits || wordPlans.localEdits
-                || grammarPlans.localEdits || study.localEdits
-                || ai.localEdits || wrongBook.localEdits || meta.localEdits
-            let anyApplied = newState != local
-
-            var writes: [(SyncDomain, Data)] = []
-            func appendWrite<T: Codable>(_ domain: SyncDomain, _ payload: SyncedMap<T>, _ needsPublish: Bool) throws {
-                guard needsPublish, !payload.entries.isEmpty else { return }
-                let record = try clock.makeRecord(payload)
-                writes.append((domain, try JSONEncoder().encode(record)))
-            }
-            try appendWrite(.preferences, pref.payload, pref.needsPublish)
-            try appendWrite(.wordStates, words.payload, words.needsPublish)
-            try appendWrite(.grammarStates, grammar.payload, grammar.needsPublish)
-            try appendWrite(.wordPlans, wordPlans.payload, wordPlans.needsPublish)
-            try appendWrite(.grammarPlans, grammarPlans.payload, grammarPlans.needsPublish)
-            try appendWrite(.studyLog, study.payload, study.needsPublish)
-            try appendWrite(.aiExplanations, ai.payload, ai.needsPublish)
-            try appendWrite(.wrongBook, wrongBook.payload, wrongBook.needsPublish)
-            try appendWrite(.meta, meta.payload, meta.needsPublish)
-
-            let deviceID = self.deviceID
-            if !writes.isEmpty {
+            if !computation.writes.isEmpty {
+                let writes = computation.writes
                 try await Task.detached(priority: .utility) {
                     for (domain, data) in writes {
                         try SyncFileStore.writeDomainData(data, domain: domain, in: folder, deviceID: deviceID)
                     }
                 }.value
-                guard gen == connectionGeneration else {
-                    isSyncing = false
+                guard gen == connectionGeneration, enabled, connected else {
+                    finishSyncAttempt()
                     return
                 }
             }
 
-            if newState != local {
-                applyState?(newState)
+            if computation.newState != local {
+                applyState?(computation.newState)
             }
 
-            var newKnown = knownMeta
-            newKnown.preferences = pref.known
-            newKnown.setKnown(words.known, for: .wordStates)
-            newKnown.setKnown(grammar.known, for: .grammarStates)
-            newKnown.setKnown(wordPlans.known, for: .wordPlans)
-            newKnown.setKnown(grammarPlans.known, for: .grammarPlans)
-            newKnown.setKnown(study.known, for: .studyLog)
-            newKnown.setKnown(ai.known, for: .aiExplanations)
-            newKnown.setKnown(wrongBook.known, for: .wrongBook)
-            newKnown.setKnown(meta.known, for: .meta)
-            let knownToSave = newKnown
+            let knownToSave = computation.known
             try await Task.detached(priority: .utility) {
                 try SyncFileStore.saveKnownMeta(knownToSave)
             }.value
-            guard gen == connectionGeneration else {
-                isSyncing = false
+            guard gen == connectionGeneration, enabled, connected else {
+                finishSyncAttempt()
                 return
             }
 
-            let outcome: String
-            if anyLocalEdits && anyApplied {
-                outcome = "已合并并上传"
-            } else if anyLocalEdits {
-                outcome = (isFirstSync && !hadRemoteEntries) ? "已上传本机数据" : "已上传本机更改"
-            } else if anyApplied {
-                outcome = (isFirstSync && hadRemoteEntries) ? "已加载云端数据" : "已加载云端更新"
-            } else {
-                outcome = "已同步"
-            }
             errorMessage = nil
             let now = Date()
             lastSyncedAt = now
-            lastOutcome = outcome
+            lastOutcome = computation.outcome
             defaults.set(now, forKey: Keys.lastSyncedAt)
-            defaults.set(outcome, forKey: Keys.lastOutcome)
+            defaults.set(computation.outcome, forKey: Keys.lastOutcome)
         } catch {
             guard gen == connectionGeneration else {
-                isSyncing = false
+                finishSyncAttempt()
                 return
             }
             handleSyncError(error)
         }
 
+        finishSyncAttempt()
+    }
+
+    /// 一次同步尝试结束：释放 isSyncing；期间累积的改动请求立即补跑一次，不再等下一个防抖/轮询周期。
+    private func finishSyncAttempt() {
         isSyncing = false
         if pendingSync {
             pendingSync = false
             Task { await self.performSync() }
         }
+    }
+
+    /// 纯计算阶段（后台线程）：解码各设备领域文件 → 条目/字段 LWW 合并 → 生成待发布的领域文件与新的 known 元数据。
+    /// 只使用传入的快照，不触碰主线程状态。
+    private struct SyncComputation {
+        let newState: PersistedState
+        let writes: [(SyncDomain, Data)]
+        let known: SyncKnownMeta
+        let outcome: String
+    }
+
+    nonisolated private static func computeSync(
+        local: PersistedState,
+        rawFiles: [SyncDomain: [Data]],
+        knownMeta: SyncKnownMeta,
+        deviceID: UUID,
+        deviceName: String
+    ) throws -> SyncComputation {
+        let clock = SyncRevisionClock(defaults: .standard, deviceID: deviceID, deviceName: deviceName)
+        defer { clock.persistCounter() }
+
+        func decodeMap<T: Codable & Equatable>(_ domain: SyncDomain, _ type: T.Type) throws -> [SyncRecord<SyncedMap<T>>] {
+            guard let dataList = rawFiles[domain] else { return [] }
+            var records: [SyncRecord<SyncedMap<T>>] = []
+            for data in dataList {
+                do {
+                    records.append(try JSONDecoder().decode(SyncRecord<SyncedMap<T>>.self, from: data))
+                } catch {
+                    throw SyncFileError.corrupt("同步文件格式异常，无法读取。")
+                }
+            }
+            return records
+        }
+
+        let state = local
+        let prefRecords = try decodeMap(.preferences, JSONValue.self)
+        let wordRecords = try decodeMap(.wordStates, WordState.self)
+        let grammarRecords = try decodeMap(.grammarStates, GrammarState.self)
+        let wordPlanRecords = try decodeMap(.wordPlans, PlanProgress.self)
+        let grammarPlanRecords = try decodeMap(.grammarPlans, GrammarPlanProgress.self)
+        let studyRecords = try decodeMap(.studyLog, StudyDayRecord.self)
+        let aiRecords = try decodeMap(.aiExplanations, AIExplanation.self)
+        let wrongBookRecords = try decodeMap(.wrongBook, WrongBookEntry.self)
+        let metaRecords = try decodeMap(.meta, String.self)
+
+        func hasEntries<T: Codable & Equatable>(_ records: [SyncRecord<SyncedMap<T>>]) -> Bool {
+            records.contains { !($0.payload?.entries.isEmpty ?? true) }
+        }
+        let hadRemoteEntries = hasEntries(prefRecords) || hasEntries(wordRecords) || hasEntries(grammarRecords)
+            || hasEntries(wordPlanRecords) || hasEntries(grammarPlanRecords) || hasEntries(studyRecords)
+            || hasEntries(aiRecords) || hasEntries(wrongBookRecords) || hasEntries(metaRecords)
+
+        let pref = try SyncMergeEngine.mergePreferences(local: state.settings, known: knownMeta.preferences, records: prefRecords, clock: clock)
+        let words = try SyncMergeEngine.mergeCollection(domain: .wordStates, localItems: state.wordStates, known: knownMeta.known(for: .wordStates), records: wordRecords, clock: clock)
+        let grammar = try SyncMergeEngine.mergeCollection(domain: .grammarStates, localItems: state.grammarStates ?? [:], known: knownMeta.known(for: .grammarStates), records: grammarRecords, clock: clock)
+        let wordPlans = try SyncMergeEngine.mergeCollection(domain: .wordPlans, localItems: state.plans, known: knownMeta.known(for: .wordPlans), records: wordPlanRecords, clock: clock)
+        let grammarPlans = try SyncMergeEngine.mergeCollection(domain: .grammarPlans, localItems: state.grammarPlans ?? [:], known: knownMeta.known(for: .grammarPlans), records: grammarPlanRecords, clock: clock)
+        let study = try SyncMergeEngine.mergeCollection(domain: .studyLog, localItems: state.studyLog, known: knownMeta.known(for: .studyLog), records: studyRecords, clock: clock)
+        let ai = try SyncMergeEngine.mergeCollection(domain: .aiExplanations, localItems: state.aiExplanations ?? [:], known: knownMeta.known(for: .aiExplanations), records: aiRecords, clock: clock)
+        let wrongBook = try SyncMergeEngine.mergeCollection(
+            domain: .wrongBook,
+            localItems: Dictionary((state.wrongBook ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
+            known: knownMeta.known(for: .wrongBook),
+            records: wrongBookRecords,
+            clock: clock
+        )
+        var localMetaItems: [String: String] = [:]
+        if let v = state.lastLevelRaw { localMetaItems["lastLevelRaw"] = v }
+        if let v = state.grammarLastKeyRaw { localMetaItems["grammarLastKeyRaw"] = v }
+        let meta = try SyncMergeEngine.mergeCollection(domain: .meta, localItems: localMetaItems, known: knownMeta.known(for: .meta), records: metaRecords, clock: clock)
+
+        var newState = state
+        newState.settings = pref.settings
+        newState.wordStates = words.items
+        newState.grammarStates = grammar.items
+        newState.plans = wordPlans.items
+        newState.grammarPlans = grammarPlans.items
+        newState.studyLog = study.items
+        newState.aiExplanations = ai.items
+        newState.wrongBook = wrongBook.items.values.sorted { $0.addedAt > $1.addedAt }
+        newState.lastLevelRaw = meta.items["lastLevelRaw"]
+        newState.grammarLastKeyRaw = meta.items["grammarLastKeyRaw"]
+
+        let anyLocalEdits = pref.localEdits || words.localEdits || grammar.localEdits || wordPlans.localEdits
+            || grammarPlans.localEdits || study.localEdits
+            || ai.localEdits || wrongBook.localEdits || meta.localEdits
+        let anyApplied = newState != local
+
+        var writes: [(SyncDomain, Data)] = []
+        func appendWrite<T: Codable>(_ domain: SyncDomain, _ payload: SyncedMap<T>, _ needsPublish: Bool) throws {
+            guard needsPublish, !payload.entries.isEmpty else { return }
+            let record = try clock.makeRecord(payload)
+            writes.append((domain, try JSONEncoder().encode(record)))
+        }
+        try appendWrite(.preferences, pref.payload, pref.needsPublish)
+        try appendWrite(.wordStates, words.payload, words.needsPublish)
+        try appendWrite(.grammarStates, grammar.payload, grammar.needsPublish)
+        try appendWrite(.wordPlans, wordPlans.payload, wordPlans.needsPublish)
+        try appendWrite(.grammarPlans, grammarPlans.payload, grammarPlans.needsPublish)
+        try appendWrite(.studyLog, study.payload, study.needsPublish)
+        try appendWrite(.aiExplanations, ai.payload, ai.needsPublish)
+        try appendWrite(.wrongBook, wrongBook.payload, wrongBook.needsPublish)
+        try appendWrite(.meta, meta.payload, meta.needsPublish)
+
+        var newKnown = knownMeta
+        newKnown.preferences = pref.known
+        newKnown.setKnown(words.known, for: .wordStates)
+        newKnown.setKnown(grammar.known, for: .grammarStates)
+        newKnown.setKnown(wordPlans.known, for: .wordPlans)
+        newKnown.setKnown(grammarPlans.known, for: .grammarPlans)
+        newKnown.setKnown(study.known, for: .studyLog)
+        newKnown.setKnown(ai.known, for: .aiExplanations)
+        newKnown.setKnown(wrongBook.known, for: .wrongBook)
+        newKnown.setKnown(meta.known, for: .meta)
+
+        let isFirstSync = knownMeta.isEmpty
+        let outcome: String
+        if anyLocalEdits && anyApplied {
+            outcome = "已合并并上传"
+        } else if anyLocalEdits {
+            outcome = (isFirstSync && !hadRemoteEntries) ? "已上传本机数据" : "已上传本机更改"
+        } else if anyApplied {
+            outcome = (isFirstSync && hadRemoteEntries) ? "已加载云端数据" : "已加载云端更新"
+        } else {
+            outcome = "已同步"
+        }
+        return SyncComputation(newState: newState, writes: writes, known: newKnown, outcome: outcome)
     }
 
     private func handleSyncError(_ error: Error) {

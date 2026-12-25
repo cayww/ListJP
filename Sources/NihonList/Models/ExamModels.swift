@@ -555,15 +555,37 @@ struct ExamOutlineSection: Identifiable {
 
 // MARK: - 文本工具
 
+/// 预编译的试卷文本清洗正则：避免每次调用 examPlainText 都重新编译。
+private enum ExamTextRegex {
+    static let tagRules: [(NSRegularExpression, String)] = {
+        let defs: [(String, String)] = [
+            ("<br\\s*/?>", "\n"),
+            ("</p\\s*>", "\n"),
+            ("</div\\s*>", "\n"),
+            ("</li\\s*>", "\n"),
+            ("<[^>]+>", ""),
+        ]
+        return defs.compactMap { pattern, replacement in
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+            return (regex, replacement)
+        }
+    }()
+
+    static let spaces: NSRegularExpression? = try? NSRegularExpression(pattern: "[ \\t]+")
+
+    static func replace(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
+        let full = NSRange(location: 0, length: (text as NSString).length)
+        return regex.stringByReplacingMatches(in: text, options: [], range: full, withTemplate: template)
+    }
+}
+
 /// 把试卷里的简单 HTML 转成可读纯文本：保留段落换行、去掉标签与常见实体。
 func examPlainText(_ raw: String) -> String {
     guard !raw.isEmpty else { return "" }
     var s = raw
-    s = s.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)
-    s = s.replacingOccurrences(of: "</p\\s*>", with: "\n", options: .regularExpression)
-    s = s.replacingOccurrences(of: "</div\\s*>", with: "\n", options: .regularExpression)
-    s = s.replacingOccurrences(of: "</li\\s*>", with: "\n", options: .regularExpression)
-    s = s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+    for (regex, replacement) in ExamTextRegex.tagRules {
+        s = ExamTextRegex.replace(regex, in: s, with: replacement)
+    }
     let entities: [(String, String)] = [
         ("&nbsp;", " "), ("&emsp;", " "), ("&ensp;", " "), ("&#160;", " "),
         ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""),
@@ -577,7 +599,10 @@ func examPlainText(_ raw: String) -> String {
         let normalized = line
             .replacingOccurrences(of: "\u{00A0}", with: " ")
             .replacingOccurrences(of: "\u{3000}", with: " ")
-        var l = normalized.replacingOccurrences(of: "[ \\t]+", with: " ", options: .regularExpression)
+        var l = normalized
+        if let spaces = ExamTextRegex.spaces {
+            l = ExamTextRegex.replace(spaces, in: l, with: " ")
+        }
         l = l.trimmingCharacters(in: .whitespacesAndNewlines)
         return l
     }
@@ -645,6 +670,7 @@ func examAttributedText(_ raw: String, singleLine: Bool = false) -> AttributedSt
 // MARK: - 答题记录（仅保存在本机）
 
 /// 每套试卷的作答记录：`examId → questionId → 选项下标`，写入 Application Support/NihonList/exam-answers.json。
+@MainActor
 final class ExamProgressStore: ObservableObject {
     static let shared = ExamProgressStore()
 

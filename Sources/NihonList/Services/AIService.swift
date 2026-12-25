@@ -29,6 +29,14 @@ enum AIService {
         isConfigured(settings) ? "已配置" : "未配置"
     }
 
+    /// 仅允许 https；为避免明文传输 API Key，http 只对本机调试地址放行。
+    static func isAllowedEndpoint(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        if scheme == "https" { return true }
+        guard scheme == "http", let host = url.host?.lowercased() else { return false }
+        return host == "localhost" || host == "127.0.0.1" || host == "::1"
+    }
+
     static func normalizedEndpoint(_ raw: String) -> String {
         var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         while value.hasSuffix("/") { value.removeLast() }
@@ -207,7 +215,8 @@ enum AIService {
             let data = try await getJSON(urlString: "https://api.siliconflow.cn/v1/user/info", apiKey: key)
             let decoded = try decodeBalance(SiliconFlowBalance.self, from: data)
             if let code = decoded.code, code != 20000 {
-                throw AIError(decoded.message?.isEmpty == false ? decoded.message! : "查询失败（\(code)）")
+                let message = decoded.message ?? ""
+                throw AIError(message.isEmpty ? "查询失败（\(code)）" : message)
             }
             guard let info = decoded.data else { throw AIError("未找到余额信息") }
             guard let total = info.totalBalanceValue ?? info.chargeBalanceValue ?? info.balanceValue else {
@@ -287,8 +296,8 @@ enum AIService {
             throw AIError("请先填写 API Key")
         }
         let endpoint = normalizedEndpoint(settings.aiEndpoint)
-        guard let url = URL(string: endpoint), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
-            throw AIError("接口地址无效")
+        guard let url = URL(string: endpoint), Self.isAllowedEndpoint(url) else {
+            throw AIError("接口地址仅支持 https（本机调试地址除外）")
         }
         let model = settings.aiModel.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !model.isEmpty else { throw AIError("请填写模型名称") }

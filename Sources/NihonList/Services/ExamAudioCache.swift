@@ -24,8 +24,6 @@ final class ExamAudioCache: NSObject, ObservableObject, URLSessionDownloadDelega
     private var session: URLSession!
     private var tasks: [String: URLSessionDownloadTask] = [:]
     private var completions: [String: [(Result<URL, Error>) -> Void]] = [:]
-    private var taskExamIDs: [Int: String] = [:]
-    private var taskExpected: [Int: Int64] = [:]
 
     private override init() {
         let fm = FileManager.default
@@ -73,9 +71,10 @@ final class ExamAudioCache: NSObject, ObservableObject, URLSessionDownloadDelega
         var request = URLRequest(url: url)
         request.setValue("NihonList-iOS", forHTTPHeaderField: "User-Agent")
         let task = session.downloadTask(with: request)
+        // examID 与预期字节数随任务携带（taskDescription 创建后不可变、可跨线程安全读取），
+        // 避免 URLSession 代理队列与主线程共享字典造成的数据竞争。
+        task.taskDescription = Self.encodeTask(examID: examID, expectedBytes: expectedBytes)
         tasks[examID] = task
-        taskExamIDs[task.taskIdentifier] = examID
-        taskExpected[task.taskIdentifier] = expectedBytes
         task.resume()
     }
 
@@ -207,6 +206,17 @@ final class ExamAudioCache: NSObject, ObservableObject, URLSessionDownloadDelega
         NSError(domain: "NihonList.ExamAudioCache", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
+    private static func encodeTask(examID: String, expectedBytes: Int64) -> String {
+        "\(examID)\t\(expectedBytes)"
+    }
+
+    private static func decodeTask(_ description: String?) -> (examID: String, expectedBytes: Int64)? {
+        guard let description, let sep = description.lastIndex(of: "\t") else { return nil }
+        let examID = String(description[..<sep])
+        let expected = Int64(description[description.index(after: sep)...]) ?? 0
+        return examID.isEmpty ? nil : (examID, expected)
+    }
+
     private static func isMP3Header(_ data: Data) -> Bool {
         guard data.count >= 2 else { return false }
         let bytes = [UInt8](data.prefix(4))
@@ -217,9 +227,9 @@ final class ExamAudioCache: NSObject, ObservableObject, URLSessionDownloadDelega
     // MARK: - URLSessionDownloadDelegate
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        let taskID = downloadTask.taskIdentifier
-        guard let examID = taskExamIDs[taskID] else { return }
-        let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : (taskExpected[taskID] ?? 0)
+        guard let meta = Self.decodeTask(downloadTask.taskDescription) else { return }
+        let examID = meta.examID
+        let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : meta.expectedBytes
         let value: Double = expected > 0 ? min(1.0, Double(totalBytesWritten) / Double(expected)) : 0
         DispatchQueue.main.async { [weak self] in
             guard let self, self.downloading.contains(examID) else { return }
@@ -231,8 +241,8 @@ final class ExamAudioCache: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        let taskID = downloadTask.taskIdentifier
-        guard let examID = taskExamIDs[taskID] else { return }
+        guard let meta = Self.decodeTask(downloadTask.taskDescription) else { return }
+        let examID = meta.examID
         let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             DispatchQueue.main.async { [weak self] in
@@ -268,13 +278,13 @@ final class ExamAudioCache: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let taskID = task.taskIdentifier
-        guard let examID = taskExamIDs[taskID] else { return }
+        guard let meta = Self.decodeTask(task.taskDescription) else { return }
+        let examID = meta.examID
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.taskExamIDs[taskID] = nil
-            self.taskExpected[taskID] = nil
-            self.tasks[examID] = nil
+            if self.tasks[examID]?.taskIdentifier == task.taskIdentifier {
+                self.tasks[examID] = nil
+            }
             guard self.completions[examID] != nil else { return }
             if let error {
                 self.finish(examID: examID, result: .failure(error))

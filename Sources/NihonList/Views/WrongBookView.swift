@@ -340,7 +340,8 @@ struct WrongBookDetailView: View {
     @State private var showMaterial = false
     @State private var showAudioScript = false
     @State private var clipPlayer = ExamAudioPlayer()
-    @ObservedObject private var clipCache = ExamClipCache.shared
+    // 片段缓存只在 ExamClipPlayerView 内部观察，这里仅传引用。
+    private var clipCache: ExamClipCache { ExamClipCache.shared }
     @State private var showAI = false
     @State private var aiText: String?
     @State private var aiError: String?

@@ -5,13 +5,11 @@ import SwiftUI
 struct ExamOverviewView: View {
     let exam: ExamIndexEntry
     @EnvironmentObject private var presenter: ExamDetailPresenter
-    @ObservedObject private var audioCache = ExamAudioCache.shared
     @ObservedObject private var progress = ExamProgressStore.shared
     @State private var showClearRecordConfirm = false
 
     private var examDuration: TimeInterval { ExamStore.durationSeconds(tag: exam.tag) }
     private var hasAudio: Bool { ExamStore.shared.audio(for: exam) != nil }
-    private var audioDownloaded: Bool { (exam.examID.map { audioCache.hasLocal($0) } ?? false) }
     private var examID: String { exam.examID ?? "" }
 
     var body: some View {
@@ -82,8 +80,10 @@ struct ExamOverviewView: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundColor(.secondary)
             HStack(spacing: 12) {
-                infoTile(title: "考试时长", value: "\(Int(examDuration) / 60) 分钟")
-                infoTile(title: "听力音频", value: hasAudio ? (audioDownloaded ? "已下载" : "按需下载") : "暂无")
+                infoTile(title: "考试时长") { Text("\(Int(examDuration) / 60) 分钟") }
+                infoTile(title: "听力音频") {
+                    ExamAudioAvailabilityText(examID: examID, hasAudio: hasAudio)
+                }
             }
             let answered = progress.answeredCount(examID: examID)
             if answered > 0 {
@@ -104,12 +104,12 @@ struct ExamOverviewView: View {
         }
     }
 
-    private func infoTile(title: String, value: String) -> some View {
+    private func infoTile<Content: View>(title: String, @ViewBuilder value: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.system(size: 13))
                 .foregroundColor(.secondary)
-            Text(value)
+            value()
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundColor(.primary)
         }

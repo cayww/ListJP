@@ -113,9 +113,11 @@ final class SyncRevisionClock {
 // MARK: - Known state & digests
 
 /// 本机对某一条目上次同步时的摘要与版本；digest == nil 表示删除墓碑。
+/// deletedAt 记录墓碑创建时间，用于按时间回收长期保留的墓碑（旧数据没有该字段时视为 nil，不回收）。
 struct KnownEntry: Codable, Equatable {
     var digest: String?
     var revision: SyncRevision
+    var deletedAt: Date? = nil
 }
 
 struct SyncKnownMeta: Codable, Equatable {
@@ -144,6 +146,14 @@ struct SyncKnownMeta: Codable, Equatable {
 struct SyncedEntry<Value: Codable & Equatable>: Codable, Equatable {
     let value: Value?
     let revision: SyncRevision
+    /// 墓碑创建时间（仅 value == nil 时有意义）；随条目一起传播，便于各设备按同一时间点回收。
+    var deletedAt: Date? = nil
+
+    init(value: Value?, revision: SyncRevision, deletedAt: Date? = nil) {
+        self.value = value
+        self.revision = revision
+        self.deletedAt = deletedAt
+    }
 }
 
 /// 一台设备对一个集合域的视图：每个条目自带最后一次编辑的版本。
@@ -381,6 +391,10 @@ struct PreferencesMergeResult {
 }
 
 enum SyncMergeEngine {
+    /// 删除墓碑的保留时长：超过该时间的墓碑在合并时被回收，避免 sync-known 与设备文件随删除操作无限增长。
+    /// 远端设备离线超过该时长后重新同步，可能让已删除条目重新出现，因此取值足够长。
+    static let tombstoneRetention: TimeInterval = 180 * 24 * 60 * 60
+
     /// 集合域：读远端所有设备的文件，观察版本，记录本机改动，按条目 LWW 合并，生成自己的发布视图。
     static func mergeCollection<Value: Codable & Equatable>(
         domain: SyncDomain,
@@ -405,15 +419,16 @@ enum SyncMergeEngine {
                 localEdits = true
             }
         }
+        let now = Date()
         for key in Array(known.keys) where known[key]?.digest != nil && localItems[key] == nil {
-            known[key] = KnownEntry(digest: nil, revision: try clock.nextRevision())
+            known[key] = KnownEntry(digest: nil, revision: try clock.nextRevision(), deletedAt: now)
             localEdits = true
         }
 
         var winners: [String: SyncedEntry<Value>] = [:]
         for (key, entry) in known {
             if entry.digest == nil {
-                winners[key] = SyncedEntry(value: nil, revision: entry.revision)
+                winners[key] = SyncedEntry(value: nil, revision: entry.revision, deletedAt: entry.deletedAt)
             } else if let value = localItems[key] {
                 winners[key] = SyncedEntry(value: value, revision: entry.revision)
             }
@@ -425,6 +440,12 @@ enum SyncMergeEngine {
                 winners[key] = entry
             }
         }
+        // 墓碑回收：保留足够久（默认 180 天）确保各设备都已读到删除；更早的直接从结果与本机发布视图移除。
+        let tombstoneCutoff = now.addingTimeInterval(-SyncMergeEngine.tombstoneRetention)
+        winners = winners.filter { _, entry in
+            guard entry.value == nil, let deletedAt = entry.deletedAt else { return true }
+            return deletedAt >= tombstoneCutoff
+        }
 
         var items: [String: Value] = [:]
         var newKnown: [String: KnownEntry] = [:]
@@ -433,14 +454,14 @@ enum SyncMergeEngine {
                 items[key] = value
                 newKnown[key] = KnownEntry(digest: SyncDigest.hash(value), revision: entry.revision)
             } else {
-                newKnown[key] = KnownEntry(digest: nil, revision: entry.revision)
+                newKnown[key] = KnownEntry(digest: nil, revision: entry.revision, deletedAt: entry.deletedAt)
             }
         }
 
         var ownEntries: [String: SyncedEntry<Value>] = [:]
         for (key, entry) in newKnown {
             if entry.digest == nil {
-                ownEntries[key] = SyncedEntry(value: nil, revision: entry.revision)
+                ownEntries[key] = SyncedEntry(value: nil, revision: entry.revision, deletedAt: entry.deletedAt)
             } else if let value = items[key] {
                 ownEntries[key] = SyncedEntry(value: value, revision: entry.revision)
             }
@@ -494,13 +515,14 @@ enum SyncMergeEngine {
                     localEdits = true
                 }
             }
+            let deleteTime = Date()
             for key in Array(known.keys) where known[key]?.digest != nil && localFields[key] == nil {
-                known[key] = KnownEntry(digest: nil, revision: try clock.nextRevision())
+                known[key] = KnownEntry(digest: nil, revision: try clock.nextRevision(), deletedAt: deleteTime)
                 localEdits = true
             }
             for (key, entry) in known {
                 if entry.digest == nil {
-                    winners[key] = SyncedEntry(value: nil, revision: entry.revision)
+                    winners[key] = SyncedEntry(value: nil, revision: entry.revision, deletedAt: entry.deletedAt)
                 } else if let value = localFields[key] {
                     winners[key] = SyncedEntry(value: value, revision: entry.revision)
                 }
@@ -514,6 +536,13 @@ enum SyncMergeEngine {
             }
         }
 
+        // 与集合域相同：按 deletedAt 回收过期墓碑。
+        let tombstoneCutoff = Date().addingTimeInterval(-Self.tombstoneRetention)
+        winners = winners.filter { _, entry in
+            guard entry.value == nil, let deletedAt = entry.deletedAt else { return true }
+            return deletedAt >= tombstoneCutoff
+        }
+
         var mergedFields: [String: JSONValue] = [:]
         var newKnown: [String: KnownEntry] = [:]
         for (key, entry) in winners {
@@ -521,7 +550,7 @@ enum SyncMergeEngine {
                 mergedFields[key] = value
                 newKnown[key] = KnownEntry(digest: SyncDigest.hash(value), revision: entry.revision)
             } else {
-                newKnown[key] = KnownEntry(digest: nil, revision: entry.revision)
+                newKnown[key] = KnownEntry(digest: nil, revision: entry.revision, deletedAt: entry.deletedAt)
             }
         }
         let mergedSettings = SyncSettingsCodec.settings(fromFields: mergedFields)
@@ -529,7 +558,7 @@ enum SyncMergeEngine {
         var ownEntries: [String: SyncedEntry<JSONValue>] = [:]
         for (key, entry) in newKnown {
             if entry.digest == nil {
-                ownEntries[key] = SyncedEntry(value: nil, revision: entry.revision)
+                ownEntries[key] = SyncedEntry(value: nil, revision: entry.revision, deletedAt: entry.deletedAt)
             } else if let value = mergedFields[key] {
                 ownEntries[key] = SyncedEntry(value: value, revision: entry.revision)
             }

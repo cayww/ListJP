@@ -1,8 +1,11 @@
 import Foundation
 import AVFoundation
+import os
 #if canImport(UIKit)
 import UIKit
 #endif
+
+private let speechLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "NihonList", category: "Speech")
 
 /// 单次发音：走媒体音量并压低其他音频；只在前台播放，结束后立即释放会话，
 /// 因此不会留下 Now Playing / 灵动岛入口。
@@ -12,7 +15,7 @@ func configureShortSpeechAudioSession(tts: Bool = false) {
         try session.setCategory(.playback, mode: tts ? .voicePrompt : .default, options: [.duckOthers])
         try session.setActive(true)
     } catch {
-        print("AVAudioSession short speech setup failed: \(error)")
+        speechLogger.error("AVAudioSession short speech setup failed: \(error.localizedDescription, privacy: .public)")
     }
 }
 
@@ -23,7 +26,7 @@ func configureContinuousAudioSession() {
         try session.setCategory(.playback, mode: .spokenAudio, options: [])
         try session.setActive(true)
     } catch {
-        print("AVAudioSession continuous playback setup failed: \(error)")
+        speechLogger.error("AVAudioSession continuous playback setup failed: \(error.localizedDescription, privacy: .public)")
     }
 }
 
@@ -34,7 +37,7 @@ func deactivateAudioSessionIfIdle() {
     do {
         try session.setActive(false, options: .notifyOthersOnDeactivation)
     } catch {
-        print("AVAudioSession deactivation failed: \(error)")
+        speechLogger.error("AVAudioSession deactivation failed: \(error.localizedDescription, privacy: .public)")
     }
 }
 

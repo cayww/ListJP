@@ -9,7 +9,9 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Group {
-                if store.plan == nil && store.grammarPlan == nil {
+                if !store.isReady {
+                    LaunchPlaceholderView()
+                } else if store.plan == nil && store.grammarPlan == nil {
                     SetupView()
                 } else {
                     MainStudyView()
@@ -21,20 +23,12 @@ struct RootView: View {
             }
         }
         .tint(.brandBlue)
-        .onAppear {
-            let s = store.settings
-            if s.reminderEnabled {
-                NotificationService.shared.sync(
-                    enabled: true,
-                    hour: s.reminderHour,
-                    minute: s.reminderMinute
-                )
-            }
-            SyncService.shared.handleForeground()
-            store.syncAppBadge()
-            store.beginStudySession()
+        .onAppear { bootstrapIfReady() }
+        .onChange(of: store.isReady) { _, ready in
+            if ready { bootstrapIfReady() }
         }
         .onChange(of: scenePhase) { _, phase in
+            guard store.isReady else { return }
             switch phase {
             case .active:
                 SyncService.shared.handleForeground()
@@ -51,6 +45,36 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.2), value: store.toast)
         .environmentObject(store)
         .environmentObject(examPresenter)
+    }
+
+    /// 启动加载完成后再触发提醒 / 同步 / 打卡，避免用空的初始状态执行副作用。
+    private func bootstrapIfReady() {
+        guard store.isReady else { return }
+        let s = store.settings
+        if s.reminderEnabled {
+            NotificationService.shared.sync(
+                enabled: true,
+                hour: s.reminderHour,
+                minute: s.reminderMinute
+            )
+        }
+        SyncService.shared.handleForeground()
+        store.syncAppBadge()
+        store.beginStudySession()
+    }
+}
+
+/// 后台加载 SQLite / 内置词库期间显示与启动页一致的静态背景，避免闪现空数据的设置页。
+private struct LaunchPlaceholderView: View {
+    var body: some View {
+        ZStack {
+            Color(red: 0.9608, green: 0.9608, blue: 0.9490)
+                .ignoresSafeArea()
+            Image("AppIcon")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 220, height: 220)
+        }
     }
 }
 

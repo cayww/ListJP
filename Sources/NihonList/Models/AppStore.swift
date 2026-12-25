@@ -8,6 +8,8 @@ import Combine
 @MainActor
 final class AppStore: ObservableObject {
     @Published private(set) var state: PersistedState
+    /// 启动后台加载（SQLite + 内置词库解码）完成后置为 true；此前界面只显示启动占位。
+    @Published private(set) var isReady = false
     @Published var viewDay: Int = 1
     @Published var selectedTaskID: String?
     @Published var grammarViewDay: Int = 1
@@ -19,7 +21,9 @@ final class AppStore: ObservableObject {
     private static let collectionPrefix = "collection:"
 
     private let database: SQLiteDatabase
-    private var saveWork: DispatchWorkItem?
+    /// 所有落库 / 自动备份写入串行执行，避免主线程被整库重写阻塞，也避免备份并发写同一文件。
+    private let saveQueue = DispatchQueue(label: "com.cay.nihonlist.persistence", qos: .utility)
+    private var saveTask: Task<Void, Never>?
     private var lastBadgeCount: Int?
 
     init() {
@@ -29,13 +33,35 @@ final class AppStore: ObservableObject {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let database = SQLiteDatabase(url: dir.appendingPathComponent("state.sqlite"))
         self.database = database
-        self.state = database.loadState() ?? PersistedState()
-        applyLibrarySettings()
-        if let p = self.plan {
-            self.viewDay = min(max(1, p.currentDay), self.maxDay(p))
+        self.state = PersistedState()
+        startInitialLoad(database: database)
+    }
+
+    /// 启动加载：SQLite 全量读取与内置词库/语法库 JSON 解码都放后台，完成后回主线程发布。
+    private func startInitialLoad(database: SQLiteDatabase) {
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let loaded = database.loadState()
+            // 预热静态词库 / 语法库与搜索索引（首次访问要解码十几 MB JSON、做数万条文本归一化）。
+            _ = VocabStore.shared
+            _ = GrammarStore.shared
+            _ = SearchView.allRows
+            _ = GrammarLibraryView.allLibraryPoints
+            _ = GrammarLibraryView.searchTextCache
+            _ = GrammarLibraryView.fuzzyTextCache
+            await MainActor.run { [weak self] in
+                self?.finishInitialLoad(loaded)
+            }
         }
-        if let g = self.grammarPlan {
-            self.grammarViewDay = min(max(1, g.currentDay), self.grammarMaxDay(g))
+    }
+
+    private func finishInitialLoad(_ loaded: PersistedState?) {
+        state = loaded ?? PersistedState()
+        applyLibrarySettings()
+        if let p = plan {
+            viewDay = min(max(1, p.currentDay), maxDay(p))
+        }
+        if let g = grammarPlan {
+            grammarViewDay = min(max(1, g.currentDay), grammarMaxDay(g))
         }
         SyncService.shared.attach(
             provideState: { [weak self] in self?.state ?? PersistedState() },
@@ -43,37 +69,51 @@ final class AppStore: ObservableObject {
         )
         SyncService.shared.start()
         syncBadgeIfNeeded()
+        isReady = true
     }
 
     // MARK: Persistence
 
     private func scheduleSave() {
         syncBadgeIfNeeded()
-        saveWork?.cancel()
+        saveTask?.cancel()
         let snapshot = state
+        saveTask = Task.detached(priority: .utility) { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.enqueueSave(snapshot, notifySync: true)
+        }
+    }
+
+    /// 将写入排进串行落库队列：SQLite 全量重写与自动备份都在后台队列执行，主线程只做入队。
+    private func enqueueSave(_ snapshot: PersistedState, notifySync: Bool) {
         let database = self.database
-        let work = DispatchWorkItem {
+        let autoBackupEnabled = snapshot.settings.autoBackupEnabled
+        saveQueue.async {
             database.saveState(snapshot)
             if let data = try? JSONEncoder().encode(snapshot) {
-                AutoBackup.shared.backupIfNeeded(data: data, enabled: snapshot.settings.autoBackupEnabled)
+                AutoBackup.shared.backupIfNeeded(data: data, enabled: autoBackupEnabled)
             }
-            DispatchQueue.main.async {
-                SyncService.shared.scheduleSync()
+            if notifySync {
+                DispatchQueue.main.async {
+                    SyncService.shared.scheduleSync()
+                }
             }
         }
-        saveWork = work
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     func saveNow(notifySync: Bool = true) {
-        saveWork?.cancel()
-        database.saveState(state)
-        if let data = try? JSONEncoder().encode(state) {
-            AutoBackup.shared.backupIfNeeded(data: data, enabled: state.settings.autoBackupEnabled)
-        }
+        saveTask?.cancel()
+        let snapshot = state
+        enqueueSave(snapshot, notifySync: notifySync)
         syncBadgeIfNeeded()
-        if notifySync {
-            SyncService.shared.scheduleSync()
+    }
+
+    /// 等待已排队的落库与备份全部完成（导出 / 恢复等需要确保落盘的异步场景）。
+    func saveNowAndWait(notifySync: Bool = true) async {
+        saveNow(notifySync: notifySync)
+        await withCheckedContinuation { continuation in
+            saveQueue.async { continuation.resume() }
         }
     }
 
@@ -1587,7 +1627,7 @@ final class AppStore: ObservableObject {
     func starredGrammarPoints() -> [GrammarPoint] {
         let map = state.grammarStates ?? [:]
         let all = GrammarStore.shared.allItemsAcrossLibraries
-        let order = Dictionary(uniqueKeysWithValues: all.enumerated().map { ($0.element.id, $0.offset) })
+        let order = Dictionary(all.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         return all
             .filter { map[$0.id]?.starred ?? false }
             .sorted { lhs, rhs in

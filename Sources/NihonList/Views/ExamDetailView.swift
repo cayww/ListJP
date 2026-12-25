@@ -22,14 +22,17 @@ struct ExamDetailView: View {
     /// 原文 / 译文展开状态由父视图持有，避免 LazyVStack 重建 cell 时丢失。
     @State private var expandedTextKeys: Set<String> = []
     @State private var examAnswers: [String: Int] = [:]
-    @State private var examRemaining: Int = 0
     @State private var examStarted = false
+    /// 每次开始/重新开始考试都会换新 ID，让倒计时子视图以初始时间重建，把每秒 tick 留在子视图内部。
+    @State private var examRunID = UUID()
     @State private var examPaused = false
     @State private var examTimeUp = false
     @State private var examWasPlaying = false
     @State private var loadedRowLimit = 60
     private var audioCache: ExamAudioCache { ExamAudioCache.shared }
-    @ObservedObject private var clipCache = ExamClipCache.shared
+    // 片段缓存只在叶子视图（ExamClipPlayerView）里观察，父视图只传引用，
+    // 避免 1% 下载进度带动整页重算。
+    private var clipCache: ExamClipCache { ExamClipCache.shared }
     @ObservedObject private var progress = ExamProgressStore.shared
 
     private var examID: String { exam.examID ?? "" }
@@ -98,13 +101,14 @@ struct ExamDetailView: View {
             if isExam {
                 if examStarted {
                     ExamCountdownView(
-                        remaining: $examRemaining,
+                        initialRemaining: Int(examDurationSeconds),
                         unanswered: max(0, (loader.paper?.totalQuestions ?? 0) - examAnswers.count),
-                        onExpire: { finishExam() },
-                        onSubmit: { finishExam() },
+                        onExpire: { finishExam(remaining: 0) },
+                        onSubmit: { remaining in finishExam(remaining: remaining) },
                         onRestart: { restartExam() },
                         isPaused: audioPauseBinding
                     )
+                    .id(examRunID)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
                 } else {
@@ -167,7 +171,7 @@ struct ExamDetailView: View {
 
     private func startExam() {
         examAnswers = [:]
-        examRemaining = Int(examDurationSeconds)
+        examRunID = UUID()
         examTimeUp = false
         examPaused = false
         examWasPlaying = false
@@ -183,7 +187,6 @@ struct ExamDetailView: View {
     /// 清空考试作答状态（仅本页有效，离开即重置）。
     private func resetExamState() {
         examAnswers = [:]
-        examRemaining = Int(examDurationSeconds)
         examStarted = false
         examPaused = false
         examTimeUp = false
@@ -191,7 +194,7 @@ struct ExamDetailView: View {
     }
 
     /// 交卷或时间到：锁定答案并记录成绩；错题不自动收录，可在题目上手动加入错题本。
-    private func finishExam() {
+    private func finishExam(remaining: Int) {
         guard !examTimeUp else { return }
         examTimeUp = true
         examPaused = false
@@ -226,8 +229,8 @@ struct ExamDetailView: View {
                     catStats[key] = stat
                 }
             }
-            // 用剩余时间反推实际用时：暂停期间不倒计时，也不计入用时
-            let elapsed = Int(examDurationSeconds) - examRemaining
+            // 用倒计时子视图交回的剩余时间反推实际用时：暂停期间不倒计时，也不计入用时
+            let elapsed = Int(examDurationSeconds) - remaining
             store.addExamRecord(ExamRecord(
                 id: UUID().uuidString,
                 examID: examID,
@@ -786,7 +789,7 @@ private struct ExamListeningGroupCard: View {
     let onChoose: (Int, ExamQuestion) -> Void
     @Binding var showScript: Bool
     @Binding var showTranslation: Bool
-    @ObservedObject var clipCache: ExamClipCache
+    let clipCache: ExamClipCache
     @ObservedObject var clipPlayer: ExamAudioPlayer
     let onWillPlayClip: () -> Void
 
@@ -1239,14 +1242,23 @@ private func examRateText(_ value: Double) -> String {
 // MARK: - 考试倒计时
 
 private struct ExamCountdownView: View {
-    @Binding var remaining: Int
     let unanswered: Int
     let onExpire: () -> Void
-    let onSubmit: () -> Void
+    let onSubmit: (Int) -> Void
     let onRestart: () -> Void
     @Binding var isPaused: Bool
+    @State private var remaining: Int
     @State private var showSubmitConfirm = false
     @State private var showRestartConfirm = false
+
+    init(initialRemaining: Int, unanswered: Int, onExpire: @escaping () -> Void, onSubmit: @escaping (Int) -> Void, onRestart: @escaping () -> Void, isPaused: Binding<Bool>) {
+        self.unanswered = unanswered
+        self.onExpire = onExpire
+        self.onSubmit = onSubmit
+        self.onRestart = onRestart
+        self._isPaused = isPaused
+        self._remaining = State(initialValue: initialRemaining)
+    }
 
     private var expired: Bool { remaining <= 0 }
     private var canSubmit: Bool { unanswered == 0 }
@@ -1305,7 +1317,7 @@ private struct ExamCountdownView: View {
         .padding(.vertical, 12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
         .alert("交卷", isPresented: $showSubmitConfirm) {
-            Button("交卷", role: .destructive) { onSubmit() }
+            Button("交卷", role: .destructive) { onSubmit(remaining) }
             Button("取消", role: .cancel) {}
         } message: {
             Text("交卷后将锁定答案，错题可在题目上手动加入错题本。")

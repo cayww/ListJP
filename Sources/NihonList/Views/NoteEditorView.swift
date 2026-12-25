@@ -28,7 +28,8 @@ struct NoteEditorView: View {
     @State private var contextContentHeight: CGFloat = 0
     @State private var showAudioScript = false
     @State private var clipPlayer = ExamAudioPlayer()
-    @ObservedObject private var clipCache = ExamClipCache.shared
+    // 片段缓存只在 ExamClipPlayerView 内部观察，这里仅传引用。
+    private var clipCache: ExamClipCache { ExamClipCache.shared }
 
     init(
         noteKey: String,

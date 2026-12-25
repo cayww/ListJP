@@ -7,7 +7,6 @@ import SwiftUI
 struct ExamStudyView: View {
     @AppStorage("examSelectedLevel") private var selectedLevel: String = "N1"
     @AppStorage("examSortNewestFirst") private var sortNewestFirst: Bool = true
-    @ObservedObject private var audioCache = ExamAudioCache.shared
     @EnvironmentObject private var examPresenter: ExamDetailPresenter
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var sheetItem: ExamSheet?
@@ -464,7 +463,6 @@ struct ExamStudyView: View {
 
     private func examRow(_ exam: ExamIndexEntry, selected: Bool = false) -> some View {
         let examID = exam.examID ?? ""
-        let downloaded = !examID.isEmpty && audioCache.hasLocal(examID)
         return HStack(spacing: 12) {
             Text(exam.tag ?? "JLPT")
                 .font(.system(size: 14, weight: .semibold))
@@ -482,11 +480,7 @@ struct ExamStudyView: View {
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     Text("JLPT \(exam.tag ?? "")")
-                    if downloaded {
-                        Image(systemName: "checkmark.circle")
-                            .foregroundColor(.doneGreen)
-                            .accessibilityLabel("听力已下载")
-                    }
+                    ExamAudioDownloadedBadge(examID: examID)
                 }
                 .font(.system(size: 14))
                 .foregroundColor(.secondary)
@@ -525,5 +519,51 @@ struct ExamStudyView: View {
         case .notes:
             NotesListView(scope: .exam)
         }
+    }
+}
+
+// MARK: - 听力下载状态叶子视图
+
+/// 只跟随「下载集合」变化（不订阅 1% 进度）的小徽标：
+/// 让真题列表不因批量预下载的进度刷新而整页重绘。
+struct ExamAudioDownloadedBadge: View {
+    let examID: String
+    @State private var downloaded = false
+
+    var body: some View {
+        Group {
+            if downloaded {
+                Image(systemName: "checkmark.circle")
+                    .foregroundColor(.doneGreen)
+                    .accessibilityLabel("听力已下载")
+            }
+        }
+        .onAppear { refresh() }
+        .onReceive(ExamAudioCache.shared.$downloading) { _ in refresh() }
+        .onReceive(ExamAudioCache.shared.$cachedBytes) { _ in refresh() }
+    }
+
+    private func refresh() {
+        let value = !examID.isEmpty && ExamAudioCache.shared.hasLocal(examID)
+        if value != downloaded { downloaded = value }
+    }
+}
+
+/// 试卷信息页的听力状态文字（已下载 / 按需下载 / 暂无），同样只跟随下载集合变化。
+struct ExamAudioAvailabilityText: View {
+    let examID: String
+    let hasAudio: Bool
+    @State private var downloaded = false
+
+    var body: some View {
+        Text(hasAudio ? (downloaded ? "已下载" : "按需下载") : "暂无")
+            .onAppear { refresh() }
+            .onReceive(ExamAudioCache.shared.$downloading) { _ in refresh() }
+            .onReceive(ExamAudioCache.shared.$cachedBytes) { _ in refresh() }
+    }
+
+    private func refresh() {
+        let value = !examID.isEmpty && ExamAudioCache.shared.hasLocal(examID)
+        if value != downloaded { downloaded = value }
     }
 }

@@ -1,12 +1,15 @@
 import Foundation
 import SQLite3
+import os
 
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+private let sqliteLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "NihonList", category: "SQLite")
 
 /// 基于 SQLite 的持久化层：保存学习数据（settings / 单词状态 / 计划 / 打卡 / 语法状态等）
 /// 与 AI 释义缓存。每个表的主键用业务 ID，所有写入在同一事务内完成；
 /// 各方法通过内部串行队列串行化，可从任意线程调用。
-final class SQLiteDatabase {
+/// 所有访问都在内部串行队列上执行，可安全跨线程传递引用。
+final class SQLiteDatabase: @unchecked Sendable {
     private var db: OpaquePointer?
     private let queue = DispatchQueue(label: "com.cay.nihonlist.sqlite")
 
@@ -230,53 +233,66 @@ final class SQLiteDatabase {
         }
     }
 
-    /// 将完整状态写入 SQLite（单事务全量替换）。状态中各集合本身是稀疏的，写入量很小。
-    func saveState(_ state: PersistedState) {
+    /// 将完整状态写入 SQLite（单事务全量替换）。任一步失败即回滚并保留旧数据。
+    @discardableResult
+    func saveState(_ state: PersistedState) -> Bool {
         queue.sync {
-            guard db != nil else { return }
-            exec("BEGIN IMMEDIATE TRANSACTION;")
-
-            if let stmt = prepare("INSERT OR REPLACE INTO settings (id, json) VALUES (1, ?)") {
-                bindText(stmt, 1, encodeJSON(state.settings) ?? "{}")
-                sqlite3_step(stmt)
-                sqlite3_finalize(stmt)
-            }
-
-            exec("DELETE FROM meta;")
-            setMeta("schema_version", "1")
-            if let raw = state.lastLevelRaw { setMeta("last_level_raw", raw) }
-            if let raw = state.grammarLastKeyRaw { setMeta("grammar_last_key_raw", raw) }
-
-            exec("DELETE FROM word_states;")
-            if let stmt = prepare("INSERT INTO word_states (word_id, hardness, starred_at, meaning_override) VALUES (?, ?, ?, ?)") {
-                for (id, ws) in state.wordStates {
-                    sqlite3_reset(stmt)
-                    sqlite3_clear_bindings(stmt)
-                    bindText(stmt, 1, id)
-                    bindInt(stmt, 2, ws.hardness)
-                    bindDate(stmt, 3, ws.starredAt)
-                    bindText(stmt, 4, ws.meaningOverride)
-                    sqlite3_step(stmt)
+            guard db != nil else { return false }
+            guard exec("BEGIN IMMEDIATE TRANSACTION;") else { return false }
+            do {
+                try writeAll(state)
+                guard exec("COMMIT;") else {
+                    throw SQLiteError.statementFailed("COMMIT 失败：\(lastErrorMessage())")
                 }
-                sqlite3_finalize(stmt)
+                return true
+            } catch {
+                sqliteLogger.error("saveState 失败，已回滚：\(error.localizedDescription, privacy: .public)")
+                exec("ROLLBACK;")
+                return false
             }
+        }
+    }
 
-            exec("DELETE FROM plans;")
-            if let stmt = prepare("INSERT INTO plans (plan_key, current_day, json) VALUES (?, ?, ?)") {
-                for (key, plan) in state.plans {
-                    sqlite3_reset(stmt)
-                    sqlite3_clear_bindings(stmt)
-                    bindText(stmt, 1, key)
-                    bindInt(stmt, 2, plan.currentDay)
-                    bindText(stmt, 3, encodeJSON(plan) ?? "{}")
-                    sqlite3_step(stmt)
-                }
-                sqlite3_finalize(stmt)
+    /// 在已开启的事务内写入全部表；任一步出错抛出，由调用方回滚。
+    private func writeAll(_ state: PersistedState) throws {
+        try run("INSERT OR REPLACE INTO settings (id, json) VALUES (1, ?)") { stmt in
+            bindText(stmt, 1, try encodeJSONStrict(state.settings))
+            try step(stmt)
+        }
+
+        try execChecked("DELETE FROM meta;")
+        try setMetaChecked("schema_version", "1")
+        if let raw = state.lastLevelRaw { try setMetaChecked("last_level_raw", raw) }
+        if let raw = state.grammarLastKeyRaw { try setMetaChecked("grammar_last_key_raw", raw) }
+
+        try execChecked("DELETE FROM word_states;")
+        try run("INSERT INTO word_states (word_id, hardness, starred_at, meaning_override) VALUES (?, ?, ?, ?)") { stmt in
+            for (id, ws) in state.wordStates {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+                bindText(stmt, 1, id)
+                bindInt(stmt, 2, ws.hardness)
+                bindDate(stmt, 3, ws.starredAt)
+                bindText(stmt, 4, ws.meaningOverride)
+                try step(stmt)
             }
+        }
 
-            exec("DELETE FROM grammar_states;")
-            if let stmt = prepare("INSERT INTO grammar_states (point_id, mastered, starred, hardness) VALUES (?, ?, ?, ?)"),
-               let grammarStates = state.grammarStates {
+        try execChecked("DELETE FROM plans;")
+        try run("INSERT INTO plans (plan_key, current_day, json) VALUES (?, ?, ?)") { stmt in
+            for (key, plan) in state.plans {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+                bindText(stmt, 1, key)
+                bindInt(stmt, 2, plan.currentDay)
+                bindText(stmt, 3, try encodeJSONStrict(plan))
+                try step(stmt)
+            }
+        }
+
+        try execChecked("DELETE FROM grammar_states;")
+        if let grammarStates = state.grammarStates {
+            try run("INSERT INTO grammar_states (point_id, mastered, starred, hardness) VALUES (?, ?, ?, ?)") { stmt in
                 for (id, gs) in grammarStates {
                     sqlite3_reset(stmt)
                     sqlite3_clear_bindings(stmt)
@@ -284,40 +300,39 @@ final class SQLiteDatabase {
                     bindInt(stmt, 2, gs.mastered ? 1 : 0)
                     bindInt(stmt, 3, gs.starred ? 1 : 0)
                     bindOptionalInt(stmt, 4, gs.hardness)
-                    sqlite3_step(stmt)
+                    try step(stmt)
                 }
-                sqlite3_finalize(stmt)
             }
+        }
 
-            exec("DELETE FROM grammar_plans;")
-            if let stmt = prepare("INSERT INTO grammar_plans (plan_key, current_day, json) VALUES (?, ?, ?)"),
-               let grammarPlans = state.grammarPlans {
+        try execChecked("DELETE FROM grammar_plans;")
+        if let grammarPlans = state.grammarPlans {
+            try run("INSERT INTO grammar_plans (plan_key, current_day, json) VALUES (?, ?, ?)") { stmt in
                 for (key, plan) in grammarPlans {
                     sqlite3_reset(stmt)
                     sqlite3_clear_bindings(stmt)
                     bindText(stmt, 1, key)
                     bindInt(stmt, 2, plan.currentDay)
-                    bindText(stmt, 3, encodeJSON(plan) ?? "{}")
-                    sqlite3_step(stmt)
+                    bindText(stmt, 3, try encodeJSONStrict(plan))
+                    try step(stmt)
                 }
-                sqlite3_finalize(stmt)
             }
+        }
 
-            exec("DELETE FROM study_log;")
-            if let stmt = prepare("INSERT INTO study_log (day_key, json) VALUES (?, ?)") {
-                for (key, record) in state.studyLog {
-                    sqlite3_reset(stmt)
-                    sqlite3_clear_bindings(stmt)
-                    bindText(stmt, 1, key)
-                    bindText(stmt, 2, encodeJSON(record) ?? "{}")
-                    sqlite3_step(stmt)
-                }
-                sqlite3_finalize(stmt)
+        try execChecked("DELETE FROM study_log;")
+        try run("INSERT INTO study_log (day_key, json) VALUES (?, ?)") { stmt in
+            for (key, record) in state.studyLog {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+                bindText(stmt, 1, key)
+                bindText(stmt, 2, try encodeJSONStrict(record))
+                try step(stmt)
             }
+        }
 
-            exec("DELETE FROM ai_explanations;")
-            if let stmt = prepare("INSERT OR REPLACE INTO ai_explanations (kind, item_id, content, provider, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)"),
-               let explanations = state.aiExplanations {
+        try execChecked("DELETE FROM ai_explanations;")
+        if let explanations = state.aiExplanations {
+            try run("INSERT OR REPLACE INTO ai_explanations (kind, item_id, content, provider, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)") { stmt in
                 for (cacheKey, item) in explanations {
                     let parts = cacheKey.split(separator: ":", maxSplits: 1).map(String.init)
                     let kind = parts.count > 1 ? parts[0] : ""
@@ -331,54 +346,95 @@ final class SQLiteDatabase {
                     bindText(stmt, 5, item.model)
                     bindDate(stmt, 6, item.createdAt)
                     bindDate(stmt, 7, item.updatedAt)
-                    sqlite3_step(stmt)
+                    try step(stmt)
                 }
-                sqlite3_finalize(stmt)
             }
+        }
 
-            exec("DELETE FROM wrong_book;")
-            if let stmt = prepare("INSERT INTO wrong_book (id, json, sort_order) VALUES (?, ?, ?)"),
-               let entries = state.wrongBook {
+        try execChecked("DELETE FROM wrong_book;")
+        if let entries = state.wrongBook {
+            try run("INSERT INTO wrong_book (id, json, sort_order) VALUES (?, ?, ?)") { stmt in
                 for (index, entry) in entries.enumerated() {
                     sqlite3_reset(stmt)
                     sqlite3_clear_bindings(stmt)
                     bindText(stmt, 1, entry.id)
-                    bindText(stmt, 2, encodeJSON(entry) ?? "{}")
+                    bindText(stmt, 2, try encodeJSONStrict(entry))
                     bindInt(stmt, 3, index)
-                    sqlite3_step(stmt)
+                    try step(stmt)
                 }
-                sqlite3_finalize(stmt)
             }
+        }
 
-            exec("DELETE FROM notes;")
-            if let stmt = prepare("INSERT OR REPLACE INTO notes (note_key, json) VALUES (?, ?)"),
-               let notes = state.notes {
+        try execChecked("DELETE FROM notes;")
+        if let notes = state.notes {
+            try run("INSERT OR REPLACE INTO notes (note_key, json) VALUES (?, ?)") { stmt in
                 for (key, note) in notes {
                     sqlite3_reset(stmt)
                     sqlite3_clear_bindings(stmt)
                     bindText(stmt, 1, key)
-                    bindText(stmt, 2, encodeJSON(note) ?? "{}")
-                    sqlite3_step(stmt)
+                    bindText(stmt, 2, try encodeJSONStrict(note))
+                    try step(stmt)
                 }
-                sqlite3_finalize(stmt)
             }
+        }
 
-            exec("DELETE FROM sentence_analyses;")
-            if let stmt = prepare("INSERT OR REPLACE INTO sentence_analyses (sentence, json, updated_at) VALUES (?, ?, ?)"),
-               let records = state.sentenceAnalyses {
+        try execChecked("DELETE FROM sentence_analyses;")
+        if let records = state.sentenceAnalyses {
+            try run("INSERT OR REPLACE INTO sentence_analyses (sentence, json, updated_at) VALUES (?, ?, ?)") { stmt in
                 for record in records.values {
                     sqlite3_reset(stmt)
                     sqlite3_clear_bindings(stmt)
                     bindText(stmt, 1, record.sentence)
-                    bindText(stmt, 2, encodeJSON(record) ?? "{}")
+                    bindText(stmt, 2, try encodeJSONStrict(record))
                     bindDate(stmt, 3, record.updatedAt)
-                    sqlite3_step(stmt)
+                    try step(stmt)
                 }
-                sqlite3_finalize(stmt)
             }
-
-            exec("COMMIT;")
         }
+    }
+
+    private enum SQLiteError: LocalizedError {
+        case statementFailed(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .statementFailed(let message): return message
+            }
+        }
+    }
+
+    /// 执行一条不返回数据的语句，失败时抛出。
+    private func execChecked(_ sql: String) throws {
+        guard exec(sql) else {
+            throw SQLiteError.statementFailed("SQL 执行失败：\(lastErrorMessage())")
+        }
+    }
+
+    /// prepare + 自动 finalize；闭包内任一步失败都会向上抛出，避免半提交。
+    private func run(_ sql: String, _ body: (OpaquePointer) throws -> Void) throws {
+        guard let stmt = prepare(sql) else {
+            throw SQLiteError.statementFailed("SQL 预编译失败：\(lastErrorMessage())")
+        }
+        defer { sqlite3_finalize(stmt) }
+        try body(stmt)
+    }
+
+    private func step(_ stmt: OpaquePointer) throws {
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw SQLiteError.statementFailed("写入失败：\(lastErrorMessage())")
+        }
+    }
+
+    private func lastErrorMessage() -> String {
+        guard let db else { return "数据库未打开" }
+        return String(cString: sqlite3_errmsg(db))
+    }
+
+    private func encodeJSONStrict<T: Encodable>(_ value: T) throws -> String {
+        guard let text = encodeJSON(value) else {
+            throw SQLiteError.statementFailed("JSON 编码失败（\(T.self)）")
+        }
+        return text
     }
 
     // MARK: - Low-level helpers
@@ -390,7 +446,7 @@ final class SQLiteDatabase {
         let code = sqlite3_exec(db, sql, nil, nil, &error)
         if code != SQLITE_OK {
             if let error {
-                print("[SQLite] exec failed: \(String(cString: error))")
+                sqliteLogger.error("exec 失败：\(String(cString: error), privacy: .public)")
                 sqlite3_free(error)
             }
             return false
@@ -402,7 +458,7 @@ final class SQLiteDatabase {
         guard let db else { return nil }
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) != SQLITE_OK {
-            print("[SQLite] prepare failed: \(String(cString: sqlite3_errmsg(db)))")
+            sqliteLogger.error("prepare 失败：\(String(cString: sqlite3_errmsg(db)), privacy: .public)")
             return nil
         }
         return stmt
@@ -423,12 +479,12 @@ final class SQLiteDatabase {
         return columnText(stmt, 0)
     }
 
-    private func setMeta(_ key: String, _ value: String) {
-        guard let stmt = prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)") else { return }
-        bindText(stmt, 1, key)
-        bindText(stmt, 2, value)
-        sqlite3_step(stmt)
-        sqlite3_finalize(stmt)
+    private func setMetaChecked(_ key: String, _ value: String) throws {
+        try run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)") { stmt in
+            bindText(stmt, 1, key)
+            bindText(stmt, 2, value)
+            try step(stmt)
+        }
     }
 
     private func bindText(_ stmt: OpaquePointer?, _ index: Int32, _ value: String?) {

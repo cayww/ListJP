@@ -40,7 +40,7 @@ final class DictationController: NSObject, ObservableObject, NowPlayingControlla
         self.words = words
         self.title = title
         self.order = Array(0..<words.count)
-        self.included = Dictionary(uniqueKeysWithValues: words.map { ($0.id, true) })
+        self.included = Dictionary(words.map { ($0.id, true) }, uniquingKeysWith: { first, _ in first })
         self.currentPosition = 0
         self.showMeaning = false
         self.isPlaying = false

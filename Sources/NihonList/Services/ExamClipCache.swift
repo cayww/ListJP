@@ -23,8 +23,6 @@ final class ExamClipCache: NSObject, ObservableObject, URLSessionDownloadDelegat
     private var session: URLSession!
     private var tasks: [String: URLSessionDownloadTask] = [:]
     private var completions: [String: [(Result<URL, Error>) -> Void]] = [:]
-    private var taskExamIDs: [Int: String] = [:]
-    private var taskExpected: [Int: Int64] = [:]
 
     private override init() {
         let fm = FileManager.default
@@ -73,9 +71,10 @@ final class ExamClipCache: NSObject, ObservableObject, URLSessionDownloadDelegat
         var request = URLRequest(url: url)
         request.setValue("NihonList-iOS", forHTTPHeaderField: "User-Agent")
         let task = session.downloadTask(with: request)
+        // examID 与预期字节数随任务携带（taskDescription 创建后不可变、可跨线程安全读取），
+        // 避免 URLSession 代理队列与主线程共享字典造成的数据竞争。
+        task.taskDescription = Self.encodeTask(examID: examID, expectedBytes: expectedBytes)
         tasks[examID] = task
-        taskExamIDs[task.taskIdentifier] = examID
-        taskExpected[task.taskIdentifier] = expectedBytes
         task.resume()
     }
 
@@ -200,7 +199,7 @@ final class ExamClipCache: NSObject, ObservableObject, URLSessionDownloadDelegat
             return .failure(Self.makeError("片段包数据异常"))
         }
         let ns = data as NSData
-        guard let zip = try? ZipArchive(data: ns) else {
+        guard let zip = ZipArchive(data: ns) else {
             return .failure(Self.makeError("片段包无法解析"))
         }
         try? fm.removeItem(at: dest)
@@ -221,11 +220,23 @@ final class ExamClipCache: NSObject, ObservableObject, URLSessionDownloadDelegat
         NSError(domain: "NihonList.ExamClipCache", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
+    private static func encodeTask(examID: String, expectedBytes: Int64) -> String {
+        "\(examID)\t\(expectedBytes)"
+    }
+
+    private static func decodeTask(_ description: String?) -> (examID: String, expectedBytes: Int64)? {
+        guard let description, let sep = description.lastIndex(of: "\t") else { return nil }
+        let examID = String(description[..<sep])
+        let expected = Int64(description[description.index(after: sep)...]) ?? 0
+        return examID.isEmpty ? nil : (examID, expected)
+    }
+
     // MARK: - URLSessionDownloadDelegate
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let examID = taskExamIDs[downloadTask.taskIdentifier] else { return }
-        let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : (taskExpected[downloadTask.taskIdentifier] ?? 0)
+        guard let meta = Self.decodeTask(downloadTask.taskDescription) else { return }
+        let examID = meta.examID
+        let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : meta.expectedBytes
         let value: Double = expected > 0 ? min(1.0, Double(totalBytesWritten) / Double(expected)) : 0
         DispatchQueue.main.async { [weak self] in
             guard let self, self.downloading.contains(examID) else { return }
@@ -236,7 +247,8 @@ final class ExamClipCache: NSObject, ObservableObject, URLSessionDownloadDelegat
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let examID = taskExamIDs[downloadTask.taskIdentifier] else { return }
+        guard let meta = Self.decodeTask(downloadTask.taskDescription) else { return }
+        let examID = meta.examID
         let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             DispatchQueue.main.async { [weak self] in
@@ -251,12 +263,13 @@ final class ExamClipCache: NSObject, ObservableObject, URLSessionDownloadDelegat
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let examID = taskExamIDs[task.taskIdentifier] else { return }
+        guard let meta = Self.decodeTask(task.taskDescription) else { return }
+        let examID = meta.examID
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.taskExamIDs[task.taskIdentifier] = nil
-            self.taskExpected[task.taskIdentifier] = nil
-            self.tasks[examID] = nil
+            if self.tasks[examID]?.taskIdentifier == task.taskIdentifier {
+                self.tasks[examID] = nil
+            }
             guard self.completions[examID] != nil else { return }
             if let error { self.finish(examID: examID, result: .failure(error)) }
             else { self.finish(examID: examID, result: .failure(Self.makeError("下载未完成"))) }
@@ -274,7 +287,6 @@ private final class ZipArchive {
 
     func extract(to dir: URL) throws {
         let bytes = [UInt8](data)
-        let fm = FileManager.default
         var offset = 0
         // 遍历本地文件头 0x04034b50，zip 无目录项、无数据描述符
         while offset + 30 <= bytes.count {
@@ -300,8 +312,10 @@ private final class ZipArchive {
                 if method == 0 {
                     try fileData.write(to: dest)
                 } else {
-                    let out = Self.inflate(fileData, expected: Int(compSize) * 4 + 1024)
-                    try (out ?? fileData).write(to: dest)
+                    guard let out = Self.inflate(fileData, expected: Int(compSize) * 4 + 1024) else {
+                        throw ZipError.inflateFailed
+                    }
+                    try out.write(to: dest)
                 }
             }
             offset = dataEnd
@@ -322,6 +336,6 @@ private final class ZipArchive {
     }
 
     private enum ZipError: Error {
-        case badHeader, truncated
+        case badHeader, truncated, inflateFailed
     }
 }

@@ -6,9 +6,11 @@ struct StorageSettingsView: View {
     @ObservedObject private var audioCache = AudioCache.shared
     @ObservedObject private var exampleAudioCache = ExampleAudioCache.shared
     @ObservedObject private var paperCache = ExamPaperCache.shared
-    @ObservedObject private var examAudioCache = ExamAudioCache.shared
-    @ObservedObject private var clipCache = ExamClipCache.shared
     @ObservedObject private var pictureStore = ExamPictureStore.shared
+    // 整套听力 / 逐题片段缓存只在本页对应行（叶子视图）里订阅：
+    // 下载进度每 1% 发布一次，父视图不再观察，避免整页重绘。
+    private var examAudioCache: ExamAudioCache { ExamAudioCache.shared }
+    private var clipCache: ExamClipCache { ExamClipCache.shared }
 
     /// 真题预下载的级别，独立于真题首页的级别筛选。
     @AppStorage("examPreloadSelectedLevel") private var selectedLevel: String = "N1"
@@ -105,11 +107,6 @@ struct StorageSettingsView: View {
         }
     }
 
-    private var totalDownloadedBytes: Int64 {
-        audioCache.cachedBytes + exampleAudioCache.cachedBytes + paperCache.cachedBytes
-            + examAudioCache.cachedBytes + clipCache.cachedBytes + pictureStore.cachedBytes
-    }
-
     var body: some View {
         Form {
             topSection
@@ -188,11 +185,7 @@ struct StorageSettingsView: View {
     @ViewBuilder
     private var topSection: some View {
         Section {
-            StorageRow(
-                icon: "arrow.down.circle",
-                title: "已下载资源",
-                value: byteText(totalDownloadedBytes)
-            )
+            StorageTotalCachedRow()
         } footer: {
             Text("未预下载也可正常学习，使用时会自动按需下载并缓存。")
         }
@@ -226,8 +219,12 @@ struct StorageSettingsView: View {
             .pickerStyle(.segmented)
 
             paperRow
-            audioRow
-            clipRow
+            ExamAudioPreloadRow(level: selectedLevel, items: audioItems, batchID: audioBatchID) { ids in
+                pendingClear = .examAudioLevel(level: selectedLevel, examIDs: ids)
+            }
+            ExamClipPreloadRow(level: selectedLevel, items: clipItems, batchID: clipBatchID) { ids in
+                pendingClear = .clipLevel(level: selectedLevel, examIDs: ids)
+            }
         } header: {
             Text("真题资源")
         }
@@ -242,8 +239,8 @@ struct StorageSettingsView: View {
             cachedRow(icon: "quote.bubble", title: "例句发音", value: byteText(exampleAudioCache.exampleCachedBytes), clear: .exampleAudio, disabled: exampleAudioCache.exampleCachedCount == 0 || exampleAudioCache.isDownloadingExamples)
             cachedRow(icon: "text.book.closed", title: "语法发音", value: byteText(exampleAudioCache.grammarCachedBytes), clear: .grammarAudio, disabled: exampleAudioCache.grammarCachedCount == 0 || exampleAudioCache.isDownloadingGrammar)
             cachedRow(icon: "doc.text", title: "试卷", value: byteText(paperCache.cachedBytes), clear: .paper, disabled: paperCache.cachedBytes == 0)
-            cachedRow(icon: "headphones", title: "整套听力", value: byteText(examAudioCache.cachedBytes), clear: .examAudio, disabled: examAudioCache.cachedBytes == 0)
-            cachedRow(icon: "waveform.path.ecg", title: "逐题听力片段", value: byteText(clipCache.cachedBytes), clear: .clip, disabled: clipCache.cachedBytes == 0)
+            ExamAudioCachedRow { pendingClear = .examAudio }
+            ExamClipCachedRow { pendingClear = .clip }
             cachedRow(icon: "photo", title: "真题配图", value: byteText(pictureStore.cachedBytes), clear: .pictures, disabled: pictureStore.cachedBytes == 0)
         }
     }
@@ -447,80 +444,6 @@ struct StorageSettingsView: View {
         )
     }
 
-    private var audioRow: some View {
-        let items = audioItems
-        let downloaded = items.filter { examAudioCache.hasLocal($0.examID) }.count
-        let active = examAudioCache.batchActive && examAudioCache.batchID == audioBatchID
-        let current = examAudioCache.batchCurrentID.flatMap { examAudioCache.progress[$0] } ?? 0
-        let fraction = examAudioCache.batchTotal > 0
-            ? min(1, (Double(examAudioCache.batchDone) + current) / Double(examAudioCache.batchTotal))
-            : 0
-        return StorageRow(
-            icon: "headphones.circle",
-            title: "整套听力",
-            detail: active
-                ? "正在下载 \(min(examAudioCache.batchDone + 1, examAudioCache.batchTotal)) / \(examAudioCache.batchTotal) 套"
-                : "\(selectedLevel) · 已缓存 \(downloaded) / \(items.count) 套",
-            value: active ? nil : approxSizeText(selectedAudioPackageBytes),
-            trailing: {
-                if active {
-                    HStack(spacing: 12) {
-                        ProgressView(value: fraction)
-                            .frame(width: 56)
-                            .tint(.brandAccent)
-                        actionButton("取消") { examAudioCache.cancelBatch() }
-                    }
-                } else if !items.isEmpty && downloaded == items.count {
-                    actionButton("删除", isDestructive: true) {
-                        pendingClear = .examAudioLevel(level: selectedLevel, examIDs: items.map { $0.examID })
-                    }
-                } else {
-                    actionButton("下载") {
-                        examAudioCache.startBatch(id: audioBatchID, items)
-                    }
-                    .disabled(items.isEmpty)
-                }
-            }
-        )
-    }
-
-    private var clipRow: some View {
-        let items = clipItems
-        let downloaded = items.filter { clipCache.hasLocal($0.examID) }.count
-        let active = clipCache.batchActive && clipCache.batchID == clipBatchID
-        let current = clipCache.batchCurrentID.flatMap { clipCache.progress[$0] } ?? 0
-        let fraction = clipCache.batchTotal > 0
-            ? min(1, (Double(clipCache.batchDone) + current) / Double(clipCache.batchTotal))
-            : 0
-        return StorageRow(
-            icon: "waveform.path.ecg",
-            title: "逐题听力片段",
-            detail: active
-                ? "正在下载 \(min(clipCache.batchDone + 1, clipCache.batchTotal)) / \(clipCache.batchTotal) 套"
-                : "\(selectedLevel) · 已缓存 \(downloaded) / \(items.count) 套",
-            value: active ? nil : approxSizeText(selectedClipPackageBytes),
-            trailing: {
-                if active {
-                    HStack(spacing: 12) {
-                        ProgressView(value: fraction)
-                            .frame(width: 56)
-                            .tint(.brandAccent)
-                        actionButton("取消") { clipCache.cancelBatch() }
-                    }
-                } else if !items.isEmpty && downloaded == items.count {
-                    actionButton("删除", isDestructive: true) {
-                        pendingClear = .clipLevel(level: selectedLevel, examIDs: items.map { $0.examID })
-                    }
-                } else {
-                    actionButton("下载") {
-                        clipCache.startBatch(id: clipBatchID, items)
-                    }
-                    .disabled(items.isEmpty)
-                }
-            }
-        )
-    }
-
     // MARK: - 资源包大小估算
 
     /// 词库发音整包大小：按 R2 上实际文件抽样均值估算（NHK 约 10 KB/词，TTS 约 19 KB/词）。
@@ -559,15 +482,7 @@ struct StorageSettingsView: View {
 
     /// 近似体积文案：大文件取整，避免“约 908.5 MB”这种过度精确。
     private func approxSizeText(_ bytes: Int64) -> String {
-        guard bytes > 0 else { return "大小未知" }
-        let mb = Double(bytes) / 1_048_576
-        if mb >= 1024 {
-            return String(format: "约 %.1f GB", mb / 1024)
-        }
-        if mb >= 1 {
-            return String(format: "约 %.0f MB", mb)
-        }
-        return String(format: "约 %.0f KB", Double(bytes) / 1024)
+        storageApproxSizeText(bytes)
     }
 
     // MARK: - 辅助
@@ -600,16 +515,181 @@ struct StorageSettingsView: View {
     }
 
     private func byteText(_ bytes: Int64) -> String {
-        if bytes <= 0 { return "0 KB" }
-        let mb = Double(bytes) / 1_048_576
-        if mb >= 1024 {
-            return String(format: "%.1f GB", mb / 1024)
-        }
-        if mb < 1 {
-            return String(format: "%.0f KB", Double(bytes) / 1024)
-        }
-        return String(format: "%.1f MB", mb)
+        storageByteText(bytes)
     }
+}
+
+// MARK: - 叶子视图（各自订阅对应缓存，避免整页跟随进度重绘）
+
+/// 顶部「已下载资源」合计：单独作为叶子订阅各缓存，其余页面不跟随进度刷新。
+private struct StorageTotalCachedRow: View {
+    @ObservedObject private var audioCache = AudioCache.shared
+    @ObservedObject private var exampleAudioCache = ExampleAudioCache.shared
+    @ObservedObject private var paperCache = ExamPaperCache.shared
+    @ObservedObject private var examAudioCache = ExamAudioCache.shared
+    @ObservedObject private var clipCache = ExamClipCache.shared
+    @ObservedObject private var pictureStore = ExamPictureStore.shared
+
+    var body: some View {
+        let total = audioCache.cachedBytes + exampleAudioCache.cachedBytes + paperCache.cachedBytes
+            + examAudioCache.cachedBytes + clipCache.cachedBytes + pictureStore.cachedBytes
+        StorageRow(icon: "arrow.down.circle", title: "已下载资源", value: storageByteText(total))
+    }
+}
+
+private struct ExamAudioCachedRow: View {
+    @ObservedObject var cache = ExamAudioCache.shared
+    let onClear: () -> Void
+
+    var body: some View {
+        StorageRow(icon: "headphones", title: "整套听力", value: storageByteText(cache.cachedBytes)) {
+            StorageActionButton(title: "删除", action: onClear)
+                .disabled(cache.cachedBytes == 0)
+        }
+    }
+}
+
+private struct ExamClipCachedRow: View {
+    @ObservedObject var cache = ExamClipCache.shared
+    let onClear: () -> Void
+
+    var body: some View {
+        StorageRow(icon: "waveform.path.ecg", title: "逐题听力片段", value: storageByteText(cache.cachedBytes)) {
+            StorageActionButton(title: "删除", action: onClear)
+                .disabled(cache.cachedBytes == 0)
+        }
+    }
+}
+
+/// 整套听力预下载行：观察整套听力缓存（含进度），只重绘这一行。
+private struct ExamAudioPreloadRow: View {
+    let level: String
+    let items: [(examID: String, url: URL, bytes: Int64)]
+    let batchID: String
+    let onDelete: ([String]) -> Void
+    @ObservedObject private var cache = ExamAudioCache.shared
+
+    var body: some View {
+        let downloaded = items.filter { cache.hasLocal($0.examID) }.count
+        let active = cache.batchActive && cache.batchID == batchID
+        let current = cache.batchCurrentID.flatMap { cache.progress[$0] } ?? 0
+        let fraction = cache.batchTotal > 0
+            ? min(1, (Double(cache.batchDone) + current) / Double(cache.batchTotal))
+            : 0
+        let totalBytes = items.reduce(Int64(0)) { $0 + $1.bytes }
+        let packageBytes = totalBytes > 0 ? totalBytes : Int64(items.count) * 20_000_000
+        StorageRow(
+            icon: "headphones.circle",
+            title: "整套听力",
+            detail: active
+                ? "正在下载 \(min(cache.batchDone + 1, cache.batchTotal)) / \(cache.batchTotal) 套"
+                : "\(level) · 已缓存 \(downloaded) / \(items.count) 套",
+            value: active ? nil : storageApproxSizeText(packageBytes),
+            trailing: {
+                if active {
+                    HStack(spacing: 12) {
+                        ProgressView(value: fraction)
+                            .frame(width: 56)
+                            .tint(.brandAccent)
+                        StorageActionButton(title: "取消") { cache.cancelBatch() }
+                    }
+                } else if !items.isEmpty && downloaded == items.count {
+                    StorageActionButton(title: "删除", isDestructive: true) {
+                        onDelete(items.map { $0.examID })
+                    }
+                } else {
+                    StorageActionButton(title: "下载") {
+                        cache.startBatch(id: batchID, items)
+                    }
+                    .disabled(items.isEmpty)
+                }
+            }
+        )
+    }
+}
+
+/// 逐题听力片段预下载行：同上，只订阅片段缓存。
+private struct ExamClipPreloadRow: View {
+    let level: String
+    let items: [(examID: String, url: URL, bytes: Int64)]
+    let batchID: String
+    let onDelete: ([String]) -> Void
+    @ObservedObject private var cache = ExamClipCache.shared
+
+    var body: some View {
+        let downloaded = items.filter { cache.hasLocal($0.examID) }.count
+        let active = cache.batchActive && cache.batchID == batchID
+        let current = cache.batchCurrentID.flatMap { cache.progress[$0] } ?? 0
+        let fraction = cache.batchTotal > 0
+            ? min(1, (Double(cache.batchDone) + current) / Double(cache.batchTotal))
+            : 0
+        let totalBytes = items.reduce(Int64(0)) { $0 + $1.bytes }
+        let packageBytes = totalBytes > 0 ? totalBytes : Int64(items.count) * 18_000_000
+        StorageRow(
+            icon: "waveform.path.ecg",
+            title: "逐题听力片段",
+            detail: active
+                ? "正在下载 \(min(cache.batchDone + 1, cache.batchTotal)) / \(cache.batchTotal) 套"
+                : "\(level) · 已缓存 \(downloaded) / \(items.count) 套",
+            value: active ? nil : storageApproxSizeText(packageBytes),
+            trailing: {
+                if active {
+                    HStack(spacing: 12) {
+                        ProgressView(value: fraction)
+                            .frame(width: 56)
+                            .tint(.brandAccent)
+                        StorageActionButton(title: "取消") { cache.cancelBatch() }
+                    }
+                } else if !items.isEmpty && downloaded == items.count {
+                    StorageActionButton(title: "删除", isDestructive: true) {
+                        onDelete(items.map { $0.examID })
+                    }
+                } else {
+                    StorageActionButton(title: "下载") {
+                        cache.startBatch(id: batchID, items)
+                    }
+                    .disabled(items.isEmpty)
+                }
+            }
+        )
+    }
+}
+
+private struct StorageActionButton: View {
+    let title: String
+    var isDestructive: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(title, action: action)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundColor(isDestructive ? .red : .brandAccent)
+            .buttonStyle(.plain)
+    }
+}
+
+private func storageApproxSizeText(_ bytes: Int64) -> String {
+    guard bytes > 0 else { return "大小未知" }
+    let mb = Double(bytes) / 1_048_576
+    if mb >= 1024 {
+        return String(format: "约 %.1f GB", mb / 1024)
+    }
+    if mb >= 1 {
+        return String(format: "约 %.0f MB", mb)
+    }
+    return String(format: "约 %.0f KB", Double(bytes) / 1024)
+}
+
+private func storageByteText(_ bytes: Int64) -> String {
+    if bytes <= 0 { return "0 KB" }
+    let mb = Double(bytes) / 1_048_576
+    if mb >= 1024 {
+        return String(format: "%.1f GB", mb / 1024)
+    }
+    if mb < 1 {
+        return String(format: "%.0f KB", Double(bytes) / 1024)
+    }
+    return String(format: "%.1f MB", mb)
 }
 
 /// 存储空间行：图标 + 标题（可选说明）+ 右侧占用大小 / 操作。

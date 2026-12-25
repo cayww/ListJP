@@ -31,9 +31,10 @@ struct SearchView: View {
     @State private var settledQuery = ""
     @State private var detailWord: VocabWord?
     @State private var snapshot = SearchView.emptySnapshot
+    @State private var searchTask: Task<Void, Never>?
 
     /// 单次最多渲染的条数：关键词过于宽泛时也保持列表轻量，不卡顿。
-    private static let maxVisible = 120
+    private nonisolated static let maxVisible = 120
 
     /// 预计算的归一化检索串：五万词级别的全词库搜索在每次按键时不再重复拼字符串。
     struct SearchRow {
@@ -59,11 +60,11 @@ struct SearchView: View {
         }
     }
 
-    private static let standardRows: [SearchRow] = makeRows(VocabStore.shared.allWords(in: .standard))
-    private static let extendedRows: [SearchRow] = makeRows(VocabStore.shared.allWords(in: .extended))
+    nonisolated private static let standardRows: [SearchRow] = makeRows(VocabStore.shared.allWords(in: .standard))
+    nonisolated private static let extendedRows: [SearchRow] = makeRows(VocabStore.shared.allWords(in: .extended))
 
     /// 「全部」范围的并集：标准词库在前，扩展词库补上不重复的词条；只算一次。
-    static let allRows: [SearchRow] = {
+    nonisolated static let allRows: [SearchRow] = {
         var seen = Set<String>()
         var out: [SearchRow] = []
         for row in standardRows + extendedRows where seen.insert(row.word.id).inserted {
@@ -94,15 +95,27 @@ struct SearchView: View {
         let isEmptyQuery: Bool
     }
 
-    private static let emptySnapshot = Snapshot(
+    private nonisolated static let emptySnapshot = Snapshot(
         countText: "输入关键词搜索",
         groups: [],
         isTruncated: false,
         isEmptyQuery: true
     )
 
-    private func makeSnapshot(query: String) -> Snapshot {
+    private func scheduleSnapshot(query: String) {
+        searchTask?.cancel()
         let rows = scopeRows
+        let levels = sectionLevels
+        searchTask = Task {
+            let built = await Task.detached(priority: .userInitiated) {
+                SearchView.makeSnapshot(query: query, rows: rows, sectionLevels: levels)
+            }.value
+            guard !Task.isCancelled else { return }
+            snapshot = built
+        }
+    }
+
+    nonisolated private static func makeSnapshot(query: String, rows: [SearchRow], sectionLevels: [JLPTLevel]) -> Snapshot {
         let tokens = SearchIndex.tokens(from: query)
         guard !tokens.isEmpty else { return Self.emptySnapshot }
         let exact = rows.filter { row in
@@ -165,10 +178,13 @@ struct SearchView: View {
                 }
                 .onDebouncedSearch(query) { value in
                     settledQuery = value
-                    snapshot = makeSnapshot(query: value)
+                    scheduleSnapshot(query: value)
                 }
                 .task(id: scope) {
-                    snapshot = makeSnapshot(query: settledQuery)
+                    scheduleSnapshot(query: settledQuery)
+                }
+                .onDisappear {
+                    searchTask?.cancel()
                 }
         }
         .presentationDragIndicator(.visible)

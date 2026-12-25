@@ -11,6 +11,7 @@ struct StudySearchView: View {
     @State private var settledQuery = ""
     @State private var results = StudySearchResults()
     @State private var target: SearchTarget?
+    @State private var searchTask: Task<Void, Never>?
     @State private var filter: ResultFilter = .all
 
     private enum ResultFilter: String, CaseIterable, Identifiable {
@@ -79,25 +80,33 @@ struct StudySearchView: View {
             }
             .onDebouncedSearch(query) { value in
                 settledQuery = value
-                results = StudySearchEngine.build(
-                    query: value,
-                    store: store,
-                    examHits: searchStore.examIndex?.questions ?? []
-                )
+                scheduleSearch(value)
             }
             .task(id: searchStore.examIndex?.questions.count ?? 0) {
                 guard !settledQuery.isEmpty else { return }
-                results = StudySearchEngine.build(
-                    query: settledQuery,
-                    store: store,
-                    examHits: searchStore.examIndex?.questions ?? []
-                )
+                scheduleSearch(settledQuery)
+            }
+            .onDisappear {
+                searchTask?.cancel()
             }
             .sheet(item: $target) { item in
                 destination(for: item)
             }
         }
         .presentationDragIndicator(.visible)
+    }
+
+    /// 主线程只取一份轻量快照；完整词库遍历、归一化与模糊匹配在后台线程执行，结果回主线程发布。
+    private func scheduleSearch(_ value: String) {
+        searchTask?.cancel()
+        let input = StudySearchInput(store: store, examHits: searchStore.examIndex?.questions ?? [])
+        searchTask = Task {
+            let built = await Task.detached(priority: .userInitiated) {
+                StudySearchEngine.build(query: value, input: input)
+            }.value
+            guard !Task.isCancelled else { return }
+            results = built
+        }
     }
 
     private func hasVisibleResults(_ results: StudySearchResults) -> Bool {
@@ -556,7 +565,64 @@ struct StudySearchResults {
 
 // MARK: - 检索引擎
 
-@MainActor
+/// 检索所需数据的只读快照：在主线程一次性取好，之后可安全传给后台线程做检索。
+struct StudySearchInput {
+    struct NoteItem {
+        let key: String
+        let note: UserNote
+        let kind: String
+        let title: String
+        let subtitle: String
+    }
+
+    let starredWords: [(word: VocabWord, meaning: String)]
+    let overrides: [String: String]
+    let starredWordIDs: Set<String>
+    let starredGrammarPoints: [GrammarPoint]
+    let starredGrammarIDs: Set<String>
+    let wrongBookEntries: [WrongBookEntry]
+    let notes: [NoteItem]
+    let examHits: [ExamQuestionHit]
+    let wordRows: [SearchView.SearchRow]
+    let grammarPoints: [GrammarPoint]
+    let grammarSearchText: [String: String]
+    let grammarFuzzyText: [String: String]
+
+    @MainActor
+    init(store: AppStore, examHits: [ExamQuestionHit]) {
+        var overrides: [String: String] = [:]
+        for (id, ws) in store.state.wordStates {
+            if let override = ws.meaningOverride, !override.isEmpty { overrides[id] = override }
+        }
+        self.overrides = overrides
+        let starred = store.starredWords()
+        self.starredWords = starred.map { ($0, overrides[$0.id] ?? $0.m) }
+        self.starredWordIDs = Set(starred.map(\.id))
+        let starredGrammar = store.starredGrammarPoints()
+        self.starredGrammarPoints = starredGrammar
+        let grammarStates = store.state.grammarStates ?? [:]
+        self.starredGrammarIDs = Set(grammarStates.compactMap { $0.value.starred ? $0.key : nil })
+        self.wrongBookEntries = store.wrongBookEntries()
+        self.notes = store.allNotes().map { entry in
+            let info = StudySearchEngine.noteInfo(for: entry.key, store: store)
+            return NoteItem(key: entry.key, note: entry.note, kind: info.kind, title: info.title, subtitle: info.subtitle)
+        }
+        self.examHits = examHits
+        self.wordRows = SearchView.allRows
+        self.grammarPoints = GrammarLibraryView.allLibraryPoints
+        self.grammarSearchText = GrammarLibraryView.searchTextCache
+        self.grammarFuzzyText = GrammarLibraryView.fuzzyTextCache
+    }
+
+    func meaning(for word: VocabWord) -> String {
+        overrides[word.id] ?? word.m
+    }
+
+    func isStarred(_ id: String) -> Bool {
+        starredWordIDs.contains(id)
+    }
+}
+
 enum StudySearchEngine {
     static let maxWordHits = 100
     static let maxGrammarHits = 100
@@ -564,15 +630,16 @@ enum StudySearchEngine {
     static let maxNoteHits = 100
     static let maxExamHits = 80
 
-    static func build(query: String, store: AppStore, examHits: [ExamQuestionHit]) -> StudySearchResults {
+    nonisolated static func build(query: String, input: StudySearchInput) -> StudySearchResults {
         let tokens = SearchIndex.tokens(from: query)
         guard !tokens.isEmpty else { return StudySearchResults() }
         var results = StudySearchResults()
 
         // 1. 单词：优先匹配生词本（含例句），再检索完整单词库；生词本结果排在最前。
         var seenWordIDs = Set<String>()
-        for word in store.starredWords() {
-            let meaning = store.meaning(for: word)
+        for item in input.starredWords {
+            let word = item.word
+            let meaning = item.meaning
             let fields = wordFields(word, meaning: meaning)
             guard MatchText.matches(fields, tokens: tokens) else { continue }
             results.words.append(StudyWordHit(
@@ -585,12 +652,12 @@ enum StudySearchEngine {
             if results.words.count >= maxWordHits { break }
         }
         if results.words.count < maxWordHits {
-            for row in SearchView.allRows {
+            for row in input.wordRows {
                 guard results.words.count < maxWordHits else { break }
                 guard !seenWordIDs.contains(row.word.id),
                       tokens.allSatisfy({ row.text.contains($0) }) else { continue }
                 let word = row.word
-                let meaning = store.meaning(for: word)
+                let meaning = input.meaning(for: word)
                 let fields = wordFields(word, meaning: meaning)
                 results.words.append(StudyWordHit(
                     word: word,
@@ -604,7 +671,7 @@ enum StudySearchEngine {
 
         // 2. 语法：优先匹配语法本，再检索完整语法库；语法本结果排在最前。
         var seenGrammarIDs = Set<String>()
-        for point in store.starredGrammarPoints() {
+        for point in input.starredGrammarPoints {
             let meaning = point.displayMeaning
             let fields = grammarFields(point)
             guard MatchText.matches(fields, tokens: tokens) else { continue }
@@ -618,10 +685,10 @@ enum StudySearchEngine {
             if results.grammars.count >= maxGrammarHits { break }
         }
         if results.grammars.count < maxGrammarHits {
-            for point in GrammarLibraryView.allLibraryPoints {
+            for point in input.grammarPoints {
                 guard results.grammars.count < maxGrammarHits else { break }
                 guard !seenGrammarIDs.contains(point.id) else { continue }
-                let text = GrammarLibraryView.searchTextCache[point.id] ?? point.searchText
+                let text = input.grammarSearchText[point.id] ?? point.searchText
                 guard tokens.allSatisfy({ text.contains($0) }) else { continue }
                 let meaning = point.displayMeaning
                 let fields = grammarFields(point)
@@ -636,7 +703,7 @@ enum StudySearchEngine {
         }
 
         // 3. 错题本 / 收藏本：题干、听力原文、选项、答案、解析、译文
-        for entry in store.wrongBookEntries() {
+        for entry in input.wrongBookEntries {
             let optionList = entry.options ?? []
             let answerText: String = {
                 guard let ci = entry.correctIndex, ci >= 0, ci < optionList.count else { return "" }
@@ -682,8 +749,8 @@ enum StudySearchEngine {
         }
 
         // 4. 笔记本：打字内容 + 所属单词 / 语法 / 题目上下文
-        for entry in store.allNotes() {
-            let info = noteInfo(for: entry.key, store: store)
+        for entry in input.notes {
+            let info = (kind: entry.kind, title: entry.title, subtitle: entry.subtitle)
             let content = entry.note.content.trimmingCharacters(in: .whitespacesAndNewlines)
             var fields: [String] = []
             if !content.isEmpty { fields.append(content) }
@@ -704,7 +771,7 @@ enum StudySearchEngine {
         }
 
         // 5. 已缓存试卷题目：题干、选项、答案、解析
-        for hit in examHits {
+        for hit in input.examHits {
             var answerText = ""
             if let ci = hit.correctIndex, ci >= 0, ci < hit.options.count {
                 answerText = hit.options[ci]
@@ -729,7 +796,7 @@ enum StudySearchEngine {
         // 完全没有精确结果时，再对完整单词库 / 语法库做编辑距离兜底；
         // 条目、笔记与试卷文本较长，不做模糊匹配，避免噪声。
         if results.isEmpty {
-            let fuzzy = buildFuzzy(tokens: tokens, store: store)
+            let fuzzy = buildFuzzy(tokens: tokens, input: input)
             if !fuzzy.isEmpty { results = fuzzy }
         }
         return results
@@ -767,10 +834,10 @@ enum StudySearchEngine {
     }
 
     /// 无精确结果时的相近结果：匹配完整单词库与语法库，按编辑距离排序。
-    private static func buildFuzzy(tokens: [String], store: AppStore) -> StudySearchResults {
+    private static func buildFuzzy(tokens: [String], input: StudySearchInput) -> StudySearchResults {
         guard SearchFuzzyMatcher.shouldFallback(exactCount: 0, tokens: tokens) else { return StudySearchResults() }
         var results = StudySearchResults()
-        let words = SearchView.allRows.compactMap { row -> (word: VocabWord, distance: Int)? in
+        let words = input.wordRows.compactMap { row -> (word: VocabWord, distance: Int)? in
             guard let distance = SearchFuzzyMatcher.distance(
                 tokens: tokens,
                 in: row.fuzzyWord,
@@ -783,14 +850,14 @@ enum StudySearchEngine {
         for item in words {
             results.words.append(StudyWordHit(
                 word: item.word,
-                meaning: store.meaning(for: item.word),
+                meaning: input.meaning(for: item.word),
                 snippet: nil,
-                isStarred: store.isStarred(item.word.id)
+                isStarred: input.isStarred(item.word.id)
             ))
         }
 
-        let grammars = GrammarLibraryView.allLibraryPoints.compactMap { point -> (point: GrammarPoint, distance: Int)? in
-            let text = GrammarLibraryView.fuzzyTextCache[point.id] ?? point.fuzzySearchText
+        let grammars = input.grammarPoints.compactMap { point -> (point: GrammarPoint, distance: Int)? in
+            let text = input.grammarFuzzyText[point.id] ?? point.fuzzySearchText
             guard let distance = SearchFuzzyMatcher.distance(tokens: tokens, in: text) else { return nil }
             return (point, distance)
         }
@@ -801,7 +868,7 @@ enum StudySearchEngine {
                 point: item.point,
                 meaning: item.point.displayMeaning,
                 snippet: nil,
-                isStarred: store.grammarState(item.point.id).starred
+                isStarred: input.starredGrammarIDs.contains(item.point.id)
             ))
         }
         if !results.isEmpty { results.isFuzzy = true }
@@ -809,6 +876,7 @@ enum StudySearchEngine {
     }
 
     /// 笔记键对应的来源标签、标题与副标题（与笔记本列表保持一致）。
+    @MainActor
     static func noteInfo(for key: String, store: AppStore) -> (kind: String, title: String, subtitle: String) {
         let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
         let kind = parts.first ?? ""
@@ -856,11 +924,19 @@ enum MatchText {
             var first: Range<String.Index>?
             for token in tokens where !token.isEmpty {
                 if let r = compact.range(of: token, options: [.caseInsensitive]) {
-                    if first == nil || r.lowerBound < first!.lowerBound { first = r }
+                    if let current = first {
+                        if r.lowerBound < current.lowerBound { first = r }
+                    } else {
+                        first = r
+                    }
                 }
                 if let r = mapped.text.range(of: token, options: [.caseInsensitive]),
                    let original = mapped.originalRange(for: r, in: compact) {
-                    if first == nil || original.lowerBound < first!.lowerBound { first = original }
+                    if let current = first {
+                        if original.lowerBound < current.lowerBound { first = original }
+                    } else {
+                        first = original
+                    }
                 }
             }
             guard let hit = first else { continue }
