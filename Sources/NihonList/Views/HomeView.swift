@@ -44,9 +44,9 @@ struct HomeView: View {
 
     @State private var sheetItem: HomeSheet?
 
-    private enum HomeSheet: String, Identifiable {
+    private enum HomeSheet: Identifiable {
         case settings
-        case planCenter
+        case planCenter(PlanSubject)
         case wordbook
         case grammarBook
         case wrongBook
@@ -58,7 +58,22 @@ struct HomeView: View {
         case kana
         case sentence
 
-        var id: String { rawValue }
+        var id: String {
+            switch self {
+            case .planCenter(let subject): return "planCenter-\(subject.rawValue)"
+            case .settings: return "settings"
+            case .wordbook: return "wordbook"
+            case .grammarBook: return "grammarBook"
+            case .wrongBook: return "wrongBook"
+            case .favoriteBook: return "favoriteBook"
+            case .notes: return "notes"
+            case .search: return "search"
+            case .stats: return "stats"
+            case .examRecords: return "examRecords"
+            case .kana: return "kana"
+            case .sentence: return "sentence"
+            }
+        }
     }
 
     private enum WeekDayStatus {
@@ -150,40 +165,60 @@ struct HomeView: View {
                 Spacer(minLength: 8)
                 settingsButton
             }
-            HStack(spacing: 10) {
-                if let link = planLinkText {
-                    Button {
-                        sheetItem = .planCenter
-                    } label: {
-                        HStack(spacing: 3) {
-                            Text(link)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundColor(.brandAccent)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(.brandAccent)
-                        }
-                        .contentShape(Rectangle())
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let link = planLinkText {
+                        planLinkButton(text: link, subject: .words)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("切换学习计划")
+                    if let link = grammarPlanLinkText {
+                        planLinkButton(text: link, subject: .grammar)
+                    }
                 }
                 Spacer(minLength: 8)
                 Text(Self.dateFormatter.string(from: Date()))
                     .font(.system(size: 13))
                     .foregroundColor(.secondary)
+                    .padding(.top, 1)
             }
         }
     }
 
     private var dayTitle: String {
         if store.plan != nil { return "第 \(store.viewDay) 天" }
+        if store.grammarPlan != nil { return "第 \(store.grammarViewDay) 天" }
         return "学习"
     }
 
     private var planLinkText: String? {
         guard let p = store.plan else { return nil }
         return "\(store.vocabLibrary.title) \(store.activeTitle) · \(p.lists.count) 组"
+    }
+
+    private var grammarPlanLinkText: String? {
+        guard let p = store.grammarPlan else { return nil }
+        let title = store.grammarPlanTitle(for: p.config)
+        let shortTitle = title.hasPrefix("语法 ") ? String(title.dropFirst(3)) : title
+        return "\(store.grammarLibrary.title) \(shortTitle) · \(p.lists.count) 组"
+    }
+
+    private func planLinkButton(text: String, subject: PlanSubject) -> some View {
+        Button {
+            sheetItem = .planCenter(subject)
+        } label: {
+            HStack(spacing: 3) {
+                Text(text)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(.brandAccent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.brandAccent)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("切换\(subject.title)学习计划")
     }
 
     private var settingsButton: some View {
@@ -528,8 +563,8 @@ struct HomeView: View {
         switch item {
         case .settings:
             SettingsView()
-        case .planCenter:
-            PlanCenterView(subject: .words)
+        case .planCenter(let subject):
+            PlanCenterView(subject: subject)
         case .wordbook:
             WordbookView()
         case .grammarBook:

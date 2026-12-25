@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 学习统计：汇总 / 记单词 / 记语法三个视角，连续打卡、测试正确率与打卡日历。
+/// 学习统计：汇总 / 记单词 / 记语法 / 真题四个视角，连续打卡、测试正确率与日历。
 struct StatsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -9,6 +9,7 @@ struct StatsView: View {
         case all
         case words
         case grammar
+        case exam
 
         var id: String { rawValue }
         var title: String {
@@ -16,6 +17,7 @@ struct StatsView: View {
             case .all: return "汇总"
             case .words: return "记单词"
             case .grammar: return "记语法"
+            case .exam: return "真题"
             }
         }
     }
@@ -32,6 +34,23 @@ struct StatsView: View {
     }
 
     private var log: [String: StudyDayRecord] { store.state.studyLog }
+
+    private var exams: [ExamRecord] { store.examRecords() }
+    private var examCount: Int { exams.count }
+    private var examTotalCorrect: Int { exams.reduce(0) { $0 + $1.correct } }
+    private var examTotalAnswered: Int { exams.reduce(0) { $0 + $1.answered } }
+    private var examTotalQuestions: Int { exams.reduce(0) { $0 + $1.total } }
+    private var examBestScore: Int { exams.map(\.score).max() ?? 0 }
+    private var examAverageScore: Int {
+        guard !exams.isEmpty else { return 0 }
+        return Int((Double(exams.reduce(0) { $0 + $1.score }) / Double(exams.count)).rounded())
+    }
+    private var examTotalSeconds: Int { exams.reduce(0) { $0 + $1.elapsedSeconds } }
+    private var examDayKeys: Set<String> { Set(exams.map { AppStore.dayKey($0.finishedAt) }) }
+
+    private func examRecords(on key: String) -> [ExamRecord] {
+        exams.filter { AppStore.dayKey($0.finishedAt) == key }
+    }
 
     private var totalWords: Int {
         log.values.reduce(0) { $0 + $1.learned + $1.reviewed }
@@ -69,6 +88,7 @@ struct StatsView: View {
         case .all: return wordCheckedIn(rec) || grammarCheckedIn(rec)
         case .words: return wordCheckedIn(rec)
         case .grammar: return grammarCheckedIn(rec)
+        case .exam: return false
         }
     }
 
@@ -79,6 +99,7 @@ struct StatsView: View {
         case .words: return rec.learned > 0 || rec.reviewed > 0 || wordQuizCount(rec).total > 0
         case .grammar:
             return (rec.grammarLearned ?? 0) > 0 || (rec.grammarReviewed ?? 0) > 0 || (rec.grammarQuizTotal ?? 0) > 0
+        case .exam: return false
         }
     }
 
@@ -87,12 +108,17 @@ struct StatsView: View {
         case .all: return "未完成当日全部任务"
         case .words: return "未完成当日全部词单"
         case .grammar: return "未完成当日全部语法单"
+        case .exam: return "未完成"
         }
     }
 
-    private var checkedDays: Int { log.values.filter { isActive($0) }.count }
+    private var checkedDays: Int {
+        if scope == .exam { return examDayKeys.count }
+        return log.values.filter { isActive($0) }.count
+    }
 
     private var streak: Int {
+        if scope == .exam { return examStreak }
         var count = 0
         var cursor = calendar.startOfDay(for: Date())
         if store.record(key: AppStore.dayKey(cursor)).map({ isActive($0) }) != true {
@@ -100,6 +126,21 @@ struct StatsView: View {
             cursor = yesterday
         }
         while let rec = store.record(key: AppStore.dayKey(cursor)), isActive(rec) {
+            count += 1
+            guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = prev
+        }
+        return count
+    }
+
+    private var examStreak: Int {
+        var count = 0
+        var cursor = calendar.startOfDay(for: Date())
+        if !examDayKeys.contains(AppStore.dayKey(cursor)) {
+            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: cursor) else { return 0 }
+            cursor = yesterday
+        }
+        while examDayKeys.contains(AppStore.dayKey(cursor)) {
             count += 1
             guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
             cursor = prev
@@ -124,12 +165,21 @@ struct StatsView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    todayPlanCard
+                    if scope == .exam {
+                        examTodayCard
+                    } else {
+                        todayPlanCard
+                    }
                     summaryGrid
                     if scope == .all {
                         studyReportCard
                     }
-                    quizAnalysisCard
+                    if scope == .exam {
+                        examCategoryCard
+                        recentExamCard
+                    } else {
+                        quizAnalysisCard
+                    }
                     calendarCard
                     dayDetail
                 }
@@ -151,26 +201,45 @@ struct StatsView: View {
 
     private var todayPlanCard: some View {
         let summary = store.todayPlanSummary()
+        let word = scope == .grammar ? nil : summary.word
+        let grammar = scope == .words ? nil : summary.grammar
+        let modules = [word, grammar].compactMap { $0 }
+        let hasTasks = !modules.isEmpty
+        let allDone = hasTasks && modules.allSatisfy { $0.isDone }
+        let title: String = {
+            switch scope {
+            case .words: return "今日单词计划"
+            case .grammar: return "今日语法计划"
+            default: return "今日学习计划"
+            }
+        }()
+        let emptyText: String = {
+            switch scope {
+            case .words: return "今天没有需要新学或复习的单词"
+            case .grammar: return "今天没有需要新学或复习的语法"
+            default: return "今天没有需要新学或复习的内容"
+            }
+        }()
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("今日学习计划")
+                Text(title)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.primary)
                 Spacer(minLength: 0)
-                if summary.hasTasks {
-                    Text(summary.allDone ? "已完成" : "未完成")
+                if hasTasks {
+                    Text(allDone ? "已完成" : "未完成")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(summary.allDone ? .doneGreen : .secondary)
+                        .foregroundColor(allDone ? .doneGreen : .secondary)
                 }
             }
-            if let word = summary.word {
+            if let word {
                 TodayPlanModuleRow(title: "单词", module: word)
             }
-            if let grammar = summary.grammar {
+            if let grammar {
                 TodayPlanModuleRow(title: "语法", module: grammar)
             }
-            if !summary.hasTasks {
-                Text("今天没有需要新学或复习的内容")
+            if !hasTasks {
+                Text(emptyText)
                     .font(.system(size: 13))
                     .foregroundColor(.secondary)
             }
@@ -201,6 +270,8 @@ struct StatsView: View {
                 ("累计语法", "\(totalGrammar)", "条"),
                 ("测试正确率", acc.value, acc.unit),
                 ("累计时长", Self.durationText(store.totalStudySeconds()), ""),
+                ("真题考试", "\(examCount)", "次"),
+                ("真题均分", examCount > 0 ? "\(examAverageScore)" : "—", examCount > 0 ? "分" : ""),
             ]
         case .words:
             let acc = accuracy(wordQuizCorrect, wordQuizTotal)
@@ -219,6 +290,18 @@ struct StatsView: View {
                 ("累计语法", "\(totalGrammar)", "条"),
                 ("已掌握", "\(store.masteredGrammarCount())", "条"),
                 ("语法测试", acc.value, acc.unit),
+            ]
+        case .exam:
+            let acc = accuracy(examTotalCorrect, examTotalAnswered)
+            return [
+                ("连续考试", streakText, "天"),
+                ("考试天数", daysText, "天"),
+                ("考试次数", "\(examCount)", "次"),
+                ("平均得分", examCount > 0 ? "\(examAverageScore)" : "—", examCount > 0 ? "分" : ""),
+                ("最高得分", examCount > 0 ? "\(examBestScore)" : "—", examCount > 0 ? "分" : ""),
+                ("正确率", acc.value, acc.unit),
+                ("累计答对", "\(examTotalCorrect)", "题"),
+                ("累计用时", Self.durationText(examTotalSeconds), ""),
             ]
         }
     }
@@ -242,6 +325,178 @@ struct StatsView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+    }
+
+    // MARK: 真题卡片
+
+    private static let examDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日"
+        return f
+    }()
+
+    private var examTodayCard: some View {
+        let today = examRecords(on: AppStore.dayKey())
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("今日真题")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 0)
+                Text(today.isEmpty ? "未考试" : "已完成 \(today.count) 次")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(today.isEmpty ? .secondary : .doneGreen)
+            }
+            if today.isEmpty {
+                Text("今天还没有做真题，交卷后会显示在这里。")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(Array(today.prefix(3).enumerated()), id: \.element.id) { index, rec in
+                    if index > 0 { Divider() }
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(rec.examTag ?? "JLPT") · \(rec.examTitle)")
+                                .font(.system(size: 15, weight: .medium))
+                                .lineLimit(1)
+                            Text("\(rec.correct) / \(rec.total) 题 · \(Self.durationText(rec.elapsedSeconds))")
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Text("\(rec.score) 分")
+                            .font(.system(size: 16, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundColor(.brandAccent)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+    }
+
+    private var examCategoryTotals: [(category: ExamCategory, correct: Int, answered: Int, total: Int)] {
+        var merged: [String: ExamCategoryStat] = [:]
+        for r in exams {
+            for (key, stat) in r.categoryStats {
+                var acc = merged[key] ?? ExamCategoryStat(correct: 0, answered: 0, total: 0)
+                acc.correct += stat.correct
+                acc.answered += stat.answered
+                acc.total += stat.total
+                merged[key] = acc
+            }
+        }
+        return ExamCategory.allCases.compactMap { cat in
+            guard let s = merged[cat.rawValue], s.total > 0 else { return nil }
+            return (cat, s.correct, s.answered, s.total)
+        }
+    }
+
+    private var examCategoryCard: some View {
+        let rows = examCategoryTotals
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("板块正确率")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 0)
+                Text("全部真题")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+            }
+            if rows.isEmpty {
+                Text("完成真题后，这里会按板块统计正确率。")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(rows, id: \.category) { row in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: row.category.icon)
+                                .font(.system(size: 12))
+                                .foregroundColor(.brandAccent)
+                            Text(row.category.title)
+                                .font(.system(size: 13, weight: .medium))
+                            Spacer(minLength: 8)
+                            Text(row.answered > 0
+                                 ? "\(Self.percentText(Double(row.correct) / Double(row.answered))) · \(row.correct)/\(row.answered)"
+                                 : "—")
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary)
+                        }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.secondary.opacity(0.15)).frame(height: 6)
+                                Capsule().fill(Color.brandAccent)
+                                    .frame(
+                                        width: geo.size.width * (row.answered > 0 ? Double(row.correct) / Double(row.answered) : 0),
+                                        height: 6
+                                    )
+                            }
+                        }
+                        .frame(height: 6)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+    }
+
+    private var recentExamCard: some View {
+        let recent = Array(exams.prefix(5))
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("最近考试")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 0)
+                Text("共 \(exams.count) 次")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+            }
+            if recent.isEmpty {
+                Text("完成一次「考试」并交卷后，这里会记录成绩。")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(Array(recent.enumerated()), id: \.element.id) { index, rec in
+                    if index > 0 { Divider() }
+                    HStack(spacing: 12) {
+                        Text(rec.examTag ?? "JLPT")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.brandAccent)
+                            .frame(width: 40, height: 40)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(Color.brandAccent.opacity(0.5), lineWidth: 1)
+                            )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(rec.examTitle)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundColor(.primary)
+                                .lineLimit(1)
+                            Text("\(Self.examDateFormatter.string(from: rec.finishedAt)) · \(rec.correct) / \(rec.total) 题")
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Text("\(rec.score) 分")
+                            .font(.system(size: 16, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundColor(.brandAccent)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
     }
 
     private var calendarCard: some View {
@@ -294,7 +549,10 @@ struct StatsView: View {
     private func dayCell(_ day: Int) -> some View {
         let date = dateFor(day)
         let key = AppStore.dayKey(date)
-        let active = store.record(key: key).map { isActive($0) } == true
+        let active: Bool = {
+            if scope == .exam { return !examRecords(on: key).isEmpty }
+            return store.record(key: key).map { isActive($0) } == true
+        }()
         let selected = key == selectedKey
         let isToday = calendar.isDateInToday(date)
 
@@ -321,41 +579,61 @@ struct StatsView: View {
     }
 
     private var dayDetail: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let rec = store.record(key: selectedKey)
+        let dayExams = examRecords(on: selectedKey)
+        let showStudy = scope != .exam && (rec.map { hasActivity($0) } ?? false)
+        let showExams = (scope == .exam || scope == .all) && !dayExams.isEmpty
+        let emptyText: String = {
+            switch scope {
+            case .all: return "无学习记录"
+            case .words: return "无单词学习记录"
+            case .grammar: return "无语法学习记录"
+            case .exam: return "无真题记录"
+            }
+        }()
+        return VStack(alignment: .leading, spacing: 8) {
             Text(selectedDateTitle)
                 .font(.system(size: 16, weight: .semibold))
-            if let rec = store.record(key: selectedKey), hasActivity(rec) {
-                detailLine("打卡", isActive(rec) ? "已打卡" : incompleteCheckInText)
-                if scope != .grammar {
-                    if rec.learned > 0 {
-                        detailLine("学习", "\(rec.learned) 词")
-                    }
-                    if rec.reviewed > 0 {
-                        detailLine("复习", "\(rec.reviewed) 词")
-                    }
-                    let wq = wordQuizCount(rec)
-                    if wq.total > 0 {
-                        detailLine("单词测试", "\(wq.correct) / \(wq.total) 正确")
-                    }
-                }
-                if scope != .words {
-                    if let learned = rec.grammarLearned, learned > 0 {
-                        detailLine("语法学习", "\(learned) 条")
-                    }
-                    if let reviewed = rec.grammarReviewed, reviewed > 0 {
-                        detailLine("语法复习", "\(reviewed) 条")
-                    }
-                    if let gq = rec.grammarQuizTotal, gq > 0 {
-                        detailLine("语法测试", "\(rec.grammarQuizCorrect ?? 0) / \(gq) 正确")
-                    }
-                }
-                if scope == .all && rec.quizTotal > 0 && wordQuizCount(rec).total > 0 && (rec.grammarQuizTotal ?? 0) > 0 {
-                    detailLine("测试合计", "\(rec.quizCorrect) / \(rec.quizTotal) 正确")
-                }
-            } else {
-                Text(scope == .all ? "无学习记录" : (scope == .words ? "无单词学习记录" : "无语法学习记录"))
+            if !showStudy && !showExams {
+                Text(emptyText)
                     .font(.system(size: 15))
                     .foregroundColor(.secondary)
+            } else {
+                if showStudy, let rec {
+                    detailLine("打卡", isActive(rec) ? "已打卡" : incompleteCheckInText)
+                    if scope != .grammar {
+                        if rec.learned > 0 {
+                            detailLine("学习", "\(rec.learned) 词")
+                        }
+                        if rec.reviewed > 0 {
+                            detailLine("复习", "\(rec.reviewed) 词")
+                        }
+                        let wq = wordQuizCount(rec)
+                        if wq.total > 0 {
+                            detailLine("单词测试", "\(wq.correct) / \(wq.total) 正确")
+                        }
+                    }
+                    if scope != .words {
+                        if let learned = rec.grammarLearned, learned > 0 {
+                            detailLine("语法学习", "\(learned) 条")
+                        }
+                        if let reviewed = rec.grammarReviewed, reviewed > 0 {
+                            detailLine("语法复习", "\(reviewed) 条")
+                        }
+                        if let gq = rec.grammarQuizTotal, gq > 0 {
+                            detailLine("语法测试", "\(rec.grammarQuizCorrect ?? 0) / \(gq) 正确")
+                        }
+                    }
+                    if scope == .all && rec.quizTotal > 0 && wordQuizCount(rec).total > 0 && (rec.grammarQuizTotal ?? 0) > 0 {
+                        detailLine("测试合计", "\(rec.quizCorrect) / \(rec.quizTotal) 正确")
+                    }
+                }
+                if showExams {
+                    detailLine("真题", "\(dayExams.count) 次")
+                    ForEach(dayExams) { exam in
+                        detailLine("\(exam.examTag ?? "JLPT") · \(exam.examTitle)", "\(exam.score) 分")
+                    }
+                }
             }
         }
         .padding(14)
