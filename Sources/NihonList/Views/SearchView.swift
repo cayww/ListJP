@@ -36,7 +36,7 @@ struct SearchView: View {
     private static let maxVisible = 120
 
     /// 预计算的归一化检索串：五万词级别的全词库搜索在每次按键时不再重复拼字符串。
-    private struct SearchRow {
+    struct SearchRow {
         let word: VocabWord
         /// 单词 + 假名 + 释义，用于精确匹配。
         let text: String
@@ -63,7 +63,7 @@ struct SearchView: View {
     private static let extendedRows: [SearchRow] = makeRows(VocabStore.shared.allWords(in: .extended))
 
     /// 「全部」范围的并集：标准词库在前，扩展词库补上不重复的词条；只算一次。
-    private static let allRows: [SearchRow] = {
+    static let allRows: [SearchRow] = {
         var seen = Set<String>()
         var out: [SearchRow] = []
         for row in standardRows + extendedRows where seen.insert(row.word.id).inserted {
@@ -293,102 +293,40 @@ struct SearchView: View {
     // MARK: - Row
 
     private func row(_ word: VocabWord) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(word.w)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(.primary)
-                    if word.k != word.w {
-                        Text(word.k)
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
+        Button {
+            detailWord = word
+        } label: {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(word.w)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(.primary)
+                        if word.k != word.w {
+                            Text(word.k)
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
+                        if let p = word.p, !p.isEmpty {
+                            Text(p)
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
                     }
-                    if let p = word.p, !p.isEmpty {
-                        Text(p)
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
-                    }
+                    Text(store.meaning(for: word))
+                        .font(.system(size: 14))
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                 }
-                Text(store.meaning(for: word))
-                    .font(.system(size: 14))
-                    .foregroundColor(.secondary)
-                    .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Color.secondary.opacity(0.5))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .onTapGesture {
-                SpeechService.shared.speak(word: word, rate: store.settings.speechRate)
-            }
-
-            Button {
-                if store.isStarred(word.id) {
-                    store.unstar(word)
-                } else {
-                    store.star(word)
-                }
-            } label: {
-                Image(systemName: store.isStarred(word.id) ? "star.fill" : "star")
-                    .font(.system(size: 17))
-                    .foregroundColor(store.isStarred(word.id) ? .orange : .secondary)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(store.isStarred(word.id) ? "移出生词本" : "加入生词本")
-
-            Menu {
-                Button {
-                    detailWord = word
-                } label: {
-                    Label("查看词典", systemImage: "book")
-                }
-                if store.knownListIndex(for: word.id) != nil {
-                    Button(role: .destructive) {
-                        store.cancelKnown(wordID: word.id)
-                        ToolHaptic.success()
-                        store.toast = "已取消掌握，已恢复到词单"
-                    } label: {
-                        Label("取消掌握", systemImage: "xmark.circle")
-                    }
-                }
-                Button {
-                    locateInPlan(word)
-                } label: {
-                    Label("在计划中的位置", systemImage: "calendar")
-                }
-                Button {
-                    if store.isStarred(word.id) {
-                        store.unstar(word)
-                    } else {
-                        store.star(word)
-                    }
-                } label: {
-                    Label(store.isStarred(word.id) ? "移出生词本" : "加入生词本", systemImage: store.isStarred(word.id) ? "star.slash" : "star")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .frame(width: 32, height: 36)
-                    .contentShape(Rectangle())
-            }
         }
+        .buttonStyle(.plain)
         .padding(.vertical, 2)
-    }
-
-    private func locateInPlan(_ word: VocabWord) {
-        if let p = store.plan, let idx = p.lists.firstIndex(where: { $0.contains(word.id) }) {
-            let day = idx + 1
-            dismiss()
-            if store.canJump(to: day) {
-                store.jump(to: day)
-            } else {
-                store.toast = "在词单\(idx + 1)，第 \(day) 天学习"
-            }
-        } else {
-            dismiss()
-            store.toast = "当前词库没有这个词"
-        }
     }
 }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 学习统计：汇总 / 记单词 / 记语法 / 真题四个视角，连续打卡、测试正确率与日历。
+/// 学习统计：汇总 / 单词 / 语法 / 真题四个视角，连续打卡、测试正确率与日历。
 struct StatsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -15,8 +15,8 @@ struct StatsView: View {
         var title: String {
             switch self {
             case .all: return "汇总"
-            case .words: return "记单词"
-            case .grammar: return "记语法"
+            case .words: return "单词"
+            case .grammar: return "语法"
             case .exam: return "真题"
             }
         }
@@ -92,7 +92,7 @@ struct StatsView: View {
 
     private func isActive(_ rec: StudyDayRecord) -> Bool {
         switch scope {
-        case .all: return wordCheckedIn(rec) || grammarCheckedIn(rec)
+        case .all: return store.isPlanCheckedIn(record: rec)
         case .words: return wordCheckedIn(rec)
         case .grammar: return grammarCheckedIn(rec)
         case .exam: return false
@@ -568,21 +568,39 @@ struct StatsView: View {
         return Button {
             selectedKey = key
         } label: {
-            Text("\(day)")
-                .font(.system(size: 15, weight: active || selected ? .semibold : .regular))
-                .monospacedDigit()
-                .foregroundColor(selected ? .white : (active ? .brandAccent : .primary))
-                .frame(maxWidth: .infinity)
-                .frame(height: 38)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(selected ? Color.accentFill : (active ? Color.brandAccent.opacity(0.14) : Color.clear))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(isToday && !selected ? Color.brandAccent : Color.clear, lineWidth: 1.2)
-                )
-                .contentShape(Rectangle())
+            VStack(spacing: 1) {
+                Text("\(day)")
+                    .font(.system(size: 15, weight: active || selected ? .semibold : .regular))
+                    .monospacedDigit()
+                    .foregroundColor(selected ? .white : (isToday ? .brandAccent : .primary))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(selected ? Color.accentFill : Color.clear)
+                    )
+                if active {
+                    Text("记")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.brandAccent)
+                        .frame(width: 14, height: 14)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .stroke(Color.brandAccent, lineWidth: 1)
+                        )
+                        .accessibilityLabel(scope == .exam ? "有真题记录" : "已打卡")
+                } else {
+                    Color.clear
+                        .frame(width: 14, height: 14)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 42)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(isToday && !selected ? Color.brandAccent : Color.clear, lineWidth: 1.2)
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -612,7 +630,7 @@ struct StatsView: View {
                     detailLine("打卡", isActive(rec) ? "已打卡" : incompleteCheckInText)
                     if scope != .grammar {
                         if rec.learned > 0 {
-                            detailLine("学习", "\(rec.learned) 词")
+                            detailLine("单词学习", "\(rec.learned) 词")
                         }
                         if rec.reviewed > 0 {
                             detailLine("复习", "\(rec.reviewed) 词")

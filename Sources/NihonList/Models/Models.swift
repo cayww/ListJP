@@ -449,6 +449,8 @@ struct StudyDayRecord: Codable, Equatable {
     /// 只要当天产生过学习或测试记录就会先置为 false；nil 表示旧版记录，统计时回退到按学习量判断。
     var wordCheckedIn: Bool? = nil
     var grammarCheckedIn: Bool? = nil
+    /// 当日整体计划是否全部完成：当天计划内的单词 / 语法模块都完成才为 true；真题不计入。
+    var planCheckedIn: Bool? = nil
 
     /// 任意学习 / 测试活动（不代表当天已打卡）。
     var hasActivity: Bool {

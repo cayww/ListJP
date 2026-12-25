@@ -1200,7 +1200,29 @@ final class AppStore: ObservableObject {
                 toast = "本日打卡成功"
             }
         }
+        refreshPlanCheckedIn()
         scheduleSave()
+    }
+
+    /// 当天计划是否全部完成：真题记录不计入计划打卡。
+    func isPlanCheckedIn(record rec: StudyDayRecord?) -> Bool {
+        guard let rec else { return false }
+        if let value = rec.planCheckedIn { return value }
+        // 兼容旧记录：当天有学习记录且没有被标记为未打卡时，视为完成。
+        let word = rec.wordCheckedIn
+        let grammar = rec.grammarCheckedIn
+        return (word == true || grammar == true) && word != false && grammar != false
+    }
+
+    /// 每次完成计划内任务后刷新当天的整体打卡状态：只有当天计划里的所有模块都完成才算打卡。
+    private func refreshPlanCheckedIn() {
+        let key = Self.dayKey()
+        let summary = todayPlanSummary()
+        let modules = [summary.word, summary.grammar].compactMap { $0 }
+        guard !modules.isEmpty else { return }
+        var rec = state.studyLog[key] ?? StudyDayRecord()
+        rec.planCheckedIn = modules.allSatisfy { $0.isDone }
+        state.studyLog[key] = rec
     }
 
     // MARK: Study log (calendar / stats)
@@ -1936,6 +1958,7 @@ final class AppStore: ObservableObject {
                 toast = "本日打卡成功"
             }
         }
+        refreshPlanCheckedIn()
         scheduleSave()
     }
 

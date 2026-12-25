@@ -202,33 +202,42 @@ struct HomeView: View {
     // MARK: - Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
                 Text(dayTitle)
                     .font(.system(size: 34, weight: .bold))
                     .foregroundColor(.primary)
                 Spacer(minLength: 8)
-                settingsButton
-            }
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let link = planLinkText {
-                        planLinkButton(text: link, subject: .words)
-                    }
-                    if let link = grammarPlanLinkText {
-                        planLinkButton(text: link, subject: .grammar)
-                    }
-                }
-                Spacer(minLength: 8)
                 Text(Self.dateFormatter.string(from: Date()))
                     .font(.system(size: 13))
                     .foregroundColor(.secondary)
-                    .padding(.top, 1)
+                    .lineLimit(1)
+                settingsButton
+            }
+            if planLinkText != nil || grammarPlanLinkText != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        planChips
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        planChips
+                    }
+                }
             }
         }
     }
 
-    private var dayTitle: String { "今日学习" }
+    @ViewBuilder
+    private var planChips: some View {
+        if let link = planLinkText {
+            planChip(text: link, subject: .words)
+        }
+        if let link = grammarPlanLinkText {
+            planChip(text: link, subject: .grammar)
+        }
+    }
+
+    private var dayTitle: String { "当前计划" }
 
     private var planLinkText: String? {
         guard let p = store.plan else { return nil }
@@ -242,21 +251,32 @@ struct HomeView: View {
         return "\(store.grammarLibrary.title) \(shortTitle) · \(p.lists.count) 组"
     }
 
-    private func planLinkButton(text: String, subject: PlanSubject) -> some View {
+    private func planChip(text: String, subject: PlanSubject) -> some View {
         Button {
             sheetItem = .planCenter(subject)
         } label: {
-            HStack(spacing: 3) {
+            HStack(spacing: 5) {
                 Text(text)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundColor(.brandAccent)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(.brandAccent)
             }
-            .contentShape(Rectangle())
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color.card)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .stroke(Color.brandAccent.opacity(0.16), lineWidth: 1)
+            )
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("切换\(subject.title)学习计划")
@@ -514,7 +534,7 @@ struct HomeView: View {
             guard let date = cal.date(byAdding: .day, value: day - 1, to: first) else { continue }
             let key = AppStore.dayKey(date)
             let rec = store.record(key: key)
-            let done = (rec?.wordCheckedIn == true) || (rec?.grammarCheckedIn == true)
+            let done = store.isPlanCheckedIn(record: rec)
             let future = date > today
             let status: WeekDayStatus = future ? .none : (done ? .done : (rec != nil ? .partial : .none))
             cells.append(MonthDay(
@@ -612,7 +632,7 @@ struct HomeView: View {
             guard let date = cal.date(byAdding: .day, value: offset, to: monday) else { continue }
             let key = AppStore.dayKey(date)
             let rec = store.record(key: key)
-            let done = (rec?.wordCheckedIn == true) || (rec?.grammarCheckedIn == true)
+            let done = store.isPlanCheckedIn(record: rec)
             let status: WeekDayStatus
             if done {
                 status = .done

@@ -45,7 +45,7 @@ struct GrammarLibraryView: View {
     static let allTag = GrammarStore.allLevelTag
 
     /// 「全部」范围的并集：标准语法库在前，扩展语法库补上不重复的条目；只算一次。
-    private static let allLibraryPoints: [GrammarPoint] = {
+    static let allLibraryPoints: [GrammarPoint] = {
         var seen = Set<String>()
         var out: [GrammarPoint] = []
         for lib in [GrammarLibrary.standard, GrammarLibrary.extended] {
@@ -57,7 +57,7 @@ struct GrammarLibraryView: View {
     }()
 
     /// 预计算的检索串：搜索时不再反复拼接语法条目的全部字段。
-    private static let searchTextCache: [String: String] = {
+    static let searchTextCache: [String: String] = {
         var map: [String: String] = [:]
         for point in allLibraryPoints {
             map[point.id] = point.searchText
@@ -66,7 +66,7 @@ struct GrammarLibraryView: View {
     }()
 
     /// 预计算的句型 + 读音检索串，用于精确结果很少时的编辑距离兜底。
-    private static let fuzzyTextCache: [String: String] = {
+    static let fuzzyTextCache: [String: String] = {
         var map: [String: String] = [:]
         for point in allLibraryPoints {
             map[point.id] = point.fuzzySearchText
