@@ -15,6 +15,7 @@ struct StorageSettingsView: View {
     /// 发音缓存数量与字节数不是 @Published，用刷新计数触发重算。
     @State private var audioStatVersion = 0
     @State private var confirmDownloadLibrary: VocabLibrary?
+    @State private var confirmDownloadExamples = false
     @State private var confirmDownloadGrammar = false
     @State private var pendingClear: StorageClear?
 
@@ -27,6 +28,7 @@ struct StorageSettingsView: View {
         case examAudio
         case examAudioLevel(level: String, examIDs: [String])
         case clip
+        case clipLevel(level: String, examIDs: [String])
 
         var id: String {
             switch self {
@@ -38,6 +40,7 @@ struct StorageSettingsView: View {
             case .examAudio: return "examAudio"
             case .examAudioLevel(let level, _): return "examAudio-\(level)"
             case .clip: return "clip"
+            case .clipLevel(let level, _): return "clip-\(level)"
             }
         }
 
@@ -51,6 +54,7 @@ struct StorageSettingsView: View {
             case .examAudio: return "删除整套听力缓存？"
             case .examAudioLevel(let level, _): return "删除 \(level) 整套听力缓存？"
             case .clip: return "删除逐题听力片段缓存？"
+            case .clipLevel(let level, _): return "删除 \(level) 逐题听力片段？"
             }
         }
 
@@ -60,6 +64,8 @@ struct StorageSettingsView: View {
                 return "将删除已下载的 \(examIDs.count) 套 \(level) 真题试卷，不影响其他级别与学习记录；再次用到时可重新下载。"
             case .examAudioLevel(let level, let examIDs):
                 return "将删除已下载的 \(examIDs.count) 套 \(level) 整套听力，不影响其他级别与学习记录；再次用到时可重新下载。"
+            case .clipLevel(let level, let examIDs):
+                return "将删除已下载的 \(examIDs.count) 套 \(level) 逐题听力片段，不影响其他级别与学习记录；再次用到时可重新下载。"
             default:
                 return "删除后不影响学习计划与记录；再次用到时会自动按需重新下载。"
             }
@@ -71,6 +77,7 @@ struct StorageSettingsView: View {
 
     private var paperBatchID: String { "paper-\(selectedLevel)" }
     private var audioBatchID: String { "audio-\(selectedLevel)" }
+    private var clipBatchID: String { "clip-\(selectedLevel)" }
 
     private var selectedExams: [ExamIndexEntry] {
         ExamStore.shared.exams(level: selectedLevel).filter { !($0.examID ?? "").isEmpty }
@@ -82,6 +89,15 @@ struct StorageSettingsView: View {
                   let entry = ExamStore.shared.audio(for: exam),
                   let url = URL(string: entry.url) else { return nil }
             return (id, url, Int64(entry.bytes ?? 0))
+        }
+    }
+
+    private var clipItems: [(examID: String, url: URL, bytes: Int64)] {
+        selectedExams.compactMap { exam in
+            guard let id = exam.examID,
+                  let entry = ExamClipStore.shared.clip(for: exam),
+                  let url = URL(string: entry.url) else { return nil }
+            return (entry.examID ?? id, url, Int64(entry.bytes))
         }
     }
 
@@ -120,6 +136,18 @@ struct StorageSettingsView: View {
             Button("取消", role: .cancel) { confirmDownloadLibrary = nil }
         } message: { library in
             Text("共 \(VocabStore.shared.wordIDs(for: library).count) 个\(library.title)发音，建议使用 Wi-Fi。")
+        }
+        .confirmationDialog(
+            "下载例句发音？",
+            isPresented: $confirmDownloadExamples,
+            titleVisibility: .visible
+        ) {
+            Button("下载") {
+                exampleAudioCache.downloadAllExamples()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("共 \(exampleAudioCache.exampleTotalCount) 个例句发音，\(approxSizeText(exampleAudioPackageBytes))，建议使用 Wi-Fi。")
         }
         .confirmationDialog(
             "下载语法发音？",
@@ -173,6 +201,12 @@ struct StorageSettingsView: View {
         }
 
         Section {
+            exampleAudioRow
+        } header: {
+            Text("例句发音")
+        }
+
+        Section {
             grammarAudioRow
         } header: {
             Text("语法发音")
@@ -186,6 +220,7 @@ struct StorageSettingsView: View {
 
             paperRow
             audioRow
+            clipRow
         } header: {
             Text("真题资源")
         } footer: {
@@ -199,7 +234,7 @@ struct StorageSettingsView: View {
             ForEach(VocabLibrary.allCases, id: \.self) { library in
                 cachedAudioRow(for: library)
             }
-            cachedRow(icon: "quote.bubble", title: "例句发音", value: byteText(exampleAudioCache.exampleCachedBytes), clear: .exampleAudio, disabled: exampleAudioCache.exampleCachedCount == 0)
+            cachedRow(icon: "quote.bubble", title: "例句发音", value: byteText(exampleAudioCache.exampleCachedBytes), clear: .exampleAudio, disabled: exampleAudioCache.exampleCachedCount == 0 || exampleAudioCache.isDownloadingExamples)
             cachedRow(icon: "text.book.closed", title: "语法发音", value: byteText(exampleAudioCache.grammarCachedBytes), clear: .grammarAudio, disabled: exampleAudioCache.grammarCachedCount == 0 || exampleAudioCache.isDownloadingGrammar)
             cachedRow(icon: "doc.text", title: "试卷", value: byteText(paperCache.cachedBytes), clear: .paper, disabled: paperCache.cachedBytes == 0)
             cachedRow(icon: "headphones", title: "整套听力", value: byteText(examAudioCache.cachedBytes), clear: .examAudio, disabled: examAudioCache.cachedBytes == 0)
@@ -249,6 +284,8 @@ struct StorageSettingsView: View {
             examAudioCache.remove(examIDs: examIDs)
         case .clip:
             clipCache.clearAll()
+        case .clipLevel(_, let examIDs):
+            clipCache.remove(examIDs: examIDs)
         }
     }
 
@@ -295,6 +332,41 @@ struct StorageSettingsView: View {
         )
     }
 
+    private var exampleAudioRow: some View {
+        let total = exampleAudioCache.exampleTotalCount
+        let cached = exampleAudioCache.exampleCachedCount
+        let active = exampleAudioCache.isDownloadingExamples
+        return StorageRow(
+            icon: "quote.bubble",
+            title: "例句发音",
+            detail: active
+                ? "正在下载 \(min(exampleAudioCache.downloadCompleted + 1, exampleAudioCache.downloadTotal)) / \(exampleAudioCache.downloadTotal) 个"
+                : "单词例句 · 已下载 \(cached) / \(total) 个",
+            value: active ? nil : approxSizeText(exampleAudioPackageBytes),
+            trailing: {
+                if active {
+                    HStack(spacing: 12) {
+                        ProgressView(
+                            value: Double(exampleAudioCache.downloadCompleted),
+                            total: Double(max(exampleAudioCache.downloadTotal, 1))
+                        )
+                        .frame(width: 56)
+                        .tint(.brandAccent)
+                        actionButton(exampleAudioCache.isCancellingDownload ? "取消中" : "取消") {
+                            exampleAudioCache.cancelDownload()
+                        }
+                        .disabled(exampleAudioCache.isCancellingDownload)
+                    }
+                } else {
+                    actionButton(total > 0 && cached >= total ? "已下载" : "下载") {
+                        confirmDownloadExamples = true
+                    }
+                    .disabled(total == 0 || cached >= total || exampleAudioCache.downloadKind != nil)
+                }
+            }
+        )
+    }
+
     private var grammarAudioRow: some View {
         let total = exampleAudioCache.grammarTotalCount
         let cached = exampleAudioCache.grammarCachedCount
@@ -303,28 +375,28 @@ struct StorageSettingsView: View {
             icon: "speaker.wave.2.fill",
             title: "语法发音",
             detail: active
-                ? "正在下载 \(min(exampleAudioCache.grammarDownloadCompleted + 1, exampleAudioCache.grammarDownloadTotal)) / \(exampleAudioCache.grammarDownloadTotal) 个"
+                ? "正在下载 \(min(exampleAudioCache.downloadCompleted + 1, exampleAudioCache.downloadTotal)) / \(exampleAudioCache.downloadTotal) 个"
                 : "句型与例句 · 已下载 \(cached) / \(total) 个",
             value: active ? nil : approxSizeText(grammarAudioPackageBytes),
             trailing: {
                 if active {
                     HStack(spacing: 12) {
                         ProgressView(
-                            value: Double(exampleAudioCache.grammarDownloadCompleted),
-                            total: Double(max(exampleAudioCache.grammarDownloadTotal, 1))
+                            value: Double(exampleAudioCache.downloadCompleted),
+                            total: Double(max(exampleAudioCache.downloadTotal, 1))
                         )
                         .frame(width: 56)
                         .tint(.brandAccent)
-                        actionButton(exampleAudioCache.isCancellingGrammar ? "取消中" : "取消") {
-                            exampleAudioCache.cancelDownloadGrammar()
+                        actionButton(exampleAudioCache.isCancellingDownload ? "取消中" : "取消") {
+                            exampleAudioCache.cancelDownload()
                         }
-                        .disabled(exampleAudioCache.isCancellingGrammar)
+                        .disabled(exampleAudioCache.isCancellingDownload)
                     }
                 } else {
                     actionButton(total > 0 && cached >= total ? "已下载" : "下载") {
                         confirmDownloadGrammar = true
                     }
-                    .disabled(total == 0 || cached >= total)
+                    .disabled(total == 0 || cached >= total || exampleAudioCache.downloadKind != nil)
                 }
             }
         )
@@ -404,6 +476,43 @@ struct StorageSettingsView: View {
         )
     }
 
+    private var clipRow: some View {
+        let items = clipItems
+        let downloaded = items.filter { clipCache.hasLocal($0.examID) }.count
+        let active = clipCache.batchActive && clipCache.batchID == clipBatchID
+        let current = clipCache.batchCurrentID.flatMap { clipCache.progress[$0] } ?? 0
+        let fraction = clipCache.batchTotal > 0
+            ? min(1, (Double(clipCache.batchDone) + current) / Double(clipCache.batchTotal))
+            : 0
+        return StorageRow(
+            icon: "waveform.path.ecg",
+            title: "逐题听力片段",
+            detail: active
+                ? "正在下载 \(min(clipCache.batchDone + 1, clipCache.batchTotal)) / \(clipCache.batchTotal) 套"
+                : "\(selectedLevel) · 已缓存 \(downloaded) / \(items.count) 套",
+            value: active ? nil : approxSizeText(selectedClipPackageBytes),
+            trailing: {
+                if active {
+                    HStack(spacing: 12) {
+                        ProgressView(value: fraction)
+                            .frame(width: 56)
+                            .tint(.brandAccent)
+                        actionButton("取消") { clipCache.cancelBatch() }
+                    }
+                } else if !items.isEmpty && downloaded == items.count {
+                    actionButton("删除", isDestructive: true) {
+                        pendingClear = .clipLevel(level: selectedLevel, examIDs: items.map { $0.examID })
+                    }
+                } else {
+                    actionButton("下载") {
+                        clipCache.startBatch(id: clipBatchID, items)
+                    }
+                    .disabled(items.isEmpty)
+                }
+            }
+        )
+    }
+
     // MARK: - 资源包大小估算
 
     /// 词库发音整包大小：按 R2 上实际文件抽样均值估算（NHK 约 10 KB/词，TTS 约 19 KB/词）。
@@ -411,6 +520,11 @@ struct StorageSettingsView: View {
         let count = Int64(VocabStore.shared.wordIDs(for: library).count)
         let perFile: Int64 = library == .standard ? 10_000 : 18_800
         return count * perFile
+    }
+
+    /// 例句发音整包大小：按 R2 上实际文件抽样均值估算（约 34 KB/个）。
+    private var exampleAudioPackageBytes: Int64 {
+        Int64(exampleAudioCache.exampleTotalCount) * 34_000
     }
 
     /// 语法发音整包大小：按 R2 上实际文件抽样均值估算（约 37 KB/个）。
@@ -427,6 +541,12 @@ struct StorageSettingsView: View {
     private var selectedAudioPackageBytes: Int64 {
         let total = audioItems.reduce(Int64(0)) { $0 + $1.bytes }
         return total > 0 ? total : Int64(audioItems.count) * 20_000_000
+    }
+
+    /// 逐题听力片段整包大小：直接累加索引里每套片段包的实际字节数。
+    private var selectedClipPackageBytes: Int64 {
+        let total = clipItems.reduce(Int64(0)) { $0 + $1.bytes }
+        return total > 0 ? total : Int64(clipItems.count) * 18_000_000
     }
 
     /// 近似体积文案：大文件取整，避免“约 908.5 MB”这种过度精确。

@@ -8,6 +8,11 @@ import CryptoKit
 final class ExampleAudioCache: ObservableObject {
     static let shared = ExampleAudioCache()
 
+    enum BatchKind {
+        case examples
+        case grammar
+    }
+
     // MARK: - 缓存统计（词例句与语法发音分开统计）
 
     @Published private(set) var cachedCount = 0
@@ -17,16 +22,20 @@ final class ExampleAudioCache: ObservableObject {
     @Published private(set) var grammarCachedCount = 0
     @Published private(set) var grammarCachedBytes: Int64 = 0
 
-    // MARK: - 语法发音预下载状态
+    // MARK: - 批量预下载状态
 
-    @Published private(set) var isDownloadingGrammar = false
-    @Published private(set) var isCancellingGrammar = false
-    @Published private(set) var grammarDownloadCompleted = 0
-    @Published private(set) var grammarDownloadTotal = 0
-    @Published private(set) var grammarDownloadFailed = 0
+    @Published private(set) var downloadKind: BatchKind?
+    @Published private(set) var isCancellingDownload = false
+    @Published private(set) var downloadCompleted = 0
+    @Published private(set) var downloadTotal = 0
+    @Published private(set) var downloadFailed = 0
+
+    var isDownloadingExamples: Bool { downloadKind == .examples }
+    var isDownloadingGrammar: Bool { downloadKind == .grammar }
 
     private let cacheRoot: URL
     private let map: [String: String]
+    private let exampleItems: [(key: String, path: String)]
     private let grammarItems: [(key: String, path: String)]
     private let grammarFileNames: Set<String>
     private let session: URLSession
@@ -35,6 +44,7 @@ final class ExampleAudioCache: ObservableObject {
     private let bulkLock = NSLock()
     private var bulkCancelRequested = false
 
+    var exampleTotalCount: Int { exampleItems.count }
     var grammarTotalCount: Int { grammarItems.count }
 
     init() {
@@ -57,11 +67,12 @@ final class ExampleAudioCache: ObservableObject {
             map = [:]
         }
 
-        let grammar = map
-            .filter { $0.value.hasPrefix("grammar/") }
-            .map { (key: $0.key, path: $0.value) }
+        let all = map.map { (key: $0.key, path: $0.value) }
+        let grammar = all
+            .filter { $0.path.hasPrefix("grammar/") }
             .sorted { $0.key < $1.key }
         grammarItems = grammar
+        exampleItems = all.filter { !$0.path.hasPrefix("grammar/") }
         grammarFileNames = Set(grammar.map { Self.fileName(for: $0.key) })
         refreshStats()
     }
@@ -105,22 +116,31 @@ final class ExampleAudioCache: ObservableObject {
         }.resume()
     }
 
-    // MARK: - 语法发音预下载
+    // MARK: - 批量预下载
 
-    /// 一次下载全部 `grammar/` 发音（已缓存的自动跳过），用于离线播放语法句型与例句。
+    /// 一次下载全部单词例句发音（已缓存的自动跳过）。
+    func downloadAllExamples() {
+        startDownload(.examples)
+    }
+
+    /// 一次下载全部 `grammar/` 语法句型与例句发音（已缓存的自动跳过）。
     func downloadAllGrammar() {
-        guard !isDownloadingGrammar, !grammarItems.isEmpty else { return }
-        try? FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
+        startDownload(.grammar)
+    }
 
-        let missing = grammarItems.filter { cachedURL(for: $0.key) == nil }
+    private func startDownload(_ kind: BatchKind) {
+        guard downloadKind == nil else { return }
+        let all = kind == .grammar ? grammarItems : exampleItems
+        guard !all.isEmpty else { return }
+
+        let missing = all.filter { cachedURL(for: $0.key) == nil }
         guard !missing.isEmpty else { return }
-        let alreadyCached = grammarItems.count - missing.count
 
-        isDownloadingGrammar = true
-        isCancellingGrammar = false
-        grammarDownloadTotal = grammarItems.count
-        grammarDownloadCompleted = alreadyCached
-        grammarDownloadFailed = 0
+        downloadKind = kind
+        isCancellingDownload = false
+        downloadTotal = all.count
+        downloadCompleted = all.count - missing.count
+        downloadFailed = 0
 
         bulkLock.lock()
         bulkCancelRequested = false
@@ -129,21 +149,21 @@ final class ExampleAudioCache: ObservableObject {
         bulkQueue.async { [weak self] in
             guard let self else { return }
             if !self.isBulkCancelled {
-                let remaining = self.grammarItems.filter { self.cachedURL(for: $0.key) == nil }
+                let remaining = all.filter { self.cachedURL(for: $0.key) == nil }
                 self.downloadMissing(remaining)
             }
             DispatchQueue.main.async {
-                self.isDownloadingGrammar = false
-                self.isCancellingGrammar = false
+                self.downloadKind = nil
+                self.isCancellingDownload = false
                 self.refreshStats()
             }
         }
     }
 
-    /// 停止语法发音批量下载。
-    func cancelDownloadGrammar() {
-        guard isDownloadingGrammar else { return }
-        isCancellingGrammar = true
+    /// 停止批量下载。
+    func cancelDownload() {
+        guard downloadKind != nil else { return }
+        isCancellingDownload = true
         bulkLock.lock()
         bulkCancelRequested = true
         bulkLock.unlock()
@@ -168,8 +188,8 @@ final class ExampleAudioCache: ObservableObject {
                 group.enter()
                 downloadOne(item: item) { success in
                     DispatchQueue.main.async {
-                        self.grammarDownloadCompleted += 1
-                        if !success { self.grammarDownloadFailed += 1 }
+                        self.downloadCompleted += 1
+                        if !success { self.downloadFailed += 1 }
                     }
                     group.leave()
                 }

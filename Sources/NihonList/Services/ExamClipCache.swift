@@ -13,6 +13,7 @@ final class ExamClipCache: NSObject, ObservableObject, URLSessionDownloadDelegat
     @Published private(set) var failed: Set<String> = []
     @Published private(set) var cachedBytes: Int64 = 0
     @Published private(set) var batchActive = false
+    @Published private(set) var batchID: String?
     @Published private(set) var batchTotal = 0
     @Published private(set) var batchDone = 0
     @Published private(set) var batchCurrentID: String?
@@ -90,15 +91,22 @@ final class ExamClipCache: NSObject, ObservableObject, URLSessionDownloadDelegat
         cancelBatch()
         let pending = items.filter { !hasLocal($0.examID) }
         batchQueue = pending
+        batchID = id
         batchTotal = pending.count
         batchDone = 0
-        guard !pending.isEmpty else { batchActive = false; return }
+        guard !pending.isEmpty else {
+            batchActive = false
+            batchID = nil
+            batchCurrentID = nil
+            return
+        }
         batchActive = true
         startNextBatchItem()
     }
 
     func cancelBatch() {
         batchActive = false
+        batchID = nil
         batchQueue.removeAll()
         if let current = batchCurrentID { cancel(examID: current) }
         batchCurrentID = nil
@@ -107,7 +115,10 @@ final class ExamClipCache: NSObject, ObservableObject, URLSessionDownloadDelegat
     private func startNextBatchItem() {
         guard batchActive else { return }
         guard !batchQueue.isEmpty else {
-            batchActive = false; batchCurrentID = nil; return
+            batchActive = false
+            batchID = nil
+            batchCurrentID = nil
+            return
         }
         let item = batchQueue.removeFirst()
         batchCurrentID = item.examID
@@ -122,6 +133,19 @@ final class ExamClipCache: NSObject, ObservableObject, URLSessionDownloadDelegat
     func remove(examID: String) {
         cancel(examID: examID)
         try? FileManager.default.removeItem(at: clipDir(examID))
+        refreshCachedBytes()
+    }
+
+    /// 批量删除指定试卷的逐题听力片段缓存，避免逐条刷新状态。
+    func remove(examIDs: [String]) {
+        let fm = FileManager.default
+        for examID in examIDs where !examID.isEmpty {
+            cancel(examID: examID)
+            let dir = clipDir(examID)
+            if fm.fileExists(atPath: dir.path) {
+                try? fm.removeItem(at: dir)
+            }
+        }
         refreshCachedBytes()
     }
 
