@@ -48,10 +48,6 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { ToastOverlay() }
-        .overlay(alignment: .bottom) {
-            ListeningMiniBar()
-                .padding(.bottom, 68)
-        }
         .animation(.easeInOut(duration: 0.2), value: store.toast)
         .environmentObject(store)
         .environmentObject(examPresenter)

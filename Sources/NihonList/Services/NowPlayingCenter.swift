@@ -2,7 +2,7 @@ import Foundation
 import MediaPlayer
 import UIKit
 
-/// 锁屏 / 控制中心可控制的播放源（真题听力、锁屏听词单）。
+/// 锁屏 / 控制中心可控制的播放源（真题听力、听写模式）。
 protocol NowPlayingControllable: AnyObject {
     var isPlaying: Bool { get }
     var supportsSeek: Bool { get }
@@ -24,6 +24,8 @@ final class NowPlayingCenter {
     private var configured = false
 
     var hasActivePlayback: Bool { active != nil }
+
+    func isActive(_ controller: NowPlayingControllable) -> Bool { active === controller }
 
     private init() {}
 

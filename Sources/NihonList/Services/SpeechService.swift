@@ -16,7 +16,7 @@ func configureShortSpeechAudioSession(tts: Bool = false) {
     }
 }
 
-/// 连续后台播放（锁屏听词单 / 真题听力）：由 NowPlayingCenter 统一激活。
+/// 连续后台播放（听写模式 / 真题听力）：由 NowPlayingCenter 统一激活。
 func configureContinuousAudioSession() {
     let session = AVAudioSession.sharedInstance()
     do {

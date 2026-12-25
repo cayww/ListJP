@@ -1,9 +1,10 @@
 import SwiftUI
-import AVFoundation
+import MediaPlayer
 
 /// 听写模式：自动播放单词（重复 n 次、间隔、自动播放下一个、可播放中文释义）；
-/// 左右滑动切词；播放列表可勾选/快速定位（橙=当前，黑=在列表，灰=不在列表）。
-final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+/// 左右滑动切词；播放列表可勾选/快速定位（橙=当前，黑=在列表，灰=不在列表）；
+/// 支持后台连续播放，并通过锁屏 / 控制中心 / 灵动岛控制。
+final class DictationController: NSObject, ObservableObject, NowPlayingControllable {
     @Published var words: [VocabWord] = []
     @Published var order: [Int] = []
     @Published var currentPosition: Int = 0
@@ -20,17 +21,13 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
     var speechRate: Float = 0.45
     var title: String = ""
 
-    private let synth = AVSpeechSynthesizer()
+    var supportsSeek: Bool { false }
+    var supportsTrackNavigation: Bool { true }
+
     private var generation = 0
     private var repeatLeft = 0
-    private var speakingMeaning = false
     private var meaningText = ""
     private var started = false
-
-    override init() {
-        super.init()
-        synth.delegate = self
-    }
 
     var currentWord: VocabWord? {
         guard currentPosition >= 0, currentPosition < order.count else { return nil }
@@ -70,20 +67,27 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
         generation += 1
         started = false
         SpeechService.shared.stop()
-        synth.stopSpeaking(at: .immediate)
         isPlaying = false
         isPaused = false
-        deactivateAudioSessionIfIdle()
+        NowPlayingCenter.shared.deactivate(self)
     }
 
     func pause() {
         guard isPlaying, !isPaused else { return }
         generation += 1
         SpeechService.shared.stop()
-        synth.stopSpeaking(at: .immediate)
         isPlaying = false
         isPaused = true
-        deactivateAudioSessionIfIdle()
+        publishNowPlaying()
+    }
+
+    func play() {
+        guard isPaused || !isPlaying else { return }
+        resume()
+    }
+
+    func toggle() {
+        togglePlayPause()
     }
 
     func resume() {
@@ -108,6 +112,12 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
     func next() { move(by: 1) }
 
     func prev() { move(by: -1) }
+
+    func previous() { move(by: -1) }
+
+    /// 听写按句切词，不支持拖动进度条。
+    func seek(to time: TimeInterval) {}
+    func skip(_ delta: TimeInterval) {}
 
     private func move(by delta: Int) {
         guard !order.isEmpty else { return }
@@ -147,6 +157,9 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
     func toggleInclude(_ w: VocabWord) {
         let cur = included[w.id] ?? true
         included[w.id] = !cur
+        if NowPlayingCenter.shared.isActive(self) {
+            publishNowPlaying()
+        }
     }
 
     func includeAndJump(_ w: VocabWord) {
@@ -163,9 +176,7 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
         generation += 1
         let gen = generation
         SpeechService.shared.stop()
-        synth.stopSpeaking(at: .immediate)
         isPaused = false
-        speakingMeaning = false
         guard let w = currentWord else {
             isPlaying = false
             return
@@ -173,34 +184,37 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
         meaningText = w.m
         repeatLeft = max(1, repeatCount)
         isPlaying = true
+        started = true
+        NowPlayingCenter.shared.activate(self)
+        publishNowPlaying()
         speakWord(gen: gen, w: w)
     }
 
     private func speakWord(gen: Int, w: VocabWord) {
         guard gen == generation else { return }
         repeatLeft = max(0, repeatLeft - 1)
-        speakingMeaning = false
         // Real announcer audio when available (on-demand), else system Japanese TTS.
-        SpeechService.shared.speak(word: w, rate: Double(speechRate)) { [weak self] in
+        SpeechService.shared.speak(word: w, rate: Double(speechRate), background: true) { [weak self] in
             self?.wordPlaybackFinished(gen: gen)
         }
     }
 
     private func speakMeaning(gen: Int) {
-        guard gen == generation, !meaningText.isEmpty else {
+        let meaning = meaningText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard gen == generation, !meaning.isEmpty else {
             scheduleNext(gen: gen)
             return
         }
-        speakingMeaning = true
-        let u = AVSpeechUtterance(string: meaningText)
-        u.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-        u.rate = min(0.8, speechRate + 0.05)
-        configureShortSpeechAudioSession(tts: true)
-        synth.speak(u)
+        let meaningRate = Float(min(max(speechRate + 0.05, 0.36), 0.62))
+        SpeechService.shared.speak(meaning, language: "zh-CN", rate: meaningRate, background: true) { [weak self] in
+            guard let self, gen == self.generation else { return }
+            self.scheduleNext(gen: gen)
+        }
     }
 
     private func isLastPlayablePosition() -> Bool {
         guard !order.isEmpty else { return true }
+        guard currentPosition + 1 < order.count else { return true }
         for pos in (currentPosition + 1)..<order.count {
             if included[words[order[pos]].id] ?? true { return false }
         }
@@ -215,23 +229,26 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
                 if self.loopPlaylist || !self.isLastPlayablePosition() {
                     self.next()
                 } else {
-                    self.isPlaying = false
-                    self.isPaused = false
+                    self.finishPlayback()
                 }
             } else {
-                self.isPlaying = false
-                self.isPaused = false
+                self.finishPlayback()
             }
         }
+    }
+
+    private func finishPlayback() {
+        isPlaying = false
+        isPaused = false
+        publishNowPlaying()
     }
 
     /// Called when the word's real audio (or TTS fallback) finishes.
     private func wordPlaybackFinished(gen: Int) {
         guard gen == generation else { return }
-        guard !speakingMeaning else { return }
         if repeatLeft > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                guard let self = self, gen == self.generation, self.currentWord != nil else { return }
+                guard let self, gen == self.generation, self.currentWord != nil else { return }
                 self.speakWord(gen: gen, w: self.words[self.order[self.currentPosition]])
             }
         } else if playMeaning {
@@ -241,16 +258,24 @@ final class DictationController: NSObject, ObservableObject, AVSpeechSynthesizer
         }
     }
 
-    /// Only Chinese meaning utterances still go through this local synthesizer.
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        deactivateAudioSessionIfIdle()
-        let gen = generation
-        if speakingMeaning {
-            speakingMeaning = false
-            scheduleNext(gen: gen)
-        } else {
-            wordPlaybackFinished(gen: gen)
-        }
+    private func publishNowPlaying() {
+        guard NowPlayingCenter.shared.isActive(self), let w = currentWord else { return }
+        let activePositions = order.filter { $0 == currentPosition || (included[words[$0].id] ?? true) }
+        let queueIndex = activePositions.firstIndex(of: currentPosition) ?? 0
+        let display = w.w.isEmpty ? w.k : w.w
+        let subtitle = [w.k, w.m]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        let info: [String: Any] = [
+            MPMediaItemPropertyTitle: display,
+            MPMediaItemPropertyArtist: subtitle.isEmpty ? (title.isEmpty ? "听写模式" : title) : subtitle,
+            MPMediaItemPropertyAlbumTitle: title.isEmpty ? "NihonList" : "NihonList · \(title)",
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackQueueIndex: queueIndex,
+            MPNowPlayingInfoPropertyPlaybackQueueCount: max(activePositions.count, 1),
+        ]
+        NowPlayingCenter.shared.update(info)
     }
 }
 
@@ -258,7 +283,6 @@ struct DictationView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.scenePhase) private var scenePhase
 
     let words: [VocabWord]
     let title: String
@@ -344,9 +368,6 @@ struct DictationView: View {
         .sheet(isPresented: $showPlaylist) { playlistSheet }
         .onAppear { setupIfNeeded() }
         .onDisappear { controller.stop() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { controller.pause() }
-        }
     }
 
     private var topBar: some View {
@@ -551,7 +572,7 @@ struct DictationView: View {
     private var settingsSheet: some View {
         NavigationStack {
             Form {
-                Section("播放设置") {
+                Section {
                     Stepper("单词重复次数：\(repeatCount)", value: Binding(get: { repeatCount }, set: setRepeatCount), in: 1...8)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("单词间隔：\(Int(interval)) 秒")
@@ -560,6 +581,10 @@ struct DictationView: View {
                     Toggle("自动播放下一个", isOn: Binding(get: { autoNext }, set: setAutoNext))
                     Toggle("循环播放", isOn: Binding(get: { loopPlaylist }, set: setLoopPlaylist))
                     Toggle("播放中文释义", isOn: Binding(get: { playMeaning }, set: setPlayMeaning))
+                } header: {
+                    Text("播放设置")
+                } footer: {
+                    Text("切到桌面或锁屏后继续播放")
                 }
                 Section("显示内容") {
                     Picker("单语显示", selection: Binding(get: { contentMode }, set: setContentMode)) {
