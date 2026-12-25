@@ -588,11 +588,21 @@ final class ExamProgressStore: ObservableObject {
 
 // MARK: - 错题本
 
-/// 某道题在试卷中的上下文（所属大题、阅读文章 / 听力原文、译文）。
+/// 某道题在试卷中的上下文（所属大题、阅读文章 / 听力原文、译文，以及听力题对应的逐题音频片段信息）。
 struct ExamQuestionContext {
     var sectionTitle: String
     var material: String?
     var materialTranslation: String?
+    /// 所属材料块 id：听力题用它定位逐题音频片段 `M_<materialID>.mp3`。
+    var materialID: String?
+    /// 听力材料的字幕 HTML（含逐句时间轴对应的段落），供逐句同步原文使用。
+    var subtitleHTML: String?
+}
+
+/// 听力题的音频上下文：逐题片段 id 与字幕原文。
+struct ExamAudioContext {
+    var materialID: String
+    var subtitleHTML: String
 }
 
 extension ExamPaper {
@@ -610,10 +620,13 @@ extension ExamPaper {
                         [$0.plainTitle, $0.plainSubtitle].filter { !$0.isEmpty }.joined(separator: "\n")
                     }
                     let translation = mt?.plainTranslation
+                    let subtitleHTML = lastMaterial?.block.subtitle ?? ""
                     return ExamQuestionContext(
                         sectionTitle: examPlainText(section.title),
                         material: (materialText ?? "").isEmpty ? nil : materialText,
-                        materialTranslation: (translation ?? "").isEmpty ? nil : translation
+                        materialTranslation: (translation ?? "").isEmpty ? nil : translation,
+                        materialID: lastMaterial?.id,
+                        subtitleHTML: subtitleHTML.isEmpty ? nil : subtitleHTML
                     )
                 default:
                     break
@@ -621,6 +634,14 @@ extension ExamPaper {
             }
         }
         return nil
+    }
+
+    /// 听力题的逐题音频上下文；非听力题或找不到所属材料时返回 nil。
+    func audioContext(forQuestionID questionID: String) -> ExamAudioContext? {
+        guard let ctx = context(forQuestionID: questionID), let materialID = ctx.materialID, !materialID.isEmpty else {
+            return nil
+        }
+        return ExamAudioContext(materialID: materialID, subtitleHTML: ctx.subtitleHTML ?? "")
     }
 }
 
@@ -675,7 +696,17 @@ struct WrongBookEntry: Codable, Hashable, Identifiable {
     var source: String
     /// 收藏标记：nil 视为 false（兼容旧数据）。同一题可既是错题又是收藏。
     var isFavorite: Bool? = nil
+    /// 听力题逐题音频片段所属材料 id（片段文件名 `M_<materialID>.mp3`）；非听力题或旧数据为 nil。
+    var audioMaterialID: String? = nil
+    /// 听力材料的字幕 HTML，供详情 / 笔记里展示逐句同步原文。
+    var audioSubtitleHTML: String? = nil
     var addedAt: Date
+
+    /// 听力类题目（题面为音频）。
+    var isListening: Bool { categoryTitle == ExamCategory.listening.title }
+
+    /// 是否已附带可播放的听力音频上下文。
+    var hasAudioContext: Bool { !(audioMaterialID ?? "").isEmpty }
 
     static func exam(
         exam: ExamIndexEntry,
@@ -688,6 +719,7 @@ struct WrongBookEntry: Codable, Hashable, Identifiable {
         let eid = exam.examID ?? exam.key
         let text = paper.texts[question.id]
         let ctx = paper.context(forQuestionID: question.id)
+        let isListening = question.category == .listening
         return WrongBookEntry(
             id: "exam:\(eid):\(question.id)",
             examID: eid,
@@ -709,6 +741,8 @@ struct WrongBookEntry: Codable, Hashable, Identifiable {
             analysis: (text?.plainAnalysis ?? "").isEmpty ? nil : text?.plainAnalysis,
             source: source,
             isFavorite: isFavorite,
+            audioMaterialID: isListening ? ctx?.materialID : nil,
+            audioSubtitleHTML: isListening ? ctx?.subtitleHTML : nil,
             addedAt: Date()
         )
     }
