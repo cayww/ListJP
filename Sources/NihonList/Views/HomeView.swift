@@ -35,6 +35,13 @@ final class RootTabRouter: ObservableObject {
     @Published var selection: RootTab = .home
 }
 
+private struct HomeHeaderHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 85
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// 入口式首页：今日计划主卡 + 打卡日历 + 学习本 / 工具箱两组入口。
 /// iPhone 单列；iPad 竖屏主卡通栏、学习本与工具并排；iPad 横屏三栏：左侧主卡与本月打卡、中栏学习本、右栏工具箱。
 struct HomeView: View {
@@ -43,6 +50,7 @@ struct HomeView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var sheetItem: HomeSheet?
+    @State private var headerHeight: CGFloat = 85
 
     private enum HomeSheet: Identifiable {
         case settings
@@ -125,23 +133,38 @@ struct HomeView: View {
             let isPadLayout = horizontalSizeClass == .regular && width >= 700
             let isPadWide = isPadLayout && width >= 900
             let contentMaxWidth: CGFloat = isPadWide ? 1120 : (isPadLayout ? 780 : .infinity)
+            let wideTopPadding: CGFloat = -8
+            let wideBottomPadding: CGFloat = 12
+            let wideDashboardHeight = max(
+                Self.wideDashboardHeight,
+                proxy.size.height - headerHeight - 18 - wideTopPadding - wideBottomPadding
+            )
+            let wideMonthHeight = max(
+                Self.wideMonthHeight,
+                wideDashboardHeight - 16 - Self.wideHeroHeight
+            )
 
             ScrollView {
                 VStack(alignment: .leading, spacing: isPadWide ? 18 : (isPadLayout ? 16 : 12)) {
                     header
+                        .background(
+                            GeometryReader { geo in
+                                Color.clear.preference(key: HomeHeaderHeightKey.self, value: geo.size.height)
+                            }
+                        )
                     if isPadWide {
                         // iPad 横屏：左栏主卡与本月打卡，中栏学习本、右栏工具箱放大为纵向入口列表，三栏等高。
                         HStack(alignment: .top, spacing: 16) {
                             VStack(spacing: 16) {
                                 heroCard(isWide: true)
-                                monthCard(fixedHeight: true)
+                                monthCard(fixedHeight: true, height: wideMonthHeight)
                             }
                             .frame(maxWidth: .infinity, alignment: .top)
 
-                            booksCard(isWide: true)
+                            booksCard(isWide: true, boardHeight: wideDashboardHeight)
                                 .frame(maxWidth: .infinity, alignment: .top)
 
-                            toolsCard(isWide: true)
+                            toolsCard(isWide: true, boardHeight: wideDashboardHeight)
                                 .frame(maxWidth: .infinity, alignment: .top)
                         }
                     } else if isPadLayout {
@@ -164,9 +187,10 @@ struct HomeView: View {
                 .frame(maxWidth: contentMaxWidth)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, isPadLayout ? (isPadWide ? 28 : 24) : 16)
-                .padding(.top, isPadWide ? 4 : 8)
-                .padding(.bottom, 24)
+                .padding(.top, isPadWide ? wideTopPadding : 8)
+                .padding(.bottom, isPadWide ? wideBottomPadding : 24)
             }
+            .onPreferenceChange(HomeHeaderHeightKey.self) { headerHeight = $0 }
             .background(AppBackground())
         }
         .background(AppBackground())
@@ -383,7 +407,7 @@ struct HomeView: View {
         Array(repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 0), count: 7)
     }
 
-    private func monthCard(fixedHeight: Bool = false) -> some View {
+    private func monthCard(fixedHeight: Bool = false, height: CGFloat = Self.wideMonthHeight) -> some View {
         let month = monthCalendar()
         let doneCount = month.cells.filter { $0.status == .done }.count
         let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
@@ -421,7 +445,7 @@ struct HomeView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: fixedHeight ? Self.wideMonthHeight : nil, alignment: .topLeading)
+        .frame(height: fixedHeight ? height : nil, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
     }
 
@@ -615,9 +639,9 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func booksCard(isWide: Bool = false) -> some View {
+    private func booksCard(isWide: Bool = false, boardHeight: CGFloat = Self.wideDashboardHeight) -> some View {
         if isWide {
-            wideSectionCard("学习本") {
+            wideSectionCard("学习本", height: boardHeight) {
                 VStack(spacing: 0) {
                     wideEntry(icon: "star", title: "生词本", count: store.starredWords().count, unit: "个生词") {
                         sheetItem = .wordbook
@@ -664,9 +688,9 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func toolsCard(isWide: Bool = false) -> some View {
+    private func toolsCard(isWide: Bool = false, boardHeight: CGFloat = Self.wideDashboardHeight) -> some View {
         if isWide {
-            wideSectionCard("工具箱") {
+            wideSectionCard("工具箱", height: boardHeight) {
                 VStack(spacing: 0) {
                     wideEntry(icon: "magnifyingglass", title: "全部搜索", count: nil, unit: nil) {
                         sheetItem = .search
@@ -722,16 +746,26 @@ struct HomeView: View {
         }
     }
 
-    private func wideSectionCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(title)
+    private func wideSectionCard<Content: View>(
+        _ title: String,
+        height: CGFloat,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 6)
             content()
                 .padding(.horizontal, 10)
-                .padding(.vertical, 12)
+                .padding(.bottom, 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
         }
-        .frame(height: Self.wideDashboardHeight, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
+        .frame(height: height, alignment: .top)
     }
 
     private func sectionTitle(_ text: String) -> some View {
