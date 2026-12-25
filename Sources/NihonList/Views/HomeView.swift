@@ -340,9 +340,9 @@ struct HomeView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            // iPad 上主卡通栏时，主按钮不跟着拉满整行，保持舒适的点击宽度。
+            // iPad 上主卡通栏时，主按钮保持舒适的点击宽度，并在卡片内居中。
             .frame(maxWidth: 440)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 
