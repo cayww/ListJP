@@ -55,9 +55,6 @@ struct StudyView: View {
                     Divider()
                     VStack(spacing: 0) {
                         iPadMainHeader
-                        if store.isViewingNextWordDay {
-                            nextDayNotice
-                        }
                         wordList(showsSectionHeader: false)
                     }
                     .frame(maxWidth: .infinity)
@@ -165,7 +162,7 @@ struct StudyView: View {
             Image(systemName: "info.circle")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(.brandAccent)
-            Text("第 \(day - 1) 天已完成 · 下面是下一天（第 \(day) 天）的内容，可继续学习")
+            Text("下一天内容 · 可继续学习")
                 .font(.system(size: 13))
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -494,9 +491,21 @@ struct StudyView: View {
                     }
                     .disabled(store.viewDay <= 1)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(progressTitle)
-                            .font(.system(size: 15))
+                        if store.isViewingNextWordDay {
+                            HStack(spacing: 4) {
+                                Image(systemName: "info.circle")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text("下一天内容 · 可继续学习")
+                                    .font(.system(size: 14))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.9)
+                            }
                             .foregroundColor(.secondary)
+                        } else {
+                            Text(progressTitle)
+                                .font(.system(size: 15))
+                                .foregroundColor(.secondary)
+                        }
                         ProgressView(value: progressFraction)
                             .tint(.brandAccent)
                     }

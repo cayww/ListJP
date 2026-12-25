@@ -106,7 +106,7 @@ struct GrammarPlanStudyView: View {
             Image(systemName: "info.circle")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(.brandAccent)
-            Text("第 \(day - 1) 天已完成 · 下面是下一天（第 \(day) 天）的内容，可继续学习")
+            Text("下一天内容 · 可继续学习")
                 .font(.system(size: 13))
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -128,9 +128,6 @@ struct GrammarPlanStudyView: View {
                     Divider()
                     VStack(spacing: 0) {
                         iPadMainHeader
-                        if store.isViewingNextGrammarDay {
-                            nextDayNotice
-                        }
                         planList(showsSectionHeader: false)
                     }
                     .frame(maxWidth: .infinity)
@@ -437,9 +434,21 @@ struct GrammarPlanStudyView: View {
                     .disabled(store.grammarViewDay <= 1)
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(progressTitle)
-                            .font(.system(size: 15))
+                        if store.isViewingNextGrammarDay {
+                            HStack(spacing: 4) {
+                                Image(systemName: "info.circle")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text("下一天内容 · 可继续学习")
+                                    .font(.system(size: 14))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.9)
+                            }
                             .foregroundColor(.secondary)
+                        } else {
+                            Text(progressTitle)
+                                .font(.system(size: 15))
+                                .foregroundColor(.secondary)
+                        }
                         ProgressView(value: progressFraction)
                             .tint(.brandAccent)
                             .animation(.easeInOut(duration: 0.25), value: progressFraction)
