@@ -155,6 +155,11 @@ final class VocabStore {
 
     // MARK: - Queries (explicit library, for cross-library plan library & source picker)
 
+    /// 指定词库的全部单词（全词库搜索等跨库浏览场景使用）。
+    func allWords(in lib: VocabLibrary) -> [VocabWord] {
+        data[lib]?.words ?? []
+    }
+
     func words(for level: JLPTLevel, library lib: VocabLibrary) -> [VocabWord] {
         data[lib]?.byLevel[level] ?? []
     }

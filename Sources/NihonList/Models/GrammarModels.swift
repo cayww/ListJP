@@ -244,6 +244,11 @@ final class GrammarStore {
 
     // MARK: - Queries (explicit library)
 
+    /// 指定语法库的全部条目（跨库浏览与全局搜索使用）。
+    func allItems(in lib: GrammarLibrary) -> [GrammarPoint] {
+        data[lib]?.items ?? []
+    }
+
     func points(level: String, library lib: GrammarLibrary) -> [GrammarPoint] {
         data[lib]?.items.filter { $0.level == level } ?? []
     }

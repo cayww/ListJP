@@ -23,6 +23,9 @@ struct ExamNoteContext {
     let correctIndex: Int?
     let selectedIndex: Int?
     let analysis: String?
+    /// 听力题的逐题音频片段材料 id 与字幕 HTML（非听力题或缺少试卷时为空）。
+    let audioMaterialID: String?
+    let audioSubtitleHTML: String?
 
     var isListening: Bool { categoryTitle == ExamCategory.listening.title }
 }
@@ -110,6 +113,10 @@ enum ExamNoteResolver {
         if let entry = store.wrongBookEntries().first(where: { $0.id == noteKey }) {
             let options = entry.options ?? []
             let markup = entry.optionsMarkup ?? options
+            // 旧条目可能没有保存音频字段：尝试从本机已缓存的试卷补齐听力音频上下文。
+            let fallbackAudio = entry.audioMaterialID == nil
+                ? audioContext(examID: examID, questionID: questionID)
+                : nil
             return ExamNoteContext(
                 examTitle: entry.examTitle ?? exam?.title ?? "真题题目",
                 examTag: entry.examTag ?? exam?.tag,
@@ -123,7 +130,9 @@ enum ExamNoteResolver {
                 options: options,
                 correctIndex: entry.correctIndex,
                 selectedIndex: selectedOverride ?? entry.selectedIndex ?? progressAnswer,
-                analysis: entry.analysis
+                analysis: entry.analysis,
+                audioMaterialID: entry.audioMaterialID ?? fallbackAudio?.materialID,
+                audioSubtitleHTML: entry.audioSubtitleHTML ?? fallbackAudio?.subtitleHTML
             )
         }
         guard let paper = loadFullPaper(examID: examID),
@@ -134,6 +143,7 @@ enum ExamNoteResolver {
         let plainOptions = text?.optionLines ?? (q.block.options ?? []).map { examSingleLine($0) }
         let rawOptions = q.block.options ?? plainOptions
         let analysis = text?.plainAnalysis ?? ""
+        let isListening = found.category == .listening
         return ExamNoteContext(
             examTitle: exam?.title ?? "真题题目",
             examTag: exam?.tag,
@@ -147,8 +157,26 @@ enum ExamNoteResolver {
             options: plainOptions,
             correctIndex: Int(q.block.rightAnswer ?? ""),
             selectedIndex: selectedOverride ?? progressAnswer,
-            analysis: analysis.isEmpty ? nil : analysis
+            analysis: analysis.isEmpty ? nil : analysis,
+            audioMaterialID: isListening ? ctx?.materialID : nil,
+            audioSubtitleHTML: isListening ? ctx?.subtitleHTML : nil
         )
+    }
+
+    /// 仅取听力题的音频上下文（错题 / 收藏 / 笔记的旧数据补全或详情页回退用）。
+    @MainActor
+    static func audioContext(examID: String, questionID: String) -> ExamAudioContext? {
+        guard let examID = examID.isEmpty ? nil : examID else { return nil }
+        let resolvedExamID: String
+        if let exam = ExamStore.shared.allExams.first(where: { ($0.examID ?? "") == examID || $0.key == examID }) {
+            resolvedExamID = exam.examID ?? examID
+        } else {
+            resolvedExamID = examID
+        }
+        guard let paper = loadFullPaper(examID: resolvedExamID),
+              let found = findFullQuestion(in: paper, questionID: questionID),
+              found.category == .listening else { return nil }
+        return paper.audioContext(forQuestionID: questionID)
     }
 
     private static func loadPaper(examID: String) -> PaperLite? {
