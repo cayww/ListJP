@@ -65,6 +65,7 @@ struct KnownListView: View {
                     .listStyle(.plain)
                 }
             }
+            .background(AppBackground())
             .navigationTitle("词单\(listIndex + 1)已掌握（\(words.count)）")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

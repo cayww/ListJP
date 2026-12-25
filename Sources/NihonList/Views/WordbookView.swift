@@ -7,6 +7,8 @@ struct WordbookView: View {
 
     @State private var sort: BookSort = .newest
     @State private var randomSeed: UInt64 = 0x51A7E3
+    @State private var query = ""
+    @State private var settledQuery = ""
     @State private var editing: VocabWord?
     @State private var detailWord: VocabWord?
     @State private var showAdd = false
@@ -51,23 +53,53 @@ struct WordbookView: View {
         return arr
     }
 
+    private var tokens: [String] { SearchIndex.tokens(from: settledQuery) }
+
+    /// 在当前排序结果里按单词、假名、释义与例句过滤；搜索词为空时返回完整列表。
+    private var filteredWords: [VocabWord] {
+        let base = words
+        guard !tokens.isEmpty else { return base }
+        return base.filter { word in
+            var fields: [String] = [word.w, word.k, store.meaning(for: word)]
+            if let a = word.a, !a.isEmpty { fields.append(a) }
+            for sentence in word.s ?? [] {
+                if !sentence.j.isEmpty { fields.append(sentence.j) }
+                if !sentence.z.isEmpty { fields.append(sentence.z) }
+            }
+            let text = fields.joined(separator: " ").lowercased()
+            return tokens.allSatisfy { text.contains($0) }
+        }
+    }
+
+    private var searchSummary: String {
+        tokens.isEmpty ? "共 \(words.count) 个生词" : "找到 \(filteredWords.count) 个生词"
+    }
+
     var body: some View {
         NavigationStack {
-            Group {
-                if words.isEmpty {
-                    emptyState
-                } else {
-                    List {
-                        Section {
-                            ForEach(words) { word in
-                                row(word)
+            VStack(spacing: 0) {
+                if !words.isEmpty {
+                    searchHeader
+                }
+                Group {
+                    if words.isEmpty {
+                        emptyState
+                    } else if filteredWords.isEmpty {
+                        noMatchState
+                    } else {
+                        List {
+                            Section {
+                                ForEach(filteredWords) { word in
+                                    row(word)
+                                }
                             }
                         }
+                        .listStyle(.insetGrouped)
+                        .listSectionSpacing(8)
                     }
-                    .listStyle(.insetGrouped)
-                    .listSectionSpacing(8)
                 }
             }
+            .background(AppBackground())
             .navigationTitle("生词本（\(store.starredWords().count)）")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -97,6 +129,7 @@ struct WordbookView: View {
                     Button("完成") { dismiss() }
                 }
             }
+            .onDebouncedSearch(query) { value in settledQuery = value }
             .sheet(item: $editing) { word in MeaningEditor(word: word) }
             .sheet(item: $detailWord) { word in DictionarySheet(word: word) }
             .sheet(isPresented: $showAdd) { AddWordView() }
@@ -122,6 +155,21 @@ struct WordbookView: View {
         .presentationDragIndicator(.visible)
     }
 
+    private var searchHeader: some View {
+        VStack(spacing: 8) {
+            SearchField(placeholder: "搜索生词本：单词、假名或释义", text: $query)
+            HStack {
+                Text(searchSummary)
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+    }
+
     private var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "star")
@@ -130,6 +178,23 @@ struct WordbookView: View {
             Text("生词本为空")
                 .font(.system(size: 17, weight: .medium))
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var noMatchState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 30))
+                .foregroundColor(.secondary)
+            Text("没有匹配的生词")
+                .font(.system(size: 15))
+                .foregroundColor(.secondary)
+            Text("可以换中文或日文关键词再试；多个关键词用空格分隔。")
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

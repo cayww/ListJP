@@ -49,6 +49,7 @@ struct DictionarySheet: View {
                 onlineDictionariesSection
             }
             .listStyle(.insetGrouped)
+            .background(AppBackground())
             .navigationTitle("词典查询")
             .navigationBarTitleDisplayMode(.inline)
             .onDisappear {

@@ -137,7 +137,7 @@ struct StatsView: View {
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(AppBackground())
             .navigationTitle("学习统计")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

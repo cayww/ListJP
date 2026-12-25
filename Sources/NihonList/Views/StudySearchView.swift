@@ -8,6 +8,8 @@ struct StudySearchView: View {
     @ObservedObject private var searchStore = SearchIndexStore.shared
 
     @State private var query = ""
+    @State private var settledQuery = ""
+    @State private var results = StudySearchResults()
     @State private var target: SearchTarget?
 
     private enum SearchTarget: Identifiable {
@@ -28,10 +30,9 @@ struct StudySearchView: View {
         }
     }
 
-    private var tokens: [String] { SearchIndex.tokens(from: query) }
+    private var tokens: [String] { SearchIndex.tokens(from: settledQuery) }
 
     var body: some View {
-        let results = StudySearchEngine.build(query: query, store: store, examHits: searchStore.examIndex?.questions ?? [])
         NavigationStack {
             VStack(spacing: 0) {
                 header(results)
@@ -52,6 +53,22 @@ struct StudySearchView: View {
             }
             .task {
                 await searchStore.loadExamIndex()
+            }
+            .onDebouncedSearch(query) { value in
+                settledQuery = value
+                results = StudySearchEngine.build(
+                    query: value,
+                    store: store,
+                    examHits: searchStore.examIndex?.questions ?? []
+                )
+            }
+            .task(id: searchStore.examIndex?.questions.count ?? 0) {
+                guard !settledQuery.isEmpty else { return }
+                results = StudySearchEngine.build(
+                    query: settledQuery,
+                    store: store,
+                    examHits: searchStore.examIndex?.questions ?? []
+                )
             }
             .sheet(item: $target) { item in
                 destination(for: item)
@@ -453,7 +470,10 @@ struct StudySearchResults {
 
 @MainActor
 enum StudySearchEngine {
+    static let maxWordHits = 100
+    static let maxGrammarHits = 100
     static let maxEntryHits = 120
+    static let maxNoteHits = 100
     static let maxExamHits = 80
 
     static func build(query: String, store: AppStore, examHits: [ExamQuestionHit]) -> StudySearchResults {
@@ -478,6 +498,7 @@ enum StudySearchEngine {
                 meaning: meaning,
                 snippet: MatchText.snippet(fields: fields, tokens: tokens)
             ))
+            if results.words.count >= maxWordHits { break }
         }
 
         // 2. 语法本：句型、读音、释义、说明与例句
@@ -503,6 +524,7 @@ enum StudySearchEngine {
                 meaning: meaning,
                 snippet: MatchText.snippet(fields: fields, tokens: tokens)
             ))
+            if results.grammars.count >= maxGrammarHits { break }
         }
 
         // 3. 错题本 / 收藏本：题干、听力原文、选项、答案、解析、译文
@@ -570,6 +592,7 @@ enum StudySearchEngine {
                 hasInk: entry.note.hasInk,
                 snippet: MatchText.snippet(fields: fields, tokens: tokens)
             ))
+            if results.notes.count >= maxNoteHits { break }
         }
 
         // 5. 已缓存试卷题目：题干、选项、答案、解析

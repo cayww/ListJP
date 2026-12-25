@@ -1,7 +1,7 @@
 import SwiftUI
 import Combine
 
-/// 根 Tab：首页 / 单词 / 语法 / 真题。iPhone 落在底部 Tab 栏，iPad 由 sidebarAdaptable 变成侧栏。
+/// 根 Tab：首页 / 单词 / 语法 / 真题。iPhone 与 iPad 都使用系统 Tab 栏，各页在 iPad 自行分栏。
 enum RootTab: String, Hashable, CaseIterable, Identifiable {
     case home
     case words
@@ -36,7 +36,7 @@ final class RootTabRouter: ObservableObject {
 }
 
 /// 入口式首页：今日计划主卡 + 本周打卡 + 学习本 / 工具两组入口。
-/// iPhone 单列；iPad（regular）两列限宽居中：左主卡与打卡，右学习本与工具。
+/// iPhone 单列；iPad 竖屏主卡通栏、学习本与工具并排；iPad 横屏三栏：左侧主卡与打卡、右侧学习本与工具。
 struct HomeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: RootTabRouter
@@ -84,38 +84,54 @@ struct HomeView: View {
     }()
 
     var body: some View {
-        ScrollView {
-            if horizontalSizeClass == .regular {
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(spacing: 16) {
-                        header
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let isPadLayout = horizontalSizeClass == .regular && width >= 700
+            let isPadWide = isPadLayout && width >= 900
+            let contentMaxWidth: CGFloat = isPadWide ? 1120 : (isPadLayout ? 780 : .infinity)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: isPadWide ? 18 : 16) {
+                    header
+                    if isPadWide {
+                        // iPad 横屏：左栏主卡与打卡，中栏学习本，右栏工具；顶部标题与设置通栏。
+                        HStack(alignment: .top, spacing: 16) {
+                            VStack(spacing: 16) {
+                                heroCard
+                                weekCard
+                            }
+                            .frame(maxWidth: .infinity, alignment: .top)
+
+                            booksCard
+                                .frame(maxWidth: .infinity, alignment: .top)
+
+                            toolsCard
+                                .frame(maxWidth: .infinity, alignment: .top)
+                        }
+                    } else if isPadLayout {
+                        // iPad 竖屏：主卡通栏，学习本与工具并排，本周打卡在底部通栏。
+                        heroCard
+                        HStack(alignment: .top, spacing: 16) {
+                            booksCard
+                                .frame(maxWidth: .infinity, alignment: .top)
+                            toolsCard
+                                .frame(maxWidth: .infinity, alignment: .top)
+                        }
+                        weekCard
+                    } else {
                         heroCard
                         weekCard
-                    }
-                    .frame(maxWidth: .infinity, alignment: .top)
-
-                    VStack(spacing: 16) {
                         booksCard
                         toolsCard
                     }
-                    .frame(maxWidth: .infinity, alignment: .top)
                 }
-                .frame(maxWidth: 880)
+                .frame(maxWidth: contentMaxWidth)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 16)
-            } else {
-                VStack(spacing: 16) {
-                    header
-                    heroCard
-                    weekCard
-                    booksCard
-                    toolsCard
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.horizontal, isPadLayout ? (isPadWide ? 28 : 24) : 16)
+                .padding(.top, isPadLayout ? 20 : 8)
                 .padding(.bottom, 24)
             }
+            .background(AppBackground())
         }
         .background(AppBackground())
         .sheet(item: $sheetItem) { item in
@@ -293,6 +309,9 @@ struct HomeView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // iPad 上主卡通栏时，主按钮不跟着拉满整行，保持舒适的点击宽度。
+            .frame(maxWidth: 440)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -452,7 +471,7 @@ struct HomeView: View {
                     sheetItem = .kana
                 }
                 rowDivider
-                entryRow(icon: "list.bullet.indent", title: "句子结构解析", count: nil, unit: nil) {
+                entryRow(icon: "list.bullet.indent", title: "句法解析", count: nil, unit: nil) {
                     sheetItem = .sentence
                 }
             }

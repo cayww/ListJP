@@ -123,6 +123,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            .background(AppBackground())
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

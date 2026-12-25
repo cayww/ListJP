@@ -28,6 +28,7 @@ struct PlanSheet: View {
                     }
                 }
             }
+            .background(AppBackground())
             .navigationTitle("复习计划")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

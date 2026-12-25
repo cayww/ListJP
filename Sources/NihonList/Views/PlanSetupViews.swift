@@ -8,6 +8,7 @@ struct PlanSourcePickerView: View {
 
     @State private var extended: Bool
     @State private var query = ""
+    @State private var settledQuery = ""
 
     init(subject: PlanSubject, initialExtended: Bool, onSelect: @escaping (PlanSourceOption) -> Void) {
         self.subject = subject
@@ -26,7 +27,7 @@ struct PlanSourcePickerView: View {
     }
 
     private var levelSources: [PlanSourceOption] {
-        let tokens = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        let tokens = settledQuery.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         return allSources.filter { option in
             guard case .level = option.kind else { return false }
             return matches(option, tokens: tokens)
@@ -34,7 +35,7 @@ struct PlanSourcePickerView: View {
     }
 
     private var collectionSources: [PlanSourceOption] {
-        let tokens = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        let tokens = settledQuery.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         return allSources.filter { option in
             guard case .collection = option.kind else { return false }
             return matches(option, tokens: tokens)
@@ -94,6 +95,7 @@ struct PlanSourcePickerView: View {
             placement: .navigationBarDrawer(displayMode: .always),
             prompt: subject == .words ? "搜索级别、词书或合集" : "搜索级别或语法合集"
         )
+        .onDebouncedSearch(query) { value in settledQuery = value }
     }
 
     private func row(_ option: PlanSourceOption) -> some View {

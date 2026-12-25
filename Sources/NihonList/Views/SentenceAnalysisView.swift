@@ -114,7 +114,7 @@ struct SentenceAnalysisView: View {
                 .padding(16)
             }
             .background(AppBackground())
-            .navigationTitle("句子结构")
+            .navigationTitle("句法解析")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -146,7 +146,7 @@ struct SentenceAnalysisView: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("将删除全部句子结构解析历史记录，无法恢复。")
+                Text("将删除全部句法解析历史记录，无法恢复。")
             }
         }
         .presentationDragIndicator(.visible)

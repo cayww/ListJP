@@ -28,6 +28,7 @@ struct GrammarPlanSheet: View {
                     }
                 }
             }
+            .background(AppBackground())
             .navigationTitle("语法复习计划")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

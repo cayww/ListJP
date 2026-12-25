@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 学习工具与学习本：生词本、语法本、错题本、收藏本、笔记本，以及五十音表、句子结构解析。
+/// 学习工具与学习本：生词本、语法本、错题本、收藏本、笔记本，以及五十音表、句法解析。
 /// 从主界面左上角进入；这些是学习内容与工具，不再放在设置页里。
 struct StudyToolsView: View {
     @EnvironmentObject var store: AppStore
@@ -75,10 +75,11 @@ struct StudyToolsView: View {
                     toolRow(
                         icon: "text.book.closed",
                         color: .indigo,
-                        title: "句子结构解析"
+                        title: "句法解析"
                     ) { tool = .sentence }
                 }
             }
+            .background(AppBackground())
             .navigationTitle("学习工具")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

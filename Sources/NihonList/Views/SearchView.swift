@@ -28,7 +28,12 @@ struct SearchView: View {
     @State private var scope: LibraryScope = .all
     @State private var showSearch = true
     @State private var query = ""
+    @State private var settledQuery = ""
     @State private var detailWord: VocabWord?
+    @State private var snapshot = SearchView.emptySnapshot
+
+    /// 单次最多渲染的条数：关键词过于宽泛时也保持列表轻量，不卡顿。
+    private static let maxVisible = 120
 
     /// 预计算的小写检索串：五万词级别的全词库搜索在每次按键时不再重复拼字符串。
     private struct SearchRow {
@@ -53,10 +58,6 @@ struct SearchView: View {
         return out
     }()
 
-    private var trimmedQuery: String {
-        query.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     private var scopeRows: [SearchRow] {
         switch scope {
         case .all: return Self.allRows
@@ -75,33 +76,46 @@ struct SearchView: View {
     private struct Snapshot {
         let countText: String
         let groups: [(level: JLPTLevel, items: [VocabWord])]
+        let isTruncated: Bool
+        let isEmptyQuery: Bool
     }
 
-    private func makeSnapshot() -> Snapshot {
+    private static let emptySnapshot = Snapshot(
+        countText: "输入关键词搜索",
+        groups: [],
+        isTruncated: false,
+        isEmptyQuery: true
+    )
+
+    private func makeSnapshot(query: String) -> Snapshot {
         let rows = scopeRows
-        let tokens = trimmedQuery.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        let matched: [SearchRow]
-        if tokens.isEmpty {
-            matched = rows
-        } else {
-            matched = rows.filter { row in
-                tokens.allSatisfy { row.text.contains($0) }
-            }
+        let tokens = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !tokens.isEmpty else { return Self.emptySnapshot }
+        let matched = rows.filter { row in
+            tokens.allSatisfy { row.text.contains($0) }
         }
+        let total = matched.count
+        let shown = matched.prefix(Self.maxVisible)
         var buckets: [String: [VocabWord]] = [:]
-        for row in matched {
+        for row in shown {
             buckets[row.word.l, default: []].append(row.word)
         }
         let groups = sectionLevels.compactMap { level -> (level: JLPTLevel, items: [VocabWord])? in
             guard let items = buckets[level.rawValue], !items.isEmpty else { return nil }
             return (level, items)
         }
-        let countText = tokens.isEmpty ? "共 \(rows.count) 词" : "找到 \(matched.count) 词"
-        return Snapshot(countText: countText, groups: groups)
+        let countText = total > shown.count
+            ? "找到 \(total) 词 · 显示前 \(Self.maxVisible) 条"
+            : "找到 \(total) 词"
+        return Snapshot(
+            countText: countText,
+            groups: groups,
+            isTruncated: total > shown.count,
+            isEmptyQuery: false
+        )
     }
 
     var body: some View {
-        let snapshot = makeSnapshot()
         NavigationStack {
             wordSearchContent(snapshot)
                 .navigationTitle("搜索单词")
@@ -113,6 +127,13 @@ struct SearchView: View {
                 }
                 .sheet(item: $detailWord) { word in
                     DictionarySheet(word: word)
+                }
+                .onDebouncedSearch(query) { value in
+                    settledQuery = value
+                    snapshot = makeSnapshot(query: value)
+                }
+                .task(id: scope) {
+                    snapshot = makeSnapshot(query: settledQuery)
                 }
         }
         .presentationDragIndicator(.visible)
@@ -144,11 +165,20 @@ struct SearchView: View {
                             }
                         }
                     }
+                    if snapshot.isTruncated {
+                        Section {
+                            Text("匹配结果较多，仅显示前 \(Self.maxVisible) 条，输入更具体的关键词可缩小范围。")
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                                .listRowSeparator(.hidden)
+                        }
+                    }
                 }
             }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
         }
+        .background(AppBackground())
     }
 
     // MARK: - Header
@@ -220,7 +250,9 @@ struct SearchView: View {
     }
 
     private var emptyMessage: String {
-        trimmedQuery.isEmpty ? "暂无单词" : "没有找到匹配的单词"
+        if !showSearch { return "点击右上角放大镜搜索单词" }
+        if snapshot.isEmptyQuery { return "输入关键词搜索单词、假名或释义" }
+        return "没有找到匹配的单词"
     }
 
     // MARK: - Row

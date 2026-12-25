@@ -6,6 +6,8 @@ struct WrongBookView: View {
     let kind: WrongBookKind
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var settledQuery = ""
 
     init(kind: WrongBookKind = .wrong) {
         self.kind = kind
@@ -13,11 +15,38 @@ struct WrongBookView: View {
 
     private var entries: [WrongBookEntry] { store.wrongBookEntries(kind: kind) }
 
+    private var tokens: [String] { SearchIndex.tokens(from: settledQuery) }
+
+    /// 在错题本 / 收藏本里按题干、材料、选项、答案与解析过滤。
+    private var filteredEntries: [WrongBookEntry] {
+        let base = entries
+        guard !tokens.isEmpty else { return base }
+        return base.filter { entry in
+            var fields: [String] = [
+                entry.stem ?? "",
+                entry.material ?? "",
+                entry.materialTranslation ?? "",
+                entry.analysis ?? "",
+                entry.examTitle ?? "",
+                entry.sectionTitle ?? "",
+                entry.categoryTitle ?? "",
+                entry.source
+            ]
+            let options = entry.options ?? []
+            fields.append(contentsOf: options)
+            if let ci = entry.correctIndex, ci >= 0, ci < options.count {
+                fields.append(options[ci])
+            }
+            let text = fields.joined(separator: " ").lowercased()
+            return tokens.allSatisfy { text.contains($0) }
+        }
+    }
+
     /// 按试卷分组：组顺序跟随最近一次收录时间，组内按题号升序。
     private var groups: [WrongBookGroup] {
         var order: [String] = []
         var buckets: [String: [WrongBookEntry]] = [:]
-        for entry in entries {
+        for entry in filteredEntries {
             let key = entry.examID ?? entry.examKey ?? entry.examTitle ?? "unknown"
             if buckets[key] == nil { order.append(key) }
             buckets[key, default: []].append(entry)
@@ -41,7 +70,10 @@ struct WrongBookView: View {
     }
 
     private var summaryText: String {
-        "共 \(entries.count) \(kind == .favorite ? "道收藏" : "道错题") · \(groups.count) 套试卷"
+        if tokens.isEmpty {
+            return "共 \(entries.count) \(kind == .favorite ? "道收藏" : "道错题") · \(groups.count) 套试卷"
+        }
+        return "找到 \(filteredEntries.count) \(kind == .favorite ? "道收藏" : "道错题") · \(groups.count) 套试卷"
     }
 
     var body: some View {
@@ -51,16 +83,11 @@ struct WrongBookView: View {
                     emptyContent
                 } else {
                     VStack(spacing: 0) {
-                        HStack {
-                            Text(summaryText)
-                                .font(.system(size: 13))
-                                .foregroundColor(.secondary)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 32)
-                        .padding(.top, 6)
-                        .padding(.bottom, 4)
+                        searchHeader
 
+                        if filteredEntries.isEmpty {
+                            noMatchContent
+                        } else {
                         List {
                             ForEach(groups) { group in
                                 Section {
@@ -92,10 +119,12 @@ struct WrongBookView: View {
                         .listStyle(.insetGrouped)
                         .listSectionSpacing(8)
                         .contentMargins(.top, 0, for: .scrollContent)
+                        }
                     }
                 }
             }
             .background(AppBackground())
+            .onDebouncedSearch(query) { value in settledQuery = value }
             .navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -104,6 +133,45 @@ struct WrongBookView: View {
                 }
             }
         }
+    }
+
+    private var searchHeader: some View {
+        VStack(spacing: 8) {
+            SearchField(
+                placeholder: kind == .favorite ? "搜索收藏本：题干、选项或解析" : "搜索错题本：题干、选项或解析",
+                text: $query
+            )
+            HStack {
+                Text(summaryText)
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+    }
+
+    private var noMatchContent: some View {
+        List {
+            VStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 30))
+                    .foregroundColor(.secondary)
+                Text(kind == .favorite ? "没有匹配的收藏" : "没有匹配的错题")
+                    .font(.system(size: 15))
+                    .foregroundColor(.secondary)
+                Text("题干、材料、选项、答案与解析都会参与匹配。")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 32)
+            .listRowSeparator(.hidden)
+        }
+        .listStyle(.insetGrouped)
     }
 
     private var emptyContent: some View {

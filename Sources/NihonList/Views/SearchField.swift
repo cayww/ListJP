@@ -32,3 +32,38 @@ struct SearchField: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.card))
     }
 }
+
+// MARK: - 搜索防抖
+
+private struct DebouncedSearchModifier: ViewModifier {
+    let query: String
+    let delay: Duration
+    let perform: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content.task(id: query) {
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 输入停顿一会儿再检索；清空搜索时立即生效，不等防抖。
+            if !trimmed.isEmpty {
+                do {
+                    try await Task.sleep(for: delay)
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled else { return }
+            perform(trimmed)
+        }
+    }
+}
+
+extension View {
+    /// 给本地搜索加防抖：输入变化会取消上一次未完成的检索，停顿 `delay` 后再执行 `perform`。
+    func onDebouncedSearch(
+        _ query: String,
+        delay: Duration = .milliseconds(220),
+        perform: @escaping (String) -> Void
+    ) -> some View {
+        modifier(DebouncedSearchModifier(query: query, delay: delay, perform: perform))
+    }
+}

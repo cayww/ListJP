@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// 根容器：四个 Tab（首页 / 单词 / 语法 / 真题）。
-/// iPhone 使用系统底部 Tab 栏；iPad（regular）用 sidebarAdaptable 自动变成侧栏，各页原有左右分栏不变。
+/// 统一使用系统 Tab 栏：iPad 各页已有自己的左右分栏，不再启用 sidebarAdaptable，
+/// 避免竖屏时多出「切换成侧栏」按钮，侧栏停靠还会遮住内容。
 struct MainStudyView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject private var examPresenter: ExamDetailPresenter
@@ -9,7 +10,7 @@ struct MainStudyView: View {
     @StateObject private var router = RootTabRouter()
 
     var body: some View {
-        tabs
+        tabView
             .environmentObject(router)
             .onChange(of: router.selection) { _, newValue in
                 switch newValue {
@@ -34,16 +35,6 @@ struct MainStudyView: View {
                     router.selection = .exam
                 }
             }
-    }
-
-    @ViewBuilder
-    private var tabs: some View {
-        if #available(iOS 18.0, *) {
-            tabView
-                .tabViewStyle(.sidebarAdaptable)
-        } else {
-            tabView
-        }
     }
 
     private var tabView: some View {

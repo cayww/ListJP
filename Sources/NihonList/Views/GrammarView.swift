@@ -12,6 +12,7 @@ struct GrammarLibraryView: View {
         self.startSearch = startSearch
         self.masteredOnly = masteredOnly
         _scope = State(initialValue: .all)
+        _showSearch = State(initialValue: startSearch)
     }
 
     /// 内容库筛选：全部 / 标准语法库 / 扩展语法库。
@@ -33,8 +34,13 @@ struct GrammarLibraryView: View {
 
     @State private var scope: LibraryScope
     @State private var query = ""
+    @State private var settledQuery = ""
     @State private var showSearch = false
     @State private var detailPoint: GrammarPoint?
+    @State private var snapshot = GrammarLibraryView.emptySnapshot
+
+    /// 单次最多渲染的条数：关键词过宽时列表仍然轻量。
+    private static let maxVisible = 120
 
     static let allTag = GrammarStore.allLevelTag
 
@@ -48,6 +54,15 @@ struct GrammarLibraryView: View {
             }
         }
         return out
+    }()
+
+    /// 预计算的小写检索串：搜索时不再反复拼接语法条目的全部字段。
+    private static let searchTextCache: [String: String] = {
+        var map: [String: String] = [:]
+        for point in allLibraryPoints {
+            map[point.id] = point.searchText
+        }
+        return map
     }()
 
     private var scopePoints: [GrammarPoint] {
@@ -71,22 +86,42 @@ struct GrammarLibraryView: View {
     private struct Snapshot {
         let countText: String
         let groups: [(level: String, items: [GrammarPoint])]
+        let isTruncated: Bool
+        let isEmptyQuery: Bool
     }
 
-    private func makeSnapshot() -> Snapshot {
+    private static let emptySnapshot = Snapshot(
+        countText: "",
+        groups: [],
+        isTruncated: false,
+        isEmptyQuery: true
+    )
+
+    private func makeSnapshot(query: String, searching: Bool) -> Snapshot {
         let scopePoints = self.scopePoints
         let tokens = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        // 搜索模式且还没输入关键词：不列出全部语法，只给输入提示。
+        if searching, tokens.isEmpty {
+            return Snapshot(
+                countText: "输入关键词搜索",
+                groups: [],
+                isTruncated: false,
+                isEmptyQuery: true
+            )
+        }
         let matched: [GrammarPoint]
         if tokens.isEmpty {
             matched = scopePoints
         } else {
             matched = scopePoints.filter { point in
-                let text = point.searchText
+                let text = Self.searchTextCache[point.id] ?? point.searchText
                 return tokens.allSatisfy { text.contains($0) }
             }
         }
+        let total = matched.count
+        let shown = matched.prefix(Self.maxVisible)
         var buckets: [String: [GrammarPoint]] = [:]
-        for point in matched {
+        for point in shown {
             buckets[point.level, default: []].append(point)
         }
         let groups = sectionLevels.compactMap { level -> (level: String, items: [GrammarPoint])? in
@@ -95,15 +130,21 @@ struct GrammarLibraryView: View {
         }
         let countText: String
         if tokens.isEmpty {
-            countText = masteredOnly ? "已掌握 \(matched.count) 条" : "共 \(scopePoints.count) 条"
+            countText = masteredOnly ? "已掌握 \(total) 条" : "共 \(scopePoints.count) 条"
         } else {
-            countText = "找到 \(matched.count) 条"
+            countText = total > shown.count
+                ? "找到 \(total) 条 · 显示前 \(Self.maxVisible) 条"
+                : "找到 \(total) 条"
         }
-        return Snapshot(countText: countText, groups: groups)
+        return Snapshot(
+            countText: countText,
+            groups: groups,
+            isTruncated: total > shown.count,
+            isEmptyQuery: false
+        )
     }
 
     var body: some View {
-        let snapshot = makeSnapshot()
         NavigationStack {
             VStack(spacing: 0) {
                 header(snapshot)
@@ -153,11 +194,20 @@ struct GrammarLibraryView: View {
                                 }
                             }
                         }
+                        if snapshot.isTruncated {
+                            Section {
+                                Text("匹配结果较多，仅显示前 \(Self.maxVisible) 条，输入更具体的关键词可缩小范围。")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(.secondary)
+                                    .listRowSeparator(.hidden)
+                            }
+                        }
                     }
                 }
                 .listStyle(.insetGrouped)
                 .scrollDismissesKeyboard(.interactively)
             }
+            .background(AppBackground())
             .navigationTitle(masteredOnly ? "已掌握语法" : "全部语法")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -177,7 +227,14 @@ struct GrammarLibraryView: View {
                 .presentationDragIndicator(.visible)
             }
             .onAppear {
-                if startSearch { showSearch = true }
+                if startSearch && !showSearch { showSearch = true }
+            }
+            .onDebouncedSearch(query) { value in
+                settledQuery = value
+                snapshot = makeSnapshot(query: value, searching: showSearch)
+            }
+            .task(id: "\(scope.rawValue)|\(showSearch)|\(masteredOnly)") {
+                snapshot = makeSnapshot(query: settledQuery, searching: showSearch)
             }
         }
     }
@@ -245,35 +302,12 @@ struct GrammarLibraryView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 15))
-                .foregroundColor(.secondary)
-            TextField("搜索语法或释义", text: $query)
-                .font(.system(size: 16))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清空搜索")
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.card)
-        )
+        SearchField(placeholder: "搜索语法或释义", text: $query)
     }
 
     private var emptyMessage: String {
-        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "没有找到匹配的语法" }
+        if showSearch && snapshot.isEmptyQuery { return "输入关键词搜索语法或释义" }
+        if !settledQuery.isEmpty { return "没有找到匹配的语法" }
         return masteredOnly ? "还没有已掌握的语法" : "暂无语法"
     }
 }

@@ -7,28 +7,42 @@ struct GrammarBookView: View {
 
     @State private var detailPoint: GrammarPoint?
     @State private var pendingRemove: GrammarPoint?
+    @State private var query = ""
+    @State private var settledQuery = ""
 
     private var points: [GrammarPoint] { store.starredGrammarPoints() }
 
+    private var tokens: [String] { SearchIndex.tokens(from: settledQuery) }
+
+    /// 在语法本里按句型、读音、释义与说明过滤；搜索词为空时返回完整列表。
+    private var filteredPoints: [GrammarPoint] {
+        let base = points
+        guard !tokens.isEmpty else { return base }
+        return base.filter { point in
+            let text = point.searchText
+            return tokens.allSatisfy { text.contains($0) }
+        }
+    }
+
+    private var searchSummary: String {
+        tokens.isEmpty ? "共 \(points.count) 条语法" : "找到 \(filteredPoints.count) 条语法"
+    }
+
     var body: some View {
         NavigationStack {
-            Group {
-                if points.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "star")
-                            .font(.system(size: 38))
-                            .foregroundColor(.secondary)
-                        Text("语法本为空")
-                            .font(.system(size: 17, weight: .medium))
-                        Text("在语法详情或记语法左滑可加入语法本")
-                            .font(.system(size: 15))
-                            .foregroundColor(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    List {
-                        Section {
-                            ForEach(points) { point in
+            VStack(spacing: 0) {
+                if !points.isEmpty {
+                    searchHeader
+                }
+                Group {
+                    if points.isEmpty {
+                        emptyState
+                    } else if filteredPoints.isEmpty {
+                        noMatchState
+                    } else {
+                        List {
+                            Section {
+                                ForEach(filteredPoints) { point in
                                 Button {
                                     detailPoint = point
                                 } label: {
@@ -41,21 +55,24 @@ struct GrammarBookView: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button(role: .destructive) {
-                                        pendingRemove = point
-                                    } label: {
-                                        Label("移出", systemImage: "star.slash")
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        Button(role: .destructive) {
+                                            pendingRemove = point
+                                        } label: {
+                                            Label("移出", systemImage: "star.slash")
+                                        }
+                                        .tint(.red)
                                     }
-                                    .tint(.red)
                                 }
                             }
                         }
+                        .listStyle(.insetGrouped)
+                        .listSectionSpacing(8)
                     }
-                    .listStyle(.insetGrouped)
-                    .listSectionSpacing(8)
                 }
             }
+            .background(AppBackground())
+            .onDebouncedSearch(query) { value in settledQuery = value }
             .navigationTitle("语法本（\(points.count)）")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -95,4 +112,50 @@ struct GrammarBookView: View {
             Text("「\(point.pattern)」将从语法本移除。")
         }
     }
+    private var searchHeader: some View {
+        VStack(spacing: 8) {
+            SearchField(placeholder: "搜索语法本：句型或释义", text: $query)
+            HStack {
+                Text(searchSummary)
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "star")
+                .font(.system(size: 38))
+                .foregroundColor(.secondary)
+            Text("语法本为空")
+                .font(.system(size: 17, weight: .medium))
+            Text("在语法详情或记语法左滑可加入语法本")
+                .font(.system(size: 15))
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var noMatchState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 30))
+                .foregroundColor(.secondary)
+            Text("没有匹配的语法")
+                .font(.system(size: 15))
+                .foregroundColor(.secondary)
+            Text("可以换中文或日文关键词再试；多个关键词用空格分隔。")
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
 }

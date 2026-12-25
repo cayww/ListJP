@@ -478,10 +478,11 @@ struct NotesListView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var settledQuery = ""
 
     var body: some View {
         let allEntries = store.allNotes()
-        let toks = SearchIndex.tokens(from: query)
+        let toks = SearchIndex.tokens(from: settledQuery)
         let filtered: [(key: String, note: UserNote)] = toks.isEmpty ? allEntries : allEntries.filter { entry in
             let info = title(for: entry.key)
             let inkTag = entry.note.hasInk ? "手写" : ""
@@ -564,6 +565,7 @@ struct NotesListView: View {
             .navigationTitle("笔记本")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索笔记")
+            .onDebouncedSearch(query) { value in settledQuery = value }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
