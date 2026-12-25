@@ -123,6 +123,51 @@ final class AppStore: ObservableObject {
         saveNow()
     }
 
+    // MARK: 句子结构解析记录
+
+    /// 全部解析记录，按最近更新倒序。
+    func sentenceAnalyses() -> [SentenceAnalysisRecord] {
+        (state.sentenceAnalyses ?? [:]).values.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// 取某一句的历史解析记录（键为去掉首尾空白的原句）。
+    func sentenceAnalysis(for sentence: String) -> SentenceAnalysisRecord? {
+        state.sentenceAnalyses?[sentence.trimmingCharacters(in: .whitespacesAndNewlines)]
+    }
+
+    /// 保存 / 覆盖一句的解析记录；保留首次解析时间。
+    func saveSentenceAnalysis(sentence: String, reference: String, result: String) {
+        let key = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        var map = state.sentenceAnalyses ?? [:]
+        let now = Date()
+        map[key] = SentenceAnalysisRecord(
+            sentence: key,
+            reference: reference.trimmingCharacters(in: .whitespacesAndNewlines),
+            result: result,
+            createdAt: map[key]?.createdAt ?? now,
+            updatedAt: now
+        )
+        state.sentenceAnalyses = map
+        saveNow()
+    }
+
+    /// 删除一条解析记录。
+    func deleteSentenceAnalysis(sentence: String) {
+        let key = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var map = state.sentenceAnalyses, map[key] != nil else { return }
+        map.removeValue(forKey: key)
+        state.sentenceAnalyses = map.isEmpty ? nil : map
+        saveNow()
+    }
+
+    /// 清空全部句子结构解析记录。
+    func clearSentenceAnalyses() {
+        guard state.sentenceAnalyses != nil else { return }
+        state.sentenceAnalyses = nil
+        saveNow()
+    }
+
     // MARK: 错题本
 
     /// 全部错题 / 收藏条目，按加入时间倒序。
@@ -142,6 +187,11 @@ final class AppStore: ObservableObject {
             list[idx].source = entry.source
             list[idx].selectedIndex = entry.selectedIndex
             list[idx].isFavorite = (list[idx].isFavorite ?? false) || (entry.isFavorite ?? false)
+            // 旧条目没有听力音频上下文时顺手补齐，避免老收藏 / 老错题无法播放音频。
+            if list[idx].audioMaterialID == nil {
+                list[idx].audioMaterialID = entry.audioMaterialID
+                list[idx].audioSubtitleHTML = entry.audioSubtitleHTML
+            }
             state.wrongBook = list
             scheduleSave()
             return
@@ -230,6 +280,10 @@ final class AppStore: ObservableObject {
         if let idx = list.firstIndex(where: { $0.id == entry.id }) {
             let favorite = !(list[idx].isFavorite ?? false)
             list[idx].isFavorite = favorite
+            if list[idx].audioMaterialID == nil {
+                list[idx].audioMaterialID = entry.audioMaterialID
+                list[idx].audioSubtitleHTML = entry.audioSubtitleHTML
+            }
             if !favorite && list[idx].source == "收藏" {
                 list.remove(at: idx)
             }
