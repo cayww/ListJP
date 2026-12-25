@@ -4,6 +4,10 @@ import SwiftUI
 struct SetupView: View {
     @EnvironmentObject var store: AppStore
 
+    /// 记录用户是否在首次引导里选择了「跳过」：跳过时不创建计划，直接进入主界面。
+    static let skippedKey = "setup.skipped"
+    @AppStorage(SetupView.skippedKey) private var setupSkipped = false
+
     @State private var wordEnabled = true
     @State private var grammarEnabled = false
 
@@ -87,6 +91,15 @@ struct SetupView: View {
             .readableFormWidth()
             .navigationTitle("NihonList")
             .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("跳过") {
+                        skip()
+                    }
+                    .font(.system(size: 16, weight: .medium))
+                    .accessibilityHint("不创建学习计划，直接进入 App")
+                }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     Divider()
@@ -158,8 +171,17 @@ struct SetupView: View {
         .buttonStyle(.plain)
     }
 
+    /// 跳过首次配置：不建立任何计划，之后可在「单词 / 语法」页或学习计划入口再创建。
+    private func skip() {
+        ToolHaptic.tap()
+        withAnimation {
+            setupSkipped = true
+        }
+    }
+
     private func start() {
         guard canStartNow else { return }
+        setupSkipped = false
         let wordOn = wordEnabled
         let grammarOn = grammarEnabled
         withAnimation {

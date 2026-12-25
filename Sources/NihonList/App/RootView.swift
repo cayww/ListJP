@@ -5,13 +5,15 @@ struct RootView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @StateObject private var store = AppStore()
     @StateObject private var examPresenter = ExamDetailPresenter()
+    /// 首次引导点了「跳过」后不再强制回到引导页（仍可在主界面里创建计划）。
+    @AppStorage(SetupView.skippedKey) private var setupSkipped = false
 
     var body: some View {
         ZStack {
             Group {
                 if !store.isReady {
                     LaunchPlaceholderView()
-                } else if store.plan == nil && store.grammarPlan == nil {
+                } else if store.plan == nil && store.grammarPlan == nil && !setupSkipped {
                     SetupView()
                 } else {
                     MainStudyView()

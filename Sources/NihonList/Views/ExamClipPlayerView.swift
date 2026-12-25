@@ -11,6 +11,8 @@ struct ExamClipPlayerView: View {
     @ObservedObject var clipCache: ExamClipCache
     @ObservedObject var player: ExamAudioPlayer
     let onWillPlay: () -> Void
+    /// 是否允许查看逐句原文（考试模式关闭，只保留练习模式）。
+    var allowsScript: Bool = true
 
     @Binding var showScript: Bool
     @State private var activeLine: Int? = nil
@@ -64,7 +66,7 @@ struct ExamClipPlayerView: View {
 
                 Spacer(minLength: 0)
 
-                if !sentences.isEmpty {
+                if allowsScript && !sentences.isEmpty {
                     Button(showScript ? "收起原文" : "查看原文") {
                         withAnimation(.easeInOut(duration: 0.2)) { showScript.toggle() }
                     }
@@ -82,7 +84,7 @@ struct ExamClipPlayerView: View {
                     .padding(.horizontal, 16)
             }
 
-            if showScript && !sentences.isEmpty {
+            if allowsScript && showScript && !sentences.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(sentences.enumerated()), id: \.offset) { idx, item in
                         if !item.text.isEmpty {

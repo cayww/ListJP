@@ -810,6 +810,7 @@ private struct ExamListeningGroupCard: View {
                 clipCache: clipCache,
                 player: clipPlayer,
                 onWillPlay: onWillPlayClip,
+                allowsScript: !isExam,
                 showScript: $showScript
             )
             if let pictureID = material.block.imageId, !pictureID.isEmpty,
@@ -818,7 +819,8 @@ private struct ExamListeningGroupCard: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
             }
-            if !translation.isEmpty {
+            // 考试模式不提供听力原文与译文，只在练习模式显示。
+            if !isExam && !translation.isEmpty {
                 HStack(spacing: 16) {
                     Spacer(minLength: 0)
                     Button(showTranslation ? "收起译文" : "查看译文") {
