@@ -8,6 +8,7 @@ struct WordbookView: View {
     @State private var sort: BookSort = .newest
     @State private var randomSeed: UInt64 = 0x51A7E3
     @State private var editing: VocabWord?
+    @State private var detailWord: VocabWord?
     @State private var showAdd = false
     @State private var pendingDelete: VocabWord?
     @State private var confirmDelete = false
@@ -57,11 +58,14 @@ struct WordbookView: View {
                     emptyState
                 } else {
                     List {
-                        ForEach(words) { word in
-                            row(word)
+                        Section {
+                            ForEach(words) { word in
+                                row(word)
+                            }
                         }
                     }
-                    .listStyle(.plain)
+                    .listStyle(.insetGrouped)
+                    .listSectionSpacing(8)
                 }
             }
             .navigationTitle("生词本（\(store.starredWords().count)）")
@@ -94,6 +98,7 @@ struct WordbookView: View {
                 }
             }
             .sheet(item: $editing) { word in MeaningEditor(word: word) }
+            .sheet(item: $detailWord) { word in DictionarySheet(word: word) }
             .sheet(isPresented: $showAdd) { AddWordView() }
             .confirmationDialog(
                 pendingDelete?.isCustom == true ? "删除这个单词？" : "移出生词本？",
@@ -129,39 +134,61 @@ struct WordbookView: View {
     }
 
     private func row(_ word: VocabWord) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(word.w)
-                    .font(.system(size: 18))
-                if word.k != word.w {
-                    Text(word.k)
-                        .font(.system(size: 13))
+        HStack(alignment: .center, spacing: 6) {
+            Button {
+                detailWord = word
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(word.w)
+                            .font(.system(size: 18))
+                        if word.k != word.w {
+                            Text(word.k)
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
+                        if word.isCustom {
+                            Text("手动添加")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.brandOrange)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.brandOrange.opacity(0.12)))
+                        }
+                        if let a = word.a, !a.isEmpty {
+                            Text(a)
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    Text(store.meaning(for: word))
+                        .font(.system(size: 14))
                         .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                if word.isCustom {
-                    Text("手动添加")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(.brandOrange)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.brandOrange.opacity(0.12)))
-                }
-                if let a = word.a, !a.isEmpty {
-                    Text(a)
-                        .font(.system(size: 13))
-                        .foregroundColor(.secondary)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            Text(store.meaning(for: word))
-                .font(.system(size: 14))
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            .buttonStyle(.plain)
+
+            Button {
+                pronounce(word, rate: store.settings.speechRate)
+            } label: {
+                Image(systemName: "speaker.wave.2")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("朗读 \(word.w)")
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color.secondary.opacity(0.5))
+                .accessibilityHidden(true)
         }
         .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            pronounce(word, rate: store.settings.speechRate)
-        }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
             Button {
                 editing = word

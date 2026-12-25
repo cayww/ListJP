@@ -1,68 +1,114 @@
 import SwiftUI
 
-/// 全部语法浏览：按级别筛选 / 搜索、掌握与语法本筛选。
+/// 全部语法浏览：按内容库（标准 / 扩展）筛选并搜索；「查看已掌握」入口会带入已掌握范围。
 struct GrammarLibraryView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
     let startSearch: Bool
-    let initialFilter: GrammarFilter
-    let initialLevel: String?
+    let masteredOnly: Bool
 
-    init(startSearch: Bool = false, initialFilter: GrammarFilter = .all, initialLevel: String? = nil) {
+    init(startSearch: Bool = false, masteredOnly: Bool = false) {
         self.startSearch = startSearch
-        self.initialFilter = initialFilter
-        self.initialLevel = initialLevel
-        _selectedLevel = State(initialValue: initialLevel ?? GrammarLibraryView.allTag)
-        _filter = State(initialValue: initialFilter)
+        self.masteredOnly = masteredOnly
+        _scope = State(initialValue: .all)
     }
 
-    @State private var selectedLevel: String
+    /// 内容库筛选：全部 / 标准语法库 / 扩展语法库。
+    enum LibraryScope: String, CaseIterable, Identifiable {
+        case all
+        case standard
+        case extended
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .all: return "全部"
+            case .standard: return GrammarLibrary.standard.title
+            case .extended: return GrammarLibrary.extended.title
+            }
+        }
+    }
+
+    @State private var scope: LibraryScope
     @State private var query = ""
-    @State private var filter: GrammarFilter
     @State private var showSearch = false
     @State private var detailPoint: GrammarPoint?
 
     static let allTag = GrammarStore.allLevelTag
-    private var levelOptions: [String] { [Self.allTag] + GrammarStore.shared.levels }
+
+    /// 「全部」范围的并集：标准语法库在前，扩展语法库补上不重复的条目；只算一次。
+    private static let allLibraryPoints: [GrammarPoint] = {
+        var seen = Set<String>()
+        var out: [GrammarPoint] = []
+        for lib in [GrammarLibrary.standard, GrammarLibrary.extended] {
+            for point in GrammarStore.shared.allItems(in: lib) where seen.insert(point.id).inserted {
+                out.append(point)
+            }
+        }
+        return out
+    }()
 
     private var scopePoints: [GrammarPoint] {
-        if selectedLevel == Self.allTag { return GrammarStore.shared.items }
-        return GrammarStore.shared.points(level: selectedLevel)
+        let base: [GrammarPoint]
+        switch scope {
+        case .all: base = Self.allLibraryPoints
+        case .standard: base = GrammarStore.shared.allItems(in: .standard)
+        case .extended: base = GrammarStore.shared.allItems(in: .extended)
+        }
+        guard masteredOnly else { return base }
+        return base.filter { store.grammarState($0.id).mastered }
     }
 
-    private var masteredInScope: Int {
-        if selectedLevel == Self.allTag { return store.masteredGrammarCount() }
-        return store.masteredGrammarCount(level: selectedLevel)
+    private var sectionLevels: [String] {
+        switch scope {
+        case .all, .extended: return ["N5", "N4", "N3", "N2", "N1", GrammarStore.unleveledTag]
+        case .standard: return ["N5", "N4", "N3", "N2", "N1"]
+        }
     }
 
-    private var groups: [(level: String, items: [GrammarPoint])] {
+    private struct Snapshot {
+        let countText: String
+        let groups: [(level: String, items: [GrammarPoint])]
+    }
+
+    private func makeSnapshot() -> Snapshot {
+        let scopePoints = self.scopePoints
         let tokens = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        let matched = scopePoints.filter { point in
-            let state = store.grammarState(point.id)
-            switch filter {
-            case .all: break
-            case .unmastered: if state.mastered { return false }
-            case .mastered: if !state.mastered { return false }
-            case .starred: if !state.starred { return false }
+        let matched: [GrammarPoint]
+        if tokens.isEmpty {
+            matched = scopePoints
+        } else {
+            matched = scopePoints.filter { point in
+                let text = point.searchText
+                return tokens.allSatisfy { text.contains($0) }
             }
-            guard !tokens.isEmpty else { return true }
-            let text = point.searchText
-            return tokens.allSatisfy { text.contains($0) }
         }
-        return GrammarStore.shared.levels.compactMap { level in
-            if selectedLevel != Self.allTag && level != selectedLevel { return nil }
-            let items = matched.filter { $0.level == level }
-            return items.isEmpty ? nil : (level, items)
+        var buckets: [String: [GrammarPoint]] = [:]
+        for point in matched {
+            buckets[point.level, default: []].append(point)
         }
+        let groups = sectionLevels.compactMap { level -> (level: String, items: [GrammarPoint])? in
+            guard let items = buckets[level], !items.isEmpty else { return nil }
+            return (level, items)
+        }
+        let countText: String
+        if tokens.isEmpty {
+            countText = masteredOnly ? "已掌握 \(matched.count) 条" : "共 \(scopePoints.count) 条"
+        } else {
+            countText = "找到 \(matched.count) 条"
+        }
+        return Snapshot(countText: countText, groups: groups)
     }
 
     var body: some View {
+        let snapshot = makeSnapshot()
         NavigationStack {
             VStack(spacing: 0) {
-                header
+                header(snapshot)
                 List {
-                    if groups.isEmpty {
+                    if snapshot.groups.isEmpty {
                         Section {
                             VStack(spacing: 10) {
                                 Image(systemName: "text.magnifyingglass")
@@ -77,7 +123,7 @@ struct GrammarLibraryView: View {
                             .listRowSeparator(.hidden)
                         }
                     } else {
-                        ForEach(groups, id: \.level) { group in
+                        ForEach(snapshot.groups, id: \.level) { group in
                             Section("\(group.level) · \(group.items.count) 条") {
                                 ForEach(group.items) { point in
                                     Button {
@@ -112,7 +158,7 @@ struct GrammarLibraryView: View {
                 .listStyle(.insetGrouped)
                 .scrollDismissesKeyboard(.interactively)
             }
-            .navigationTitle("全部语法")
+            .navigationTitle(masteredOnly ? "已掌握语法" : "全部语法")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -131,47 +177,35 @@ struct GrammarLibraryView: View {
                 .presentationDragIndicator(.visible)
             }
             .onAppear {
-                selectedLevel = initialLevel ?? store.settings.grammarDefaultLevel
-                filter = initialFilter
                 if startSearch { showSearch = true }
-            }
-            .onChange(of: store.settings.grammarDefaultLevel) { _, newValue in
-                if initialLevel == nil { selectedLevel = newValue }
             }
         }
     }
 
-    private var header: some View {
+    private func header(_ snapshot: Snapshot) -> some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                levelMenu
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("已掌握 \(masteredInScope) / \(scopePoints.count)")
-                        .font(.system(size: 15))
-                        .foregroundColor(.secondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                    ProgressView(value: Double(masteredInScope), total: Double(max(scopePoints.count, 1)))
-                        .tint(.brandAccent)
-                }
-                HStack(spacing: 0) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            showSearch.toggle()
-                            if !showSearch { query = "" }
-                        }
-                    } label: {
-                        Image(systemName: showSearch ? "xmark" : "magnifyingglass")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundColor(.primary)
-                            .frame(width: 36, height: 38)
-                            .contentShape(Rectangle())
+                libraryMenu
+                Text(snapshot.countText)
+                    .font(.system(size: 15))
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        showSearch.toggle()
+                        if !showSearch { query = "" }
                     }
-                    .accessibilityLabel(showSearch ? "关闭搜索" : "搜索语法")
-
-                    filterMenu
+                } label: {
+                    Image(systemName: showSearch ? "xmark" : "magnifyingglass")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundColor(.primary)
+                        .frame(width: 36, height: 38)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel(showSearch ? "关闭搜索" : "搜索语法")
             }
             if showSearch {
                 searchField
@@ -182,21 +216,21 @@ struct GrammarLibraryView: View {
         .padding(.bottom, 8)
     }
 
-    private var levelMenu: some View {
+    private var libraryMenu: some View {
         Menu {
-            ForEach(levelOptions, id: \.self) { level in
+            ForEach(LibraryScope.allCases) { item in
                 Button {
-                    selectedLevel = level
+                    scope = item
                 } label: {
                     HStack {
-                        Text(level)
-                        if selectedLevel == level { Image(systemName: "checkmark") }
+                        Text(item.title)
+                        if scope == item { Image(systemName: "checkmark") }
                     }
                 }
             }
         } label: {
             HStack(spacing: 4) {
-                Text(selectedLevel)
+                Text(scope.title)
                     .font(.system(size: 16, weight: .semibold))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 11, weight: .semibold))
@@ -207,7 +241,7 @@ struct GrammarLibraryView: View {
             .frame(height: 34)
             .background(Capsule(style: .continuous).fill(Color.card))
         }
-        .accessibilityLabel("选择级别：\(selectedLevel)")
+        .accessibilityLabel("选择内容库：\(scope.title)")
     }
 
     private var searchField: some View {
@@ -238,54 +272,9 @@ struct GrammarLibraryView: View {
         )
     }
 
-    private var filterMenu: some View {
-        Menu {
-            ForEach(GrammarFilter.allCases) { item in
-                Button {
-                    filter = item
-                } label: {
-                    HStack {
-                        Text(item.title)
-                        if filter == item { Image(systemName: "checkmark") }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: filter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundColor(.primary)
-                .frame(width: 36, height: 38)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel("筛选")
-    }
-
     private var emptyMessage: String {
         if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "没有找到匹配的语法" }
-        switch filter {
-        case .all: return "暂无语法"
-        case .unmastered: return "这一范围内都已经掌握"
-        case .mastered: return "还没有标记已掌握的语法"
-        case .starred: return "语法本还是空的"
-        }
-    }
-}
-
-enum GrammarFilter: String, CaseIterable, Identifiable {
-    case all
-    case unmastered
-    case mastered
-    case starred
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .all: return "全部语法"
-        case .unmastered: return "未掌握"
-        case .mastered: return "已掌握"
-        case .starred: return "语法本"
-        }
+        return masteredOnly ? "还没有已掌握的语法" : "暂无语法"
     }
 }
 
