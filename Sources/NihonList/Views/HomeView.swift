@@ -35,8 +35,8 @@ final class RootTabRouter: ObservableObject {
     @Published var selection: RootTab = .home
 }
 
-/// 入口式首页：今日计划主卡 + 打卡日历 + 学习本 / 工具两组入口。
-/// iPhone 单列；iPad 竖屏主卡通栏、学习本与工具并排；iPad 横屏三栏：左侧主卡与本月打卡、中栏学习本、右栏工具。
+/// 入口式首页：今日计划主卡 + 打卡日历 + 学习本 / 工具箱两组入口。
+/// iPhone 单列；iPad 竖屏主卡通栏、学习本与工具并排；iPad 横屏三栏：左侧主卡与本月打卡、中栏学习本、右栏工具箱。
 struct HomeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: RootTabRouter
@@ -76,7 +76,7 @@ struct HomeView: View {
         }
     }
 
-    private enum WeekDayStatus {
+    private enum WeekDayStatus: Equatable {
         case done
         case partial
         case none
@@ -98,7 +98,7 @@ struct HomeView: View {
         let status: WeekDayStatus
     }
 
-    /// iPad 横屏三栏看板的高度，让左栏主卡 + 月历、中栏学习本、右栏工具上下对齐并填满一屏。
+    /// iPad 横屏三栏看板的高度，让左栏主卡 + 月历、中栏学习本、右栏工具箱上下对齐并填满一屏。
     private static let wideDashboardHeight: CGFloat = 622
     private static let wideHeroHeight: CGFloat = 278
     private static let wideMonthHeight: CGFloat = 328
@@ -130,11 +130,11 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: isPadWide ? 18 : (isPadLayout ? 16 : 12)) {
                     header
                     if isPadWide {
-                        // iPad 横屏：左栏主卡与本月打卡，中栏学习本、右栏工具放大为纵向入口列表，三栏等高。
+                        // iPad 横屏：左栏主卡与本月打卡，中栏学习本、右栏工具箱放大为纵向入口列表，三栏等高。
                         HStack(alignment: .top, spacing: 16) {
                             VStack(spacing: 16) {
                                 heroCard(isWide: true)
-                                monthCard
+                                monthCard(fixedHeight: true)
                             }
                             .frame(maxWidth: .infinity, alignment: .top)
 
@@ -153,7 +153,7 @@ struct HomeView: View {
                             toolsCard()
                                 .frame(maxWidth: .infinity, alignment: .top)
                         }
-                        monthCard
+                        monthCard()
                     } else {
                         heroCard()
                         weekCard
@@ -164,7 +164,7 @@ struct HomeView: View {
                 .frame(maxWidth: contentMaxWidth)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, isPadLayout ? (isPadWide ? 28 : 24) : 16)
-                .padding(.top, isPadLayout ? 20 : 8)
+                .padding(.top, isPadWide ? 4 : 8)
                 .padding(.bottom, 24)
             }
             .background(AppBackground())
@@ -383,7 +383,7 @@ struct HomeView: View {
         Array(repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 0), count: 7)
     }
 
-    private var monthCard: some View {
+    private func monthCard(fixedHeight: Bool = false) -> some View {
         let month = monthCalendar()
         let doneCount = month.cells.filter { $0.status == .done }.count
         let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
@@ -419,7 +419,7 @@ struct HomeView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: Self.wideMonthHeight, alignment: .topLeading)
+        .frame(height: fixedHeight ? Self.wideMonthHeight : nil, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
     }
 
@@ -523,7 +523,7 @@ struct HomeView: View {
             }
             HStack(spacing: 0) {
                 ForEach(days) { day in
-                    VStack(spacing: 6) {
+                    VStack(spacing: 5) {
                         Text(day.weekday)
                             .font(.system(size: 12))
                             .foregroundColor(.secondary)
@@ -537,8 +537,10 @@ struct HomeView: View {
                                     .stroke(Color.brandAccent, lineWidth: 1.5)
                                     .opacity(day.isToday ? 1 : 0)
                             )
-                        weekMark(for: day.status)
-                            .frame(height: 24)
+                        if day.status != .none {
+                            weekMark(for: day.status)
+                                .frame(height: 18)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -604,7 +606,7 @@ struct HomeView: View {
         return out
     }
 
-    // MARK: - 学习本 / 工具入口
+    // MARK: - 学习本 / 工具箱入口
 
     private var compactColumns: [GridItem] {
         Array(repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 4), count: 5)
@@ -662,7 +664,7 @@ struct HomeView: View {
     @ViewBuilder
     private func toolsCard(isWide: Bool = false) -> some View {
         if isWide {
-            wideSectionCard("工具") {
+            wideSectionCard("工具箱") {
                 VStack(spacing: 0) {
                     wideEntry(icon: "magnifyingglass", title: "全部搜索", count: nil, unit: nil) {
                         sheetItem = .search
@@ -686,7 +688,7 @@ struct HomeView: View {
                 }
             }
         } else {
-            sectionCard("工具") {
+            sectionCard("工具箱") {
                 LazyVGrid(columns: compactColumns, spacing: 6) {
                     compactEntry(icon: "magnifyingglass", title: "全部搜索", count: nil, unit: nil) {
                         sheetItem = .search
