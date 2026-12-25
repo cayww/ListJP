@@ -218,8 +218,8 @@ struct GrammarDetailView: View {
                     store.toggleGrammarStarred(point.id)
                     ToolHaptic.tap()
                 } label: {
-                    Image(systemName: state.starred ? "star.fill" : "star")
-                        .foregroundColor(state.starred ? .yellow : .primary)
+                    Image(systemName: state.starred ? "text.book.closed.fill" : "text.book.closed")
+                        .foregroundColor(state.starred ? .brandAccent : .primary)
                 }
                 .accessibilityLabel(state.starred ? "移出语法本" : "加入语法本")
 

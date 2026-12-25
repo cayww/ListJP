@@ -373,9 +373,9 @@ struct GrammarRow: View {
             }
             Spacer(minLength: 4)
             if state.starred {
-                Image(systemName: "star.fill")
-                    .font(.system(size: 12))
-                    .foregroundColor(.yellow)
+                Image(systemName: "text.book.closed.fill")
+                    .font(.system(size: 13))
+                    .foregroundColor(.brandAccent)
             }
             if state.mastered {
                 Image(systemName: "checkmark.circle.fill")

@@ -733,9 +733,9 @@ struct GrammarPlanStudyView: View {
                 ToolHaptic.success()
                 store.toast = state.starred ? "已移出语法本" : "已加入语法本"
             } label: {
-                Label(state.starred ? "移出语法本" : "语法本", systemImage: state.starred ? "star.slash" : "star.fill")
+                Label(state.starred ? "移出语法本" : "语法本", systemImage: state.starred ? "text.book.closed.fill" : "text.book.closed")
             }
-            .tint(.yellow)
+            .tint(.brandAccent)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button {

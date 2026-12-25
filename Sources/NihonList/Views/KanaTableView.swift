@@ -166,10 +166,6 @@ struct KanaTableView: View {
                         .font(.system(size: 13))
                         .foregroundColor(.secondary)
 
-                    Text("真人发音：FUN Japanese Learning（CC BY 4.0）")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-
                     // 清音
                     VStack(alignment: .leading, spacing: 8) {
                         sectionTitle("清音")

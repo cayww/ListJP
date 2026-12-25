@@ -32,7 +32,7 @@
 - 许可：Creative Commons Attribution 4.0 International（CC BY 4.0）
   <https://creativecommons.org/licenses/by/4.0/>
 - 本仓库中的位置：`Sources/NihonList/Resources/kana-*.mp3`（五十音表用 104 条：清音 46、浊音 20、半浊音 5、拗音 33）与 `Sources/NihonList/Resources/kana-tokushon-*.mp3`（片假名外来音 43 条）。
-- 修改说明：仅重命名文件（与 App 的罗马音拼写对应；ぢ / づ 与 しゃ / ちゃ / じゃ 行沿用原录音文件名 di / du / sya / cya / zya），音频内容未改动；使用时不作音高与响度调整。App 在五十音表页署名「真人发音：FUN Japanese Learning（CC BY 4.0）」。
+- 修改说明：仅重命名文件（与 App 的罗马音拼写对应；ぢ / づ 与 しゃ / ちゃ / じゃ 行沿用原录音文件名 di / du / sya / cya / zya），音频内容未改动；使用时不作音高与响度调整。App 在关于页署名「五十音真人发音：FUN Japanese Learning（CC BY 4.0）」。
 
 ## 5. 参考与致谢
 
