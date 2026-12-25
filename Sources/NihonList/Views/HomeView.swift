@@ -416,6 +416,8 @@ struct HomeView: View {
                     }
                 }
             }
+            // 横屏固定高度时，把月历在剩余空间内垂直居中：上方多一点留白，下方不再空一大截。
+            .frame(maxHeight: fixedHeight ? .infinity : nil, alignment: .center)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .topLeading)
