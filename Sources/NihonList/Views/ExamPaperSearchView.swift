@@ -7,6 +7,7 @@ struct ExamPaperSearchView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var settledQuery = ""
+    @State private var showSearch = true
     @State private var levelFilter = "全部"
     @State private var snapshot = ExamPaperSearchView.emptySnapshot
 
@@ -73,60 +74,22 @@ struct ExamPaperSearchView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        SearchField(placeholder: "搜索试卷：年份、月份或级别", text: $query)
-                        Menu {
-                            ForEach(levels, id: \.self) { lv in
-                                Button {
-                                    levelFilter = lv
-                                } label: {
-                                    HStack {
-                                        Text(lv)
-                                        if levelFilter == lv { Image(systemName: "checkmark") }
-                                    }
-                                }
-                            }
-                        } label: {
-                            Text(levelFilter)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundColor(.brandAccent)
-                                .padding(.horizontal, 10)
-                                .frame(height: 36)
-                                .background(Capsule(style: .continuous).fill(Color.card))
-                        }
-                        .accessibilityLabel("按级别筛选：\(levelFilter)")
-                    }
-                    HStack {
-                        Text(snapshot.countText)
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
-                        Spacer(minLength: 0)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .padding(.bottom, 8)
-
+                header(snapshot)
                 List {
                     if snapshot.groups.isEmpty {
-                        VStack(spacing: 10) {
-                            Image(systemName: snapshot.isEmptyQuery ? "magnifyingglass" : "doc.text.magnifyingglass")
-                                .font(.system(size: 30))
-                                .foregroundColor(.secondary)
-                            Text(snapshot.isEmptyQuery ? "输入关键词搜索试卷" : "没有匹配的试卷")
-                                .font(.system(size: 15))
-                                .foregroundColor(.secondary)
-                            if snapshot.isEmptyQuery {
-                                Text("可以输入年份、月份或级别，例如「2024」「7月」「N2」。")
-                                    .font(.system(size: 13))
+                        Section {
+                            VStack(spacing: 10) {
+                                Image(systemName: "text.magnifyingglass")
+                                    .font(.system(size: 32))
                                     .foregroundColor(.secondary)
-                                    .multilineTextAlignment(.center)
+                                Text(emptyMessage)
+                                    .font(.system(size: 15))
+                                    .foregroundColor(.secondary)
                             }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 28)
+                            .listRowSeparator(.hidden)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 28)
-                        .listRowSeparator(.hidden)
                     } else {
                         ForEach(snapshot.groups, id: \.level) { group in
                             Section("\(group.level) · \(group.items.count) 套") {
@@ -172,23 +135,97 @@ struct ExamPaperSearchView: View {
         .presentationDragIndicator(.visible)
     }
 
+    // MARK: - Header
+
+    private func header(_ snapshot: Snapshot) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                levelMenu
+                Text(snapshot.countText)
+                    .font(.system(size: 15))
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        showSearch.toggle()
+                        if !showSearch { query = "" }
+                    }
+                } label: {
+                    Image(systemName: showSearch ? "xmark" : "magnifyingglass")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundColor(.primary)
+                        .frame(width: 36, height: 38)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(showSearch ? "关闭搜索" : "搜索试卷")
+            }
+            if showSearch {
+                searchField
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
+    }
+
+    private var levelMenu: some View {
+        Menu {
+            ForEach(levels, id: \.self) { lv in
+                Button {
+                    levelFilter = lv
+                } label: {
+                    HStack {
+                        Text(lv)
+                        if levelFilter == lv { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(levelFilter)
+                    .font(.system(size: 16, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            .foregroundColor(.primary)
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(Capsule(style: .continuous).fill(Color.card))
+        }
+        .accessibilityLabel("按级别筛选：\(levelFilter)")
+    }
+
+    private var searchField: some View {
+        SearchField(placeholder: "搜索试卷：年份、月份或级别", text: $query)
+    }
+
+    private var emptyMessage: String {
+        if !showSearch { return "点击右上角放大镜搜索试卷" }
+        if snapshot.isEmptyQuery { return "输入关键词搜索试卷" }
+        return "没有匹配的试卷"
+    }
+
     private func row(_ exam: ExamIndexEntry) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(exam.title)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundColor(.primary)
                     .lineLimit(1)
-                Text("JLPT \(exam.tag ?? "") · 试卷")
-                    .font(.system(size: 13))
+                Text("JLPT \(exam.tag ?? "")")
+                    .font(.system(size: 15))
                     .foregroundColor(.secondary)
             }
             Spacer(minLength: 8)
             Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(Color.secondary.opacity(0.5))
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
     }
 

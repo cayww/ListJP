@@ -100,6 +100,25 @@ struct GrammarPlanStudyView: View {
             .textCase(nil)
     }
 
+    private var nextDayNotice: some View {
+        let day = store.grammarViewDay
+        return HStack(spacing: 8) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(.brandAccent)
+            Text("第 \(day - 1) 天已完成 · 下面是下一天（第 \(day) 天）的内容，可继续学习")
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
     var body: some View {
         Group {
             if horizontalSizeClass == .regular {
@@ -109,6 +128,9 @@ struct GrammarPlanStudyView: View {
                     Divider()
                     VStack(spacing: 0) {
                         iPadMainHeader
+                        if store.isViewingNextGrammarDay {
+                            nextDayNotice
+                        }
                         planList(showsSectionHeader: false)
                     }
                     .frame(maxWidth: .infinity)
@@ -117,6 +139,9 @@ struct GrammarPlanStudyView: View {
                 VStack(spacing: 0) {
                     topBar
                     taskChipsRow
+                    if store.isViewingNextGrammarDay {
+                        nextDayNotice
+                    }
                     planList(showsSectionHeader: true)
                 }
             }
@@ -473,6 +498,11 @@ struct GrammarPlanStudyView: View {
                 }
                 Section("工具") {
                     Button {
+                        showGrammarBook = true
+                    } label: {
+                        Label("语法本", systemImage: "star")
+                    }
+                    Button {
                         showSpelling = true
                     } label: {
                         Label("拼句模式", systemImage: "square.grid.3x3")
@@ -483,19 +513,14 @@ struct GrammarPlanStudyView: View {
                         Label("强化测试", systemImage: "checkmark.circle")
                     }
                     Button {
-                        showStats = true
-                    } label: {
-                        Label("学习统计", systemImage: "chart.bar")
-                    }
-                    Button {
-                        showGrammarBook = true
-                    } label: {
-                        Label("语法本", systemImage: "star")
-                    }
-                    Button {
                         showPlanCenter = true
                     } label: {
                         Label("学习计划", systemImage: "list.bullet.rectangle")
+                    }
+                    Button {
+                        showStats = true
+                    } label: {
+                        Label("学习统计", systemImage: "chart.bar")
                     }
                     Button {
                         showSettings = true

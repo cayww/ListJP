@@ -285,16 +285,6 @@ struct ExamStudyView: View {
 
                 Section("工具") {
                     Button {
-                        sheetItem = .stats
-                    } label: {
-                        Label("学习统计", systemImage: "chart.bar")
-                    }
-                    Button {
-                        sheetItem = .records
-                    } label: {
-                        Label("真题成绩", systemImage: "checkmark.seal")
-                    }
-                    Button {
                         sheetItem = .wrongBook
                     } label: {
                         Label("错题本", systemImage: "bookmark")
@@ -308,6 +298,16 @@ struct ExamStudyView: View {
                         sheetItem = .notes
                     } label: {
                         Label("笔记本", systemImage: "note.text")
+                    }
+                    Button {
+                        sheetItem = .records
+                    } label: {
+                        Label("真题成绩", systemImage: "checkmark.seal")
+                    }
+                    Button {
+                        sheetItem = .stats
+                    } label: {
+                        Label("学习统计", systemImage: "chart.bar")
                     }
                 }
             }
@@ -328,16 +328,11 @@ struct ExamStudyView: View {
     }
 
     private func levelSidebarRow(_ level: String, selected: Bool) -> some View {
-        let count = ExamStore.shared.exams(level: level).count
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             Text(level)
                 .font(.system(size: 17, weight: selected ? .semibold : .regular))
                 .foregroundColor(selected ? .brandAccent : .primary)
             Spacer(minLength: 8)
-            Text("\(count) 套")
-                .font(.system(size: 14))
-                .monospacedDigit()
-                .foregroundColor(.secondary)
             if selected {
                 Image(systemName: "checkmark")
                     .font(.system(size: 13, weight: .semibold))

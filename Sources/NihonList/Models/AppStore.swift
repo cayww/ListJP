@@ -1122,6 +1122,13 @@ final class AppStore: ObservableObject {
         return !list.isEmpty && list.allSatisfy { $0.done }
     }
 
+    /// 完成某天后会自动进入下一天；此时尚未开始新一天任务，用于提示「下面是下一天的内容」。
+    var isViewingNextWordDay: Bool {
+        guard let p = plan, viewDay == p.currentDay, p.currentDay > 1 else { return false }
+        guard dayComplete(p.currentDay - 1) else { return false }
+        return (p.dayDone[String(p.currentDay)] ?? []).isEmpty
+    }
+
     var canGoNextDay: Bool {
         guard let p = plan else { return false }
         // 回看已完成的历史天时，允许向后翻回 currentDay。
@@ -1833,6 +1840,13 @@ final class AppStore: ObservableObject {
     func grammarDayComplete(_ day: Int) -> Bool {
         let list = grammarTasks(forDay: day)
         return !list.isEmpty && list.allSatisfy { $0.done }
+    }
+
+    /// 语法页对应提示：完成当天后自动进入下一天，尚未开始新一天任务。
+    var isViewingNextGrammarDay: Bool {
+        guard let p = grammarPlan, grammarViewDay == p.currentDay, p.currentDay > 1 else { return false }
+        guard grammarDayComplete(p.currentDay - 1) else { return false }
+        return (p.dayDone[String(p.currentDay)] ?? []).isEmpty
     }
 
     var canGoNextGrammarDay: Bool {

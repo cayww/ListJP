@@ -55,6 +55,9 @@ struct StudyView: View {
                     Divider()
                     VStack(spacing: 0) {
                         iPadMainHeader
+                        if store.isViewingNextWordDay {
+                            nextDayNotice
+                        }
                         wordList(showsSectionHeader: false)
                     }
                     .frame(maxWidth: .infinity)
@@ -63,6 +66,9 @@ struct StudyView: View {
                 VStack(spacing: 0) {
                     topBar
                     taskChipsRow
+                    if store.isViewingNextWordDay {
+                        nextDayNotice
+                    }
                     wordList(showsSectionHeader: true)
                 }
             }
@@ -151,6 +157,25 @@ struct StudyView: View {
             .font(.system(size: 13))
             .foregroundColor(.secondary)
             .textCase(nil)
+    }
+
+    private var nextDayNotice: some View {
+        let day = store.viewDay
+        return HStack(spacing: 8) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(.brandAccent)
+            Text("第 \(day - 1) 天已完成 · 下面是下一天（第 \(day) 天）的内容，可继续学习")
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
     }
 
     private var topBar: some View {
@@ -526,12 +551,12 @@ struct StudyView: View {
                     }
                 }
                 Section("工具") {
+                    Button { showWordbook = true } label: { Label("生词本", systemImage: "star") }
                     Button { showDictation = true } label: { Label("听写模式", systemImage: "ear") }
                     Button { showSpelling = true } label: { Label("拼词模式", systemImage: "square.grid.3x3") }
                     Button { showQuiz = true } label: { Label("强化测试", systemImage: "checkmark.circle") }
-                    Button { showStats = true } label: { Label("学习统计", systemImage: "chart.bar") }
-                    Button { showWordbook = true } label: { Label("生词本", systemImage: "star") }
                     Button { showPlanCenter = true } label: { Label("学习计划", systemImage: "list.bullet.rectangle") }
+                    Button { showStats = true } label: { Label("学习统计", systemImage: "chart.bar") }
                     Button { showWordSettings = true } label: { Label("单词设置", systemImage: "gearshape") }
                 }
             }
