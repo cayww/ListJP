@@ -1,0 +1,536 @@
+import SwiftUI
+import Combine
+
+/// 根 Tab：首页 / 单词 / 语法 / 真题。iPhone 落在底部 Tab 栏，iPad 由 sidebarAdaptable 变成侧栏。
+enum RootTab: String, Hashable, CaseIterable, Identifiable {
+    case home
+    case words
+    case grammar
+    case exam
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .home: return "首页"
+        case .words: return "单词"
+        case .grammar: return "语法"
+        case .exam: return "真题"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .home: return "house"
+        case .words: return "book"
+        case .grammar: return "list.bullet"
+        case .exam: return "doc.text"
+        }
+    }
+}
+
+/// 当前选中的 Tab：首页的入口与主按钮通过它跳到单词 / 语法，真题计时保护也读它。
+@MainActor
+final class RootTabRouter: ObservableObject {
+    @Published var selection: RootTab = .home
+}
+
+/// 入口式首页：今日计划主卡 + 本周打卡 + 学习本 / 工具两组入口。
+/// iPhone 单列；iPad（regular）两列限宽居中：左主卡与打卡，右学习本与工具。
+struct HomeView: View {
+    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var router: RootTabRouter
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @State private var sheetItem: HomeSheet?
+
+    private enum HomeSheet: String, Identifiable {
+        case settings
+        case planCenter
+        case wordbook
+        case grammarBook
+        case wrongBook
+        case favoriteBook
+        case notes
+        case search
+        case stats
+        case examRecords
+        case kana
+        case sentence
+
+        var id: String { rawValue }
+    }
+
+    private enum WeekDayStatus {
+        case done
+        case partial
+        case none
+    }
+
+    private struct WeekDay: Identifiable {
+        let id: String
+        let weekday: String
+        let day: Int
+        let isToday: Bool
+        let status: WeekDayStatus
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日 EEE"
+        return f
+    }()
+
+    var body: some View {
+        ScrollView {
+            if horizontalSizeClass == .regular {
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(spacing: 16) {
+                        header
+                        heroCard
+                        weekCard
+                    }
+                    .frame(maxWidth: .infinity, alignment: .top)
+
+                    VStack(spacing: 16) {
+                        booksCard
+                        toolsCard
+                    }
+                    .frame(maxWidth: .infinity, alignment: .top)
+                }
+                .frame(maxWidth: 880)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
+            } else {
+                VStack(spacing: 16) {
+                    header
+                    heroCard
+                    weekCard
+                    booksCard
+                    toolsCard
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+            }
+        }
+        .background(AppBackground())
+        .sheet(item: $sheetItem) { item in
+            sheetContent(for: item)
+        }
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(dayTitle)
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 8)
+                settingsButton
+            }
+            HStack(spacing: 10) {
+                if let link = planLinkText {
+                    Button {
+                        sheetItem = .planCenter
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(link)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(.brandAccent)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.brandAccent)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("切换学习计划")
+                }
+                Spacer(minLength: 8)
+                Text(Self.dateFormatter.string(from: Date()))
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+
+    private var dayTitle: String {
+        if store.plan != nil { return "第 \(store.viewDay) 天" }
+        return "学习"
+    }
+
+    private var planLinkText: String? {
+        guard let p = store.plan else { return nil }
+        return "\(store.vocabLibrary.title) \(store.activeTitle) · \(p.lists.count) 组"
+    }
+
+    private var settingsButton: some View {
+        Button {
+            sheetItem = .settings
+        } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(.primary)
+                .frame(width: StudyTopBarMetrics.glassButtonSize, height: StudyTopBarMetrics.glassButtonSize)
+                .contentShape(Circle())
+                .liquidGlassCircle()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("设置")
+    }
+
+    // MARK: - 今日计划主卡
+
+    private var heroCard: some View {
+        let plan = store.todayPlanSummary()
+        let fraction: Double = {
+            guard plan.totalTasks > 0 else { return 0 }
+            return min(max(Double(plan.completedTasks) / Double(plan.totalTasks), 0), 1)
+        }()
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("今日计划")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 8)
+                if plan.hasTasks {
+                    Text("已完成 \(plan.completedTasks) / \(plan.totalTasks) 组")
+                        .font(.system(size: 13))
+                        .monospacedDigit()
+                        .foregroundColor(.secondary)
+                }
+            }
+            if plan.hasTasks {
+                ProgressView(value: fraction)
+                    .tint(plan.allDone ? .doneGreen : .brandAccent)
+                VStack(spacing: 0) {
+                    if let word = plan.word {
+                        moduleRow(title: "单词", module: word, tab: .words)
+                    }
+                    if plan.word != nil && plan.grammar != nil {
+                        Divider().padding(.leading, 46)
+                    }
+                    if let grammar = plan.grammar {
+                        moduleRow(title: "语法", module: grammar, tab: .grammar)
+                    }
+                }
+                callToAction(plan)
+            } else {
+                Text("今天没有需要新学或复习的内容")
+                    .font(.system(size: 14))
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
+    }
+
+    private func moduleRow(title: String, module: TodayPlanModule, tab: RootTab) -> some View {
+        Button {
+            router.selection = tab
+        } label: {
+            HStack(spacing: 12) {
+                if module.isDone {
+                    CompletionStamp()
+                } else {
+                    Image(systemName: module.doneTasks > 0 ? "circle.lefthalf.filled" : "circle")
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundColor(module.doneTasks > 0 ? .brandAccent : Color.secondary.opacity(0.6))
+                        .frame(width: 34, height: 34)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(.primary)
+                    Text(module.itemsText)
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text(module.isDone ? "已完成" : (module.doneTasks > 0 ? "进行中" : "待学"))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(module.isDone ? .doneGreen : .secondary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color.secondary.opacity(0.5))
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func callToAction(_ plan: TodayPlanSummary) -> some View {
+        if plan.allDone {
+            HStack(spacing: 10) {
+                Spacer(minLength: 0)
+                CompletionStamp()
+                Text("今日计划已完成")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(.doneGreen)
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 2)
+        } else if let next = nextModule(plan) {
+            Button {
+                router.selection = next.tab
+            } label: {
+                Text("开始学\(next.name)")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accentFill))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func nextModule(_ plan: TodayPlanSummary) -> (tab: RootTab, name: String)? {
+        if let word = plan.word, !word.isDone { return (.words, "单词") }
+        if let grammar = plan.grammar, !grammar.isDone { return (.grammar, "语法") }
+        return nil
+    }
+
+    // MARK: - 本周打卡
+
+    private var weekCard: some View {
+        let days = weekDays()
+        let doneCount = days.filter { $0.status == .done }.count
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("本周打卡")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 8)
+                Text("已打卡 \(doneCount) 天")
+                    .font(.system(size: 13))
+                    .monospacedDigit()
+                    .foregroundColor(.secondary)
+            }
+            HStack(spacing: 0) {
+                ForEach(days) { day in
+                    VStack(spacing: 6) {
+                        Text(day.weekday)
+                            .font(.system(size: 12))
+                            .foregroundColor(.secondary)
+                        Text("\(day.day)")
+                            .font(.system(size: 15, weight: day.isToday ? .bold : .medium))
+                            .monospacedDigit()
+                            .foregroundColor(day.isToday ? .brandAccent : .primary)
+                            .frame(width: 30, height: 30)
+                            .background(
+                                Circle()
+                                    .stroke(Color.brandAccent, lineWidth: 1.5)
+                                    .opacity(day.isToday ? 1 : 0)
+                            )
+                        weekMark(for: day.status)
+                            .frame(height: 24)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
+    }
+
+    @ViewBuilder
+    private func weekMark(for status: WeekDayStatus) -> some View {
+        switch status {
+        case .done:
+            Text("済")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(.brandAccent)
+                .frame(width: 22, height: 22)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .stroke(Color.brandAccent, lineWidth: 1.2)
+                )
+                .accessibilityLabel("已打卡")
+        case .partial:
+            Circle()
+                .stroke(Color.secondary.opacity(0.55), lineWidth: 1.5)
+                .frame(width: 11, height: 11)
+                .accessibilityLabel("学过未打卡")
+        case .none:
+            Color.clear
+        }
+    }
+
+    private func weekDays() -> [WeekDay] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let weekdayIndex = cal.component(.weekday, from: today) // 1 = 周日
+        let daysSinceMonday = (weekdayIndex + 5) % 7
+        let monday = cal.date(byAdding: .day, value: -daysSinceMonday, to: today) ?? today
+        let symbols = ["一", "二", "三", "四", "五", "六", "日"]
+        var out: [WeekDay] = []
+        for offset in 0..<7 {
+            guard let date = cal.date(byAdding: .day, value: offset, to: monday) else { continue }
+            let key = AppStore.dayKey(date)
+            let rec = store.record(key: key)
+            let done = (rec?.wordCheckedIn == true) || (rec?.grammarCheckedIn == true)
+            let status: WeekDayStatus
+            if done {
+                status = .done
+            } else if rec != nil {
+                status = .partial
+            } else {
+                status = .none
+            }
+            out.append(WeekDay(
+                id: key,
+                weekday: symbols[offset],
+                day: cal.component(.day, from: date),
+                isToday: cal.isDate(date, inSameDayAs: today),
+                status: status
+            ))
+        }
+        return out
+    }
+
+    // MARK: - 学习本 / 工具入口
+
+    private var booksCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("学习本")
+            VStack(spacing: 0) {
+                entryRow(icon: "star", title: "生词本", count: store.starredWords().count, unit: "个生词") {
+                    sheetItem = .wordbook
+                }
+                rowDivider
+                entryRow(icon: "text.book.closed", title: "语法本", count: store.starredGrammarCount(), unit: "条语法") {
+                    sheetItem = .grammarBook
+                }
+                rowDivider
+                entryRow(icon: "bookmark", title: "错题本", count: store.wrongBookEntries(kind: .wrong).count, unit: "道错题") {
+                    sheetItem = .wrongBook
+                }
+                rowDivider
+                entryRow(icon: "heart", title: "收藏本", count: store.favoriteCount(), unit: "道收藏") {
+                    sheetItem = .favoriteBook
+                }
+                rowDivider
+                entryRow(icon: "note.text", title: "笔记本", count: store.allNotes().count, unit: "篇笔记") {
+                    sheetItem = .notes
+                }
+            }
+            .padding(.horizontal, 14)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
+        }
+    }
+
+    private var toolsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("工具")
+            VStack(spacing: 0) {
+                entryRow(icon: "magnifyingglass", title: "全部搜索", count: nil, unit: nil) {
+                    sheetItem = .search
+                }
+                rowDivider
+                entryRow(icon: "chart.bar", title: "学习统计", count: nil, unit: nil) {
+                    sheetItem = .stats
+                }
+                rowDivider
+                entryRow(icon: "checkmark.seal", title: "真题成绩", count: nil, unit: nil) {
+                    sheetItem = .examRecords
+                }
+                rowDivider
+                entryRow(icon: "a.square", title: "五十音表", count: nil, unit: nil) {
+                    sheetItem = .kana
+                }
+                rowDivider
+                entryRow(icon: "list.bullet.indent", title: "句子结构解析", count: nil, unit: nil) {
+                    sheetItem = .sentence
+                }
+            }
+            .padding(.horizontal, 14)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
+        }
+    }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundColor(.secondary)
+            .padding(.leading, 6)
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(Color(.separator))
+            .frame(height: 0.5)
+            .padding(.leading, 36)
+    }
+
+    private func entryRow(icon: String, title: String, count: Int?, unit: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundColor(.primary)
+                    .frame(width: 24, height: 24)
+                Text(title)
+                    .font(.system(size: 17))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 8)
+                if let count {
+                    Text(unit.map { "\(count) \($0)" } ?? "\(count)")
+                        .font(.system(size: 15))
+                        .monospacedDigit()
+                        .foregroundColor(.secondary)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Color.secondary.opacity(0.5))
+            }
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Sheets
+
+    @ViewBuilder
+    private func sheetContent(for item: HomeSheet) -> some View {
+        switch item {
+        case .settings:
+            SettingsView()
+        case .planCenter:
+            PlanCenterView(subject: .words)
+        case .wordbook:
+            WordbookView()
+        case .grammarBook:
+            GrammarBookView()
+        case .wrongBook:
+            WrongBookView(kind: .wrong)
+        case .favoriteBook:
+            WrongBookView(kind: .favorite)
+        case .notes:
+            NotesListView()
+        case .search:
+            StudySearchView()
+        case .stats:
+            StatsView()
+        case .examRecords:
+            ExamRecordsView()
+        case .kana:
+            KanaTableView()
+        case .sentence:
+            SentenceAnalysisView()
+        }
+    }
+}
