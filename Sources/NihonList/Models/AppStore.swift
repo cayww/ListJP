@@ -722,11 +722,7 @@ final class AppStore: ObservableObject {
     // MARK: Word lookup / states
 
     func word(_ id: String) -> VocabWord? {
-        if id.hasPrefix("c-") {
-            guard let c = state.customWords.first(where: { $0.id == id }) else { return nil }
-            return VocabWord(id: c.id, w: c.w, k: c.k, m: c.m, l: "custom")
-        }
-        return VocabStore.shared.wordInAnyLibrary(id)
+        VocabStore.shared.wordInAnyLibrary(id)
     }
 
     func hardness(_ id: String) -> Int { state.wordStates[id]?.hardness ?? 0 }
@@ -755,12 +751,6 @@ final class AppStore: ObservableObject {
     }
 
     func unstar(_ word: VocabWord) {
-        if word.isCustom {
-            state.customWords.removeAll { $0.id == word.id }
-            state.wordStates[word.id] = nil
-            scheduleSave()
-            return
-        }
         updateWordState(word.id) { s in
             s.starredAt = nil
             s.meaningOverride = nil
@@ -769,37 +759,18 @@ final class AppStore: ObservableObject {
 
     func setMeaning(for word: VocabWord, text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if word.isCustom {
-            guard let idx = state.customWords.firstIndex(where: { $0.id == word.id }) else { return }
-            state.customWords[idx].m = trimmed
-            scheduleSave()
-            return
-        }
         let base = VocabStore.shared.word(word.id)?.m ?? word.m
         updateWordState(word.id) { s in
             s.meaningOverride = (trimmed.isEmpty || trimmed == base) ? nil : trimmed
         }
     }
 
-    func addCustomWord(w: String, k: String, m: String) {
-        let ww = w.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mm = m.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !ww.isEmpty, !mm.isEmpty else { return }
-        let kk = k.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cw = CustomWord(id: "c-" + UUID().uuidString, w: ww, k: kk.isEmpty ? ww : kk, m: mm, addedAt: Date())
-        state.customWords.append(cw)
-        scheduleSave()
-    }
-
-    /// 生词本：all starred words (newest first) plus manually added custom words.
+    /// 生词本：全部已收藏单词，按加入时间倒序。
     func starredWords() -> [VocabWord] {
         var items: [(VocabWord, Date)] = []
         for (id, s) in state.wordStates {
-            guard s.starredAt != nil, !id.hasPrefix("c-") else { continue }
+            guard s.starredAt != nil else { continue }
             if let w = word(id) { items.append((w, s.starredAt ?? Date.distantPast)) }
-        }
-        for c in state.customWords {
-            items.append((VocabWord(id: c.id, w: c.w, k: c.k, m: c.m, l: "custom"), c.addedAt))
         }
         items.sort { $0.1 > $1.1 }
         return items.map { $0.0 }
@@ -983,7 +954,7 @@ final class AppStore: ObservableObject {
         if changed { scheduleSave() }
     }
 
-    /// 清空生词本：取消全部星标、恢复被改写释义并删除手动添加的单词；保留已掌握记录与不熟程度。
+    /// 清空生词本：取消全部星标并恢复被改写释义；保留已掌握记录与不熟程度。
     func clearWordbook() {
         var states = state.wordStates
         for (id, var s) in states {
@@ -993,13 +964,11 @@ final class AppStore: ObservableObject {
             states[id] = s
         }
         state.wordStates = states
-        state.customWords = []
         scheduleSave()
     }
 
     func clearWordRecords() {
         state.wordStates = [:]
-        state.customWords = []
         for key in state.plans.keys {
             guard var p = state.plans[key] else { continue }
             p.known = [:]

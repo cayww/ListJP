@@ -106,7 +106,6 @@ struct WordbookView: View {
             }
             .onAppear { rebuild() }
             .onChange(of: store.state.wordStates) { _, _ in rebuild() }
-            .onChange(of: store.state.customWords) { _, _ in rebuild() }
             .onChange(of: settledQuery) { _, _ in rebuild() }
             .onChange(of: sort) { _, _ in rebuild() }
             .onDebouncedSearch(query) { value in settledQuery = value }
@@ -195,9 +194,7 @@ struct WordbookView: View {
                     if !sentence.z.isEmpty { fields.append(sentence.z) }
                 }
             }
-            let level = word.isCustom
-                ? "自定义"
-                : (word.l.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未分级" : word.l)
+            let level = word.l.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未分级" : word.l
             return WordbookItem(
                 word: word,
                 meaning: meaning,
@@ -316,11 +313,9 @@ struct MeaningEditor: View {
                         .font(.system(size: 16))
                         .frame(minHeight: 140)
                 }
-                if !word.isCustom {
-                    Section {
-                        Button("恢复默认释义") {
-                            text = VocabStore.shared.word(word.id)?.m ?? word.m
-                        }
+                Section {
+                    Button("恢复默认释义") {
+                        text = VocabStore.shared.word(word.id)?.m ?? word.m
                     }
                 }
             }

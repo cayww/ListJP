@@ -225,7 +225,6 @@ enum SyncDomain: String, CaseIterable {
     case wordPlans = "word-plans"
     case grammarPlans = "grammar-plans"
     case studyLog = "study-log"
-    case customWords = "custom-words"
     case aiExplanations = "ai-explanations"
     case wrongBook = "wrong-book"
     case meta

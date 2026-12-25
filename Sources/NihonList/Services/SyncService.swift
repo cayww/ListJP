@@ -346,7 +346,6 @@ final class SyncService: ObservableObject {
             let wordPlanRecords = try decodeMap(.wordPlans, PlanProgress.self)
             let grammarPlanRecords = try decodeMap(.grammarPlans, GrammarPlanProgress.self)
             let studyRecords = try decodeMap(.studyLog, StudyDayRecord.self)
-            let customWordRecords = try decodeMap(.customWords, CustomWord.self)
             let aiRecords = try decodeMap(.aiExplanations, AIExplanation.self)
             let wrongBookRecords = try decodeMap(.wrongBook, WrongBookEntry.self)
             let metaRecords = try decodeMap(.meta, String.self)
@@ -356,8 +355,7 @@ final class SyncService: ObservableObject {
             }
             let hadRemoteEntries = hasEntries(prefRecords) || hasEntries(wordRecords) || hasEntries(grammarRecords)
                 || hasEntries(wordPlanRecords) || hasEntries(grammarPlanRecords) || hasEntries(studyRecords)
-                || hasEntries(customWordRecords) || hasEntries(aiRecords)
-                || hasEntries(wrongBookRecords) || hasEntries(metaRecords)
+                || hasEntries(aiRecords) || hasEntries(wrongBookRecords) || hasEntries(metaRecords)
 
             let pref = try SyncMergeEngine.mergePreferences(local: state.settings, known: knownMeta.preferences, records: prefRecords, clock: clock)
             let words = try SyncMergeEngine.mergeCollection(domain: .wordStates, localItems: state.wordStates, known: knownMeta.known(for: .wordStates), records: wordRecords, clock: clock)
@@ -365,13 +363,6 @@ final class SyncService: ObservableObject {
             let wordPlans = try SyncMergeEngine.mergeCollection(domain: .wordPlans, localItems: state.plans, known: knownMeta.known(for: .wordPlans), records: wordPlanRecords, clock: clock)
             let grammarPlans = try SyncMergeEngine.mergeCollection(domain: .grammarPlans, localItems: state.grammarPlans ?? [:], known: knownMeta.known(for: .grammarPlans), records: grammarPlanRecords, clock: clock)
             let study = try SyncMergeEngine.mergeCollection(domain: .studyLog, localItems: state.studyLog, known: knownMeta.known(for: .studyLog), records: studyRecords, clock: clock)
-            let customWords = try SyncMergeEngine.mergeCollection(
-                domain: .customWords,
-                localItems: Dictionary(state.customWords.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
-                known: knownMeta.known(for: .customWords),
-                records: customWordRecords,
-                clock: clock
-            )
             let ai = try SyncMergeEngine.mergeCollection(domain: .aiExplanations, localItems: state.aiExplanations ?? [:], known: knownMeta.known(for: .aiExplanations), records: aiRecords, clock: clock)
             let wrongBook = try SyncMergeEngine.mergeCollection(
                 domain: .wrongBook,
@@ -392,16 +383,13 @@ final class SyncService: ObservableObject {
             newState.plans = wordPlans.items
             newState.grammarPlans = grammarPlans.items
             newState.studyLog = study.items
-            newState.customWords = customWords.items.values.sorted {
-                $0.addedAt == $1.addedAt ? $0.id < $1.id : $0.addedAt < $1.addedAt
-            }
             newState.aiExplanations = ai.items
             newState.wrongBook = wrongBook.items.values.sorted { $0.addedAt > $1.addedAt }
             newState.lastLevelRaw = meta.items["lastLevelRaw"]
             newState.grammarLastKeyRaw = meta.items["grammarLastKeyRaw"]
 
             let anyLocalEdits = pref.localEdits || words.localEdits || grammar.localEdits || wordPlans.localEdits
-                || grammarPlans.localEdits || study.localEdits || customWords.localEdits
+                || grammarPlans.localEdits || study.localEdits
                 || ai.localEdits || wrongBook.localEdits || meta.localEdits
             let anyApplied = newState != local
 
@@ -417,7 +405,6 @@ final class SyncService: ObservableObject {
             try appendWrite(.wordPlans, wordPlans.payload, wordPlans.needsPublish)
             try appendWrite(.grammarPlans, grammarPlans.payload, grammarPlans.needsPublish)
             try appendWrite(.studyLog, study.payload, study.needsPublish)
-            try appendWrite(.customWords, customWords.payload, customWords.needsPublish)
             try appendWrite(.aiExplanations, ai.payload, ai.needsPublish)
             try appendWrite(.wrongBook, wrongBook.payload, wrongBook.needsPublish)
             try appendWrite(.meta, meta.payload, meta.needsPublish)
@@ -446,7 +433,6 @@ final class SyncService: ObservableObject {
             newKnown.setKnown(wordPlans.known, for: .wordPlans)
             newKnown.setKnown(grammarPlans.known, for: .grammarPlans)
             newKnown.setKnown(study.known, for: .studyLog)
-            newKnown.setKnown(customWords.known, for: .customWords)
             newKnown.setKnown(ai.known, for: .aiExplanations)
             newKnown.setKnown(wrongBook.known, for: .wrongBook)
             newKnown.setKnown(meta.known, for: .meta)

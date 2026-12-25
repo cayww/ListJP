@@ -24,8 +24,6 @@ struct VocabWord: Codable, Identifiable, Hashable {
     var o: String?
     /// 词频排名（1 = 最高频；来自 gokan-dataset 词频索引，未匹配到的词为 nil）。
     var fr: Int? = nil
-
-    var isCustom: Bool { id.hasPrefix("c-") }
 }
 
 struct VocabFile: Codable {
@@ -387,14 +385,6 @@ struct WordState: Codable, Equatable {
     var meaningOverride: String?
 }
 
-struct CustomWord: Codable, Identifiable, Hashable {
-    var id: String
-    var w: String
-    var k: String
-    var m: String
-    var addedAt: Date
-}
-
 struct PlanConfig: Codable, Equatable {
     static let defaultReviewOffsets = [15, 7, 4, 2, 1]
 
@@ -520,7 +510,6 @@ struct QuizBucket: Codable, Hashable {
 struct PersistedState: Codable, Equatable {
     var settings: AppSettings = AppSettings()
     var wordStates: [String: WordState] = [:]
-    var customWords: [CustomWord] = []
     var plans: [String: PlanProgress] = [:]
     var lastLevelRaw: String?
     var studyLog: [String: StudyDayRecord] = [:]

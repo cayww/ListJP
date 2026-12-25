@@ -45,14 +45,6 @@ final class SQLiteDatabase {
             starred_at REAL,
             meaning_override TEXT
         );
-        CREATE TABLE IF NOT EXISTS custom_words (
-            id TEXT PRIMARY KEY,
-            w TEXT NOT NULL,
-            k TEXT NOT NULL,
-            m TEXT NOT NULL,
-            added_at REAL NOT NULL,
-            sort_order INTEGER NOT NULL DEFAULT 0
-        );
         CREATE TABLE IF NOT EXISTS plans (
             plan_key TEXT PRIMARY KEY,
             current_day INTEGER NOT NULL,
@@ -127,21 +119,6 @@ final class SQLiteDatabase {
                     state.wordStates[id] = ws
                 }
                 sqlite3_finalize(stmt)
-            }
-
-            if let stmt = prepare("SELECT id, w, k, m, added_at FROM custom_words ORDER BY sort_order ASC") {
-                var words: [CustomWord] = []
-                while sqlite3_step(stmt) == SQLITE_ROW {
-                    words.append(CustomWord(
-                        id: columnText(stmt, 0) ?? "",
-                        w: columnText(stmt, 1) ?? "",
-                        k: columnText(stmt, 2) ?? "",
-                        m: columnText(stmt, 3) ?? "",
-                        addedAt: columnDate(stmt, 4) ?? Date()
-                    ))
-                }
-                sqlite3_finalize(stmt)
-                state.customWords = words
             }
 
             if let stmt = prepare("SELECT plan_key, json FROM plans") {
@@ -279,22 +256,6 @@ final class SQLiteDatabase {
                     bindInt(stmt, 2, ws.hardness)
                     bindDate(stmt, 3, ws.starredAt)
                     bindText(stmt, 4, ws.meaningOverride)
-                    sqlite3_step(stmt)
-                }
-                sqlite3_finalize(stmt)
-            }
-
-            exec("DELETE FROM custom_words;")
-            if let stmt = prepare("INSERT INTO custom_words (id, w, k, m, added_at, sort_order) VALUES (?, ?, ?, ?, ?, ?)") {
-                for (index, word) in state.customWords.enumerated() {
-                    sqlite3_reset(stmt)
-                    sqlite3_clear_bindings(stmt)
-                    bindText(stmt, 1, word.id)
-                    bindText(stmt, 2, word.w)
-                    bindText(stmt, 3, word.k)
-                    bindText(stmt, 4, word.m)
-                    bindDate(stmt, 5, word.addedAt)
-                    bindInt(stmt, 6, index)
                     sqlite3_step(stmt)
                 }
                 sqlite3_finalize(stmt)
