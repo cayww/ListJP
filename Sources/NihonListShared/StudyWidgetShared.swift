@@ -75,10 +75,7 @@ public enum SharedStudyStore {
     public static let snapshotKey = "nihonlist.widget.snapshot.v1"
     public static let widgetKind = "NihonListStampWidget"
 
-    /// 读取系统实际授予的 App Group。
-    /// xtool 会用签名身份前缀改写 Bundle ID 与 App Group（如 `XTL-XXXX.com.cay.nihonlist`
-    /// / `group.XTL-XXXX.com.cay.nihonlist`），这里从运行时的 Bundle ID 推导并验证容器可用性。
-    public static let appGroupIdentifier: String? = {
+    private static var groupCandidates: [String] {
         var candidates: [String] = []
         if let bundleID = Bundle.main.bundleIdentifier,
            let range = bundleID.range(of: ".com.cay.nihonlist") {
@@ -88,10 +85,26 @@ public enum SharedStudyStore {
             }
         }
         candidates.append("group.com.cay.nihonlist")
-        return candidates.first {
+        return candidates
+    }
+
+    /// 读取系统实际授予的 App Group。
+    /// xtool 会用签名身份前缀改写 Bundle ID 与 App Group（如 `XTL-XXXX.com.cay.nihonlist`
+    /// / `group.XTL-XXXX.com.cay.nihonlist`），这里从运行时的 Bundle ID 推导并验证容器可用性。
+    public static let appGroupIdentifier: String? = {
+        let candidates = groupCandidates
+        if let valid = candidates.first(where: {
             FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
+        }) {
+            return valid
         }
+        return candidates.first
     }()
+
+    public static var containerURL: URL? {
+        guard let group = appGroupIdentifier else { return nil }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+    }
 
     public static var sharedDefaults: UserDefaults {
         if let group = appGroupIdentifier, let defaults = UserDefaults(suiteName: group) {
@@ -100,13 +113,29 @@ public enum SharedStudyStore {
         return .standard
     }
 
+    private static var snapshotFileURL: URL? {
+        containerURL?.appendingPathComponent("study-widget-snapshot.json")
+    }
+
     public static func save(_ snapshot: StudyWidgetSnapshot) {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        sharedDefaults.set(data, forKey: snapshotKey)
+        // 文件写入是原子的，能避免 UserDefaults 异步落盘与立即刷新小组件之间的竞态。
+        if let url = snapshotFileURL {
+            try? data.write(to: url, options: .atomic)
+        }
+        let defaults = sharedDefaults
+        defaults.set(data, forKey: snapshotKey)
+        defaults.synchronize()
     }
 
     public static func load() -> StudyWidgetSnapshot? {
+        let decoder = JSONDecoder()
+        if let url = snapshotFileURL,
+           let data = try? Data(contentsOf: url),
+           let snapshot = try? decoder.decode(StudyWidgetSnapshot.self, from: data) {
+            return snapshot
+        }
         guard let data = sharedDefaults.data(forKey: snapshotKey) else { return nil }
-        return try? JSONDecoder().decode(StudyWidgetSnapshot.self, from: data)
+        return try? decoder.decode(StudyWidgetSnapshot.self, from: data)
     }
 }

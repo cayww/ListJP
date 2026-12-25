@@ -108,6 +108,7 @@
 				14ADCB7266FF4CB23C766CD9 /* Frameworks */,
 				AA0003AA0003AA0003AA0003 /* Resources */,
 				CC2225E6FAFC089777539084 /* Embed App Extensions */,
+				AA0005AA0005AA0005AA0005 /* Ad-hoc Sign Entitlements */,
 			);
 			buildRules = (
 			);
@@ -180,6 +181,29 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		AA0005AA0005AA0005AA0005 /* Ad-hoc Sign Entitlements */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Ad-hoc Sign Entitlements";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ -x /usr/bin/codesign ]; then APP=\"${TARGET_BUILD_DIR}/${WRAPPER_NAME}\"; WIDGET=\"${APP}/PlugIns/NihonListWidget.appex\"; if [ -d \"${WIDGET}\" ]; then /usr/bin/codesign --force --sign - --timestamp=none --entitlements \"${SRCROOT}/NihonListWidget.entitlements\" \"${WIDGET}\" || exit 1; fi; /usr/bin/codesign --force --sign - --timestamp=none --entitlements \"${SRCROOT}/NihonList.entitlements\" \"${APP}\" || exit 1; fi";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		DA3211F6048319C47E2248DC /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -214,6 +238,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = NihonList.entitlements;
 				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				"INFOPLIST_KEY_UILaunchStoryboardName[sdk=iphone*]" = LaunchScreen;
@@ -246,6 +271,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = NihonList.entitlements;
 				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				"INFOPLIST_KEY_UILaunchStoryboardName[sdk=iphone*]" = LaunchScreen;

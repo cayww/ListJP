@@ -43,7 +43,11 @@ struct NihonListWidgetProvider: TimelineProvider {
         let snapshot = SharedStudyStore.load()
         var entries = [NihonListWidgetEntry(date: now, snapshot: snapshot)]
         let calendar = Calendar.current
-        if let midnight = calendar.nextDate(
+        if snapshot == nil {
+            // 若首帧早于主 App 写入，短间隔自愈一次，避免空状态挂到跨天。
+            entries.append(NihonListWidgetEntry(date: now.addingTimeInterval(300), snapshot: nil))
+            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(300))))
+        } else if let midnight = calendar.nextDate(
             after: now,
             matching: DateComponents(hour: 0, minute: 0, second: 0),
             matchingPolicy: .nextTime

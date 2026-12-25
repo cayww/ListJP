@@ -23,11 +23,11 @@ struct DesktopWidgetSettingsView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("朱印学习卡")
                             .font(.system(size: 17, weight: .semibold))
-                        Text("把今日计划、连续打卡和近 7 天朱印放到桌面，一眼知道今天还差多少。")
+                        Text("把今日进度和打卡朱印放到桌面。")
                             .font(.system(size: 13))
                             .foregroundColor(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("支持小号、中号与锁屏小组件")
+                        Text("支持小号、中号、锁屏")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(.brandAccent)
                     }
@@ -35,15 +35,14 @@ struct DesktopWidgetSettingsView: View {
                 .padding(.vertical, 6)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    stepRow(1, "长按桌面空白处，点左上角「编辑」")
-                    stepRow(2, "选择「添加小组件」，搜索 NihonList")
-                    stepRow(3, "选小号或中号；锁屏小组件在锁屏编辑中添加")
+                    stepRow(1, "长按桌面空白处 → 添加小组件")
+                    stepRow(2, "搜索 NihonList，选小号或中号")
                 }
                 .padding(.vertical, 4)
             } header: {
                 Text("桌面小组件")
             } footer: {
-                Text("小组件会随今日学习进度自动刷新，点击可直接回到首页或对应学习模块。")
+                Text("随今日进度自动刷新；锁屏小组件在锁屏编辑中添加。")
             }
 
             Section {
@@ -65,14 +64,20 @@ struct DesktopWidgetSettingsView: View {
             } header: {
                 Text("桌面角标")
             } footer: {
-                Text("角标数字为今日剩余学习任务组数，今日计划完成后自动清零。首次开启需要在系统提示中允许通知权限。")
+                Text("显示今日剩余任务数，完成后自动清零。首次开启需允许通知权限。")
             }
         }
         .background(AppBackground())
         .navigationTitle("小组件与角标")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            store.syncAppBadge(requestPermission: false)
+            guard store.settings.widgetBadgeEnabledValue else { return }
+            store.syncAppBadge(requestPermission: true) { granted in
+                if !granted {
+                    store.setWidgetBadgeEnabled(false)
+                    showDenied = true
+                }
+            }
         }
         .alert("无法显示桌面角标", isPresented: $showDenied) {
             Button("好", role: .cancel) {}

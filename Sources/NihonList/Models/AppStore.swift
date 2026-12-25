@@ -22,7 +22,6 @@ final class AppStore: ObservableObject {
     private let database: SQLiteDatabase
     private var saveWork: DispatchWorkItem?
     private var lastWidgetSnapshot: StudyWidgetSnapshot?
-    private var lastBadgeSignature: String?
 
     init() {
         let fm = FileManager.default
@@ -2160,12 +2159,6 @@ final class AppStore: ObservableObject {
         let summary = todayPlanSummary()
         let remaining = summary.hasTasks ? max(0, summary.totalTasks - summary.completedTasks) : 0
         let enabled = settings.widgetBadgeEnabledValue
-        let signature = enabled ? "\(remaining)" : "off"
-        if !requestPermission && signature == lastBadgeSignature {
-            completion?(true)
-            return
-        }
-        lastBadgeSignature = signature
         NotificationService.shared.updateBadge(
             count: remaining,
             enabled: enabled,
@@ -2177,7 +2170,6 @@ final class AppStore: ObservableObject {
 
     func setWidgetBadgeEnabled(_ enabled: Bool, completion: ((Bool) -> Void)? = nil) {
         updateSettings { $0.widgetBadgeEnabled = enabled }
-        lastBadgeSignature = nil
         if enabled {
             syncAppBadge(requestPermission: true, completion: completion)
         } else {
