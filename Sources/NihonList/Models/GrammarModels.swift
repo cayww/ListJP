@@ -57,6 +57,11 @@ struct GrammarPoint: Codable, Identifiable, Hashable {
         }
         return SearchTextNormalizer.normalize(parts.joined(separator: "\n"))
     }
+
+    /// 仅句型与读音，用于精确结果很少时的编辑距离兜底。
+    var fuzzySearchText: String {
+        SearchTextNormalizer.normalize("\(pattern) \(kana)")
+    }
 }
 
 struct GrammarCollection: Codable, Identifiable, Hashable {

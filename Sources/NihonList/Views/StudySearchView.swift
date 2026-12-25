@@ -138,7 +138,8 @@ struct StudySearchView: View {
         if !results.entries.isEmpty { parts.append("错题 / 收藏 \(results.entries.count)") }
         if !results.notes.isEmpty { parts.append("笔记 \(results.notes.count)") }
         if !results.examQuestions.isEmpty { parts.append("试卷题 \(results.examQuestions.count)") }
-        return "找到 " + parts.joined(separator: " · ")
+        let prefix = results.isFuzzy ? "找到相近结果：" : "找到 "
+        return prefix + parts.joined(separator: " · ")
     }
 
     // MARK: - Empty states
@@ -460,6 +461,8 @@ struct StudySearchResults {
     var entries: [StudyEntryHit] = []
     var notes: [StudyNoteHit] = []
     var examQuestions: [StudyExamHit] = []
+    /// 本次结果是否来自编辑距离兜底（仅在没有精确结果时出现）。
+    var isFuzzy = false
 
     var isEmpty: Bool {
         words.isEmpty && grammars.isEmpty && entries.isEmpty && notes.isEmpty && examQuestions.isEmpty
@@ -618,6 +621,49 @@ enum StudySearchEngine {
             if results.examQuestions.count >= maxExamHits { break }
         }
 
+        // 完全没有精确结果时，再对生词本 / 语法本做编辑距离兜底；
+        // 条目、笔记与试卷文本较长，不做模糊匹配，避免噪声。
+        if results.isEmpty {
+            let fuzzy = buildFuzzy(tokens: tokens, store: store)
+            if !fuzzy.isEmpty { results = fuzzy }
+        }
+        return results
+    }
+
+    /// 无精确结果时的相近结果：只匹配单词 + 假名、语法句型 + 读音，按编辑距离排序。
+    private static func buildFuzzy(tokens: [String], store: AppStore) -> StudySearchResults {
+        guard SearchFuzzyMatcher.shouldFallback(exactCount: 0, tokens: tokens) else { return StudySearchResults() }
+        var results = StudySearchResults()
+        let words = store.starredWords().compactMap { word -> (word: VocabWord, distance: Int)? in
+            let w = SearchTextNormalizer.normalize(word.w)
+            let k = SearchTextNormalizer.normalize(word.k)
+            guard let distance = SearchFuzzyMatcher.distance(tokens: tokens, in: w, k) else { return nil }
+            return (word, distance)
+        }
+        .sorted { $0.distance < $1.distance }
+        .prefix(SearchFuzzyMatcher.maxResults)
+        for item in words {
+            results.words.append(StudyWordHit(
+                word: item.word,
+                meaning: store.meaning(for: item.word),
+                snippet: nil
+            ))
+        }
+
+        let grammars = store.starredGrammarPoints().compactMap { point -> (point: GrammarPoint, distance: Int)? in
+            guard let distance = SearchFuzzyMatcher.distance(tokens: tokens, in: point.fuzzySearchText) else { return nil }
+            return (point, distance)
+        }
+        .sorted { $0.distance < $1.distance }
+        .prefix(SearchFuzzyMatcher.maxResults)
+        for item in grammars {
+            results.grammars.append(StudyGrammarHit(
+                point: item.point,
+                meaning: item.point.displayMeaning,
+                snippet: nil
+            ))
+        }
+        if !results.isEmpty { results.isFuzzy = true }
         return results
     }
 
@@ -665,14 +711,14 @@ enum MatchText {
                 .replacingOccurrences(of: "\n", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !compact.isEmpty else { continue }
-            let converted = SearchTextNormalizer.convert(compact)
+            let mapped = SearchTextNormalizer.mapped(compact)
             var first: Range<String.Index>?
             for token in tokens where !token.isEmpty {
                 if let r = compact.range(of: token, options: [.caseInsensitive]) {
                     if first == nil || r.lowerBound < first!.lowerBound { first = r }
                 }
-                if let r = converted.range(of: token, options: [.caseInsensitive]),
-                   let original = originalRange(r, in: converted, original: compact) {
+                if let r = mapped.text.range(of: token, options: [.caseInsensitive]),
+                   let original = mapped.originalRange(for: r, in: compact) {
                     if first == nil || original.lowerBound < first!.lowerBound { first = original }
                 }
             }
@@ -689,13 +735,17 @@ enum MatchText {
 
     /// 把文本里所有命中的关键词标成品牌色加粗。
     static func highlighted(_ text: String, tokens: [String]) -> AttributedString {
-        let converted = SearchTextNormalizer.convert(text)
+        let mapped = SearchTextNormalizer.mapped(text)
         var ranges: [Range<String.Index>] = []
         for token in tokens where !token.isEmpty {
-            var searchStart = converted.startIndex
-            while searchStart < converted.endIndex,
-                  let r = converted.range(of: token, options: [.caseInsensitive], range: searchStart..<converted.endIndex),
-                  let original = originalRange(r, in: converted, original: text) {
+            var searchStart = mapped.text.startIndex
+            while searchStart < mapped.text.endIndex,
+                  let r = mapped.text.range(
+                    of: token,
+                    options: [.caseInsensitive],
+                    range: searchStart..<mapped.text.endIndex
+                  ),
+                  let original = mapped.originalRange(for: r, in: text) {
                 ranges.append(original)
                 searchStart = r.upperBound
             }
@@ -728,13 +778,6 @@ enum MatchText {
         return out
     }
 
-    /// 把归一化文本中的命中范围按 UTF-16 偏移映射回原文（词表映射保证两边长度一致）。
-    private static func originalRange(_ range: Range<String.Index>, in converted: String, original: String) -> Range<String.Index>? {
-        let lower = range.lowerBound.utf16Offset(in: converted)
-        let upper = range.upperBound.utf16Offset(in: converted)
-        guard lower <= upper, upper <= original.utf16.count else { return nil }
-        return String.Index(utf16Offset: lower, in: original)..<String.Index(utf16Offset: upper, in: original)
-    }
 }
 
 // MARK: - 试卷题目速览弹层

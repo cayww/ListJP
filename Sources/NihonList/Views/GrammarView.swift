@@ -56,11 +56,20 @@ struct GrammarLibraryView: View {
         return out
     }()
 
-    /// 预计算的小写检索串：搜索时不再反复拼接语法条目的全部字段。
+    /// 预计算的检索串：搜索时不再反复拼接语法条目的全部字段。
     private static let searchTextCache: [String: String] = {
         var map: [String: String] = [:]
         for point in allLibraryPoints {
             map[point.id] = point.searchText
+        }
+        return map
+    }()
+
+    /// 预计算的句型 + 读音检索串，用于精确结果很少时的编辑距离兜底。
+    private static let fuzzyTextCache: [String: String] = {
+        var map: [String: String] = [:]
+        for point in allLibraryPoints {
+            map[point.id] = point.fuzzySearchText
         }
         return map
     }()
@@ -109,13 +118,30 @@ struct GrammarLibraryView: View {
                 isEmptyQuery: true
             )
         }
-        let matched: [GrammarPoint]
+        var matched: [GrammarPoint]
+        var fuzzyCount = 0
         if tokens.isEmpty {
             matched = scopePoints
         } else {
-            matched = scopePoints.filter { point in
+            let exact = scopePoints.filter { point in
                 let text = Self.searchTextCache[point.id] ?? point.searchText
                 return tokens.allSatisfy { text.contains($0) }
+            }
+            matched = exact
+            if SearchFuzzyMatcher.shouldFallback(exactCount: exact.count, tokens: tokens) {
+                let exactIDs = Set(exact.map { $0.id })
+                let fuzzy = scopePoints.compactMap { point -> (point: GrammarPoint, distance: Int)? in
+                    guard !exactIDs.contains(point.id),
+                          let distance = SearchFuzzyMatcher.distance(
+                            tokens: tokens,
+                            in: Self.fuzzyTextCache[point.id] ?? point.fuzzySearchText
+                          ) else { return nil }
+                    return (point, distance)
+                }
+                .sorted { $0.distance < $1.distance }
+                .prefix(SearchFuzzyMatcher.maxResults)
+                fuzzyCount = fuzzy.count
+                matched.append(contentsOf: fuzzy.map { $0.point })
             }
         }
         let total = matched.count
@@ -128,13 +154,14 @@ struct GrammarLibraryView: View {
             guard let items = buckets[level], !items.isEmpty else { return nil }
             return (level, items)
         }
-        let countText: String
+        var countText: String
         if tokens.isEmpty {
             countText = masteredOnly ? "已掌握 \(total) 条" : "共 \(scopePoints.count) 条"
         } else {
             countText = total > shown.count
                 ? "找到 \(total) 条 · 显示前 \(Self.maxVisible) 条"
                 : "找到 \(total) 条"
+            if fuzzyCount > 0 { countText += "（含相近结果）" }
         }
         return Snapshot(
             countText: countText,

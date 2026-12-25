@@ -56,10 +56,11 @@ struct WordbookView: View {
     private var tokens: [String] { SearchIndex.tokens(from: settledQuery) }
 
     /// 在当前排序结果里按单词、假名、释义与例句过滤；搜索词为空时返回完整列表。
-    private var filteredWords: [VocabWord] {
+    /// 没有精确结果时，再按单词 / 假名做整词编辑距离兜底。
+    private var filterResult: (items: [VocabWord], isFuzzy: Bool) {
         let base = words
-        guard !tokens.isEmpty else { return base }
-        return base.filter { word in
+        guard !tokens.isEmpty else { return (base, false) }
+        let exact = base.filter { word in
             var fields: [String] = [word.w, word.k, store.meaning(for: word)]
             if let a = word.a, !a.isEmpty { fields.append(a) }
             for sentence in word.s ?? [] {
@@ -69,10 +70,29 @@ struct WordbookView: View {
             let text = SearchTextNormalizer.normalize(fields.joined(separator: " "))
             return tokens.allSatisfy { text.contains($0) }
         }
+        guard exact.isEmpty, SearchFuzzyMatcher.shouldFallback(exactCount: 0, tokens: tokens) else {
+            return (exact, false)
+        }
+        let fuzzy = base.compactMap { word -> (word: VocabWord, distance: Int)? in
+            let w = SearchTextNormalizer.normalize(word.w)
+            let k = SearchTextNormalizer.normalize(word.k)
+            guard let distance = SearchFuzzyMatcher.distance(tokens: tokens, in: w, k) else { return nil }
+            return (word, distance)
+        }
+        .sorted { $0.distance < $1.distance }
+        .prefix(SearchFuzzyMatcher.maxResults)
+        .map { $0.word }
+        return (Array(fuzzy), !fuzzy.isEmpty)
     }
 
+    private var filteredWords: [VocabWord] { filterResult.items }
+
     private var searchSummary: String {
-        tokens.isEmpty ? "共 \(words.count) 个生词" : "找到 \(filteredWords.count) 个生词"
+        if tokens.isEmpty { return "共 \(words.count) 个生词" }
+        let result = filterResult
+        return result.isFuzzy
+            ? "找到 \(result.items.count) 个相近生词"
+            : "找到 \(result.items.count) 个生词"
     }
 
     var body: some View {

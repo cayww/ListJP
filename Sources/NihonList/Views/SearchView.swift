@@ -35,14 +35,28 @@ struct SearchView: View {
     /// 单次最多渲染的条数：关键词过于宽泛时也保持列表轻量，不卡顿。
     private static let maxVisible = 120
 
-    /// 预计算的小写检索串：五万词级别的全词库搜索在每次按键时不再重复拼字符串。
+    /// 预计算的归一化检索串：五万词级别的全词库搜索在每次按键时不再重复拼字符串。
     private struct SearchRow {
         let word: VocabWord
+        /// 单词 + 假名 + 释义，用于精确匹配。
         let text: String
+        /// 仅单词与假名，用于精确结果很少时的整词编辑距离兜底，避免长释义产生噪声。
+        let fuzzyWord: String
+        let fuzzyKana: String
     }
 
     private static func makeRows(_ words: [VocabWord]) -> [SearchRow] {
-        words.map { SearchRow(word: $0, text: SearchTextNormalizer.normalize("\($0.w) \($0.k) \($0.m)")) }
+        words.map { word in
+            let w = SearchTextNormalizer.normalize(word.w)
+            let k = SearchTextNormalizer.normalize(word.k)
+            let m = SearchTextNormalizer.normalize(word.m)
+            return SearchRow(
+                word: word,
+                text: "\(w) \(k) \(m)",
+                fuzzyWord: w,
+                fuzzyKana: k
+            )
+        }
     }
 
     private static let standardRows: [SearchRow] = makeRows(VocabStore.shared.allWords(in: .standard))
@@ -91,8 +105,28 @@ struct SearchView: View {
         let rows = scopeRows
         let tokens = SearchIndex.tokens(from: query)
         guard !tokens.isEmpty else { return Self.emptySnapshot }
-        let matched = rows.filter { row in
+        let exact = rows.filter { row in
             tokens.allSatisfy { row.text.contains($0) }
+        }
+        var matched = exact
+        var fuzzyCount = 0
+        if SearchFuzzyMatcher.shouldFallback(exactCount: exact.count, tokens: tokens) {
+            let exactIDs = Set(exact.map { $0.word.id })
+            let fuzzy = rows.compactMap { row -> (row: SearchRow, distance: Int)? in
+                guard !exactIDs.contains(row.word.id),
+                      let distance = SearchFuzzyMatcher.distance(
+                        tokens: tokens,
+                        in: row.fuzzyWord,
+                        row.fuzzyKana
+                      ) else {
+                    return nil
+                }
+                return (row, distance)
+            }
+            .sorted { $0.distance < $1.distance }
+            .prefix(SearchFuzzyMatcher.maxResults)
+            fuzzyCount = fuzzy.count
+            matched.append(contentsOf: fuzzy.map { $0.row })
         }
         let total = matched.count
         let shown = matched.prefix(Self.maxVisible)
@@ -104,9 +138,10 @@ struct SearchView: View {
             guard let items = buckets[level.rawValue], !items.isEmpty else { return nil }
             return (level, items)
         }
-        let countText = total > shown.count
+        var countText = total > shown.count
             ? "找到 \(total) 词 · 显示前 \(Self.maxVisible) 条"
             : "找到 \(total) 词"
+        if fuzzyCount > 0 { countText += "（含相近结果）" }
         return Snapshot(
             countText: countText,
             groups: groups,

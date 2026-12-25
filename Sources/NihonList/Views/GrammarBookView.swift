@@ -15,17 +15,34 @@ struct GrammarBookView: View {
     private var tokens: [String] { SearchIndex.tokens(from: settledQuery) }
 
     /// 在语法本里按句型、读音、释义与说明过滤；搜索词为空时返回完整列表。
-    private var filteredPoints: [GrammarPoint] {
+    /// 没有精确结果时，再按句型与读音做编辑距离兜底。
+    private var filterResult: (items: [GrammarPoint], isFuzzy: Bool) {
         let base = points
-        guard !tokens.isEmpty else { return base }
-        return base.filter { point in
-            let text = point.searchText
-            return tokens.allSatisfy { text.contains($0) }
+        guard !tokens.isEmpty else { return (base, false) }
+        let exact = base.filter { point in
+            tokens.allSatisfy { point.searchText.contains($0) }
         }
+        guard exact.isEmpty, SearchFuzzyMatcher.shouldFallback(exactCount: 0, tokens: tokens) else {
+            return (exact, false)
+        }
+        let fuzzy = base.compactMap { point -> (point: GrammarPoint, distance: Int)? in
+            guard let distance = SearchFuzzyMatcher.distance(tokens: tokens, in: point.fuzzySearchText) else { return nil }
+            return (point, distance)
+        }
+        .sorted { $0.distance < $1.distance }
+        .prefix(SearchFuzzyMatcher.maxResults)
+        .map { $0.point }
+        return (Array(fuzzy), !fuzzy.isEmpty)
     }
 
+    private var filteredPoints: [GrammarPoint] { filterResult.items }
+
     private var searchSummary: String {
-        tokens.isEmpty ? "共 \(points.count) 条语法" : "找到 \(filteredPoints.count) 条语法"
+        if tokens.isEmpty { return "共 \(points.count) 条语法" }
+        let result = filterResult
+        return result.isFuzzy
+            ? "找到 \(result.items.count) 条相近语法"
+            : "找到 \(result.items.count) 条语法"
     }
 
     var body: some View {
