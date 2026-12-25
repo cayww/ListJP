@@ -102,8 +102,7 @@ struct StorageSettingsView: View {
             }
             Button("取消", role: .cancel) { confirmDownloadLibrary = nil }
         } message: { library in
-            let count = VocabStore.shared.wordIDs(for: library).count
-            Text("共 \(count) 个\(library.title)发音，整包\(approxSizeText(wordAudioPackageBytes(for: library)))，建议使用 Wi-Fi。")
+            Text("共 \(VocabStore.shared.wordIDs(for: library).count) 个\(library.title)发音，建议使用 Wi-Fi。")
         }
         .confirmationDialog(
             pendingClear?.title ?? "",
@@ -142,8 +141,6 @@ struct StorageSettingsView: View {
             wordAudioRow(for: .extended)
         } header: {
             Text("词库发音")
-        } footer: {
-            Text("按词库整库下载，与 N5–N1 级别无关；标准词库与扩展词库各一套发音，建议连接 Wi-Fi。")
         }
 
         Section {
@@ -155,7 +152,7 @@ struct StorageSettingsView: View {
             paperRow
             audioRow
         } header: {
-            Text("真题资源（按级别）")
+            Text("真题资源")
         } footer: {
             Text("不预下载也可以正常学习：点读发音、例句，或打开试卷 / 播放听力时，会自行按需下载并缓存。")
         }
