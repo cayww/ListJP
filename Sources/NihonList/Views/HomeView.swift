@@ -183,11 +183,7 @@ struct HomeView: View {
         }
     }
 
-    private var dayTitle: String {
-        if store.plan != nil { return "第 \(store.viewDay) 天" }
-        if store.grammarPlan != nil { return "第 \(store.grammarViewDay) 天" }
-        return "学习"
-    }
+    private var dayTitle: String { "今日学习" }
 
     private var planLinkText: String? {
         guard let p = store.plan else { return nil }
