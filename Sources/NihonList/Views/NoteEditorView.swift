@@ -24,6 +24,11 @@ struct NoteEditorView: View {
     @State private var contextExpanded = true
     @State private var showContextMaterial = false
     @State private var showContextAnalysis = false
+    /// 题目上下文内容的实际高度：用来把展开区限制在可用高度内并改为内部滚动，顶部「收起」始终固定可见。
+    @State private var contextContentHeight: CGFloat = 0
+    @State private var showAudioScript = false
+    @State private var clipPlayer = ExamAudioPlayer()
+    @ObservedObject private var clipCache = ExamClipCache.shared
 
     init(
         noteKey: String,
@@ -83,37 +88,20 @@ struct NoteEditorView: View {
                 NavigationStack { content }
             }
         }
-        .onDisappear { save() }
+        .onDisappear {
+            save()
+            clipPlayer.stop()
+        }
         .presentationDragIndicator(.visible)
     }
 
     private var content: some View {
-        VStack(spacing: 0) {
-            if let ctx = questionContext {
-                questionContextCard(ctx)
-            }
-            if mode == .ink {
-                inkCanvas
-            } else if !showPreview {
-                TextEditor(text: $text)
-                    .font(.system(size: 16))
-                    .padding(.horizontal, 12)
-                    .scrollContentBackground(.hidden)
-                    .scrollDismissesKeyboard(.interactively)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("（暂无笔记）")
-                                .font(.system(size: 15))
-                                .foregroundColor(.secondary)
-                        } else {
-                            MarkdownContentView(source: text)
-                        }
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                if let ctx = questionContext {
+                    questionContextCard(ctx, maxContentHeight: contextMaxHeight(for: geo.size.height))
                 }
+                editorArea
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -177,6 +165,38 @@ struct NoteEditorView: View {
         }
     }
 
+    /// 题目上下文最多占可用高度的 42%（下限 180、上限 420），长听力原文 / 材料只在卡片内部滚动。
+    private func contextMaxHeight(for availableHeight: CGFloat) -> CGFloat {
+        min(max(availableHeight * 0.42, 180), 420)
+    }
+
+    @ViewBuilder
+    private var editorArea: some View {
+        if mode == .ink {
+            inkCanvas
+        } else if !showPreview {
+            TextEditor(text: $text)
+                .font(.system(size: 16))
+                .padding(.horizontal, 12)
+                .scrollContentBackground(.hidden)
+                .scrollDismissesKeyboard(.interactively)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("（暂无笔记）")
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
+                    } else {
+                        MarkdownContentView(source: text)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
     private var editorHeader: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 12) {
@@ -213,7 +233,23 @@ struct NoteEditorView: View {
 
     // MARK: - 题目上下文（像错题详情一样带题干、材料、选项与解析）
 
-    private func questionContextCard(_ ctx: ExamNoteContext) -> some View {
+    private var audioExam: ExamIndexEntry? {
+        guard let parsed = ExamNoteResolver.parseKey(noteKey) else { return nil }
+        return ExamStore.shared.allExams.first {
+            ($0.examID ?? "") == parsed.examID || $0.key == parsed.examID
+        }
+    }
+
+    private func audioContext(for ctx: ExamNoteContext) -> (exam: ExamIndexEntry, materialID: String, subtitleHTML: String)? {
+        guard ctx.isListening,
+              let materialID = ctx.audioMaterialID, !materialID.isEmpty,
+              let exam = audioExam else { return nil }
+        return (exam, materialID, ctx.audioSubtitleHTML ?? "")
+    }
+
+    /// 「题目」卡片：标题栏固定在上方，「收起 / 展开」始终可点；
+    /// 展开后的长内容（听力原文、译文、选项、解析）限制高度并在卡片内滚动，不再把按钮顶出屏幕。
+    private func questionContextCard(_ ctx: ExamNoteContext, maxContentHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -240,30 +276,56 @@ struct NoteEditorView: View {
             .buttonStyle(.plain)
 
             if contextExpanded {
-                contextStem(ctx)
-                if let material = ctx.material, !material.isEmpty {
-                    contextMaterial(ctx, material: material)
-                } else if let tr = ctx.materialTranslation, !tr.isEmpty {
-                    contextMaterial(ctx, material: nil)
-                }
-                if !ctx.options.isEmpty {
-                    contextOptions(ctx)
-                }
-                if let analysis = ctx.analysis, !analysis.isEmpty {
-                    DisclosureGroup(isExpanded: $showContextAnalysis) {
-                        Text(analysis)
-                            .font(.system(size: 14))
-                            .lineSpacing(4)
-                            .foregroundColor(.secondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 8)
-                    } label: {
-                        Text("解析")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(.primary)
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let audio = audioContext(for: ctx) {
+                            ExamClipPlayerView(
+                                exam: audio.exam,
+                                materialID: audio.materialID,
+                                subtitleHTML: audio.subtitleHTML,
+                                clipCache: clipCache,
+                                player: clipPlayer,
+                                onWillPlay: {},
+                                showScript: $showAudioScript
+                            )
+                            .padding(.horizontal, -10)
+                        }
+                        contextStem(ctx)
+                        if let material = ctx.material, !material.isEmpty {
+                            contextMaterial(ctx, material: material)
+                        } else if let tr = ctx.materialTranslation, !tr.isEmpty {
+                            contextMaterial(ctx, material: nil)
+                        }
+                        if !ctx.options.isEmpty {
+                            contextOptions(ctx)
+                        }
+                        if let analysis = ctx.analysis, !analysis.isEmpty {
+                            DisclosureGroup(isExpanded: $showContextAnalysis) {
+                                Text(analysis)
+                                    .font(.system(size: 14))
+                                    .lineSpacing(4)
+                                    .foregroundColor(.secondary)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.top, 8)
+                            } label: {
+                                Text("解析")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundColor(.primary)
+                            }
+                            .tint(.secondary)
+                        }
                     }
-                    .tint(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: ContextContentHeightKey.self, value: proxy.size.height)
+                        }
+                    )
+                }
+                .frame(height: min(max(contextContentHeight, 1), maxContentHeight))
+                .onPreferenceChange(ContextContentHeightKey.self) { newHeight in
+                    contextContentHeight = newHeight
                 }
             }
         }
@@ -386,6 +448,14 @@ struct NoteEditorView: View {
         store.setNote("", inkData: nil, for: noteKey)
         text = ""
         dismiss()
+    }
+}
+
+/// 记录「题目」上下文展开内容的实际高度，用于把外层滚动区限制在可用高度内。
+private struct ContextContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
