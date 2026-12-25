@@ -102,7 +102,8 @@ struct StorageSettingsView: View {
             }
             Button("取消", role: .cancel) { confirmDownloadLibrary = nil }
         } message: { library in
-            Text("共 \(VocabStore.shared.wordIDs(for: library).count) 个\(library.title)发音，建议使用 Wi-Fi。")
+            let count = VocabStore.shared.wordIDs(for: library).count
+            Text("共 \(count) 个\(library.title)发音，整包\(approxSizeText(wordAudioPackageBytes(for: library)))，建议使用 Wi-Fi。")
         }
         .confirmationDialog(
             pendingClear?.title ?? "",
@@ -137,17 +138,24 @@ struct StorageSettingsView: View {
     @ViewBuilder
     private var preloadSection: some View {
         Section {
+            wordAudioRow(for: .standard)
+            wordAudioRow(for: .extended)
+        } header: {
+            Text("词库发音")
+        } footer: {
+            Text("按词库整库下载，与 N5–N1 级别无关；标准词库与扩展词库各一套发音，建议连接 Wi-Fi。")
+        }
+
+        Section {
             Picker("级别", selection: $selectedLevel) {
                 ForEach(levels, id: \.self) { Text($0).tag($0) }
             }
             .pickerStyle(.segmented)
 
-            wordAudioRow(for: .standard)
-            wordAudioRow(for: .extended)
             paperRow
             audioRow
         } header: {
-            Text("预下载")
+            Text("真题资源（按级别）")
         } footer: {
             Text("不预下载也可以正常学习：点读发音、例句，或打开试卷 / 播放听力时，会自行按需下载并缓存。")
         }
@@ -216,12 +224,14 @@ struct StorageSettingsView: View {
         let total = VocabStore.shared.wordIDs(for: library).count
         let cached = audioCache.cachedCount(for: library)
         let active = isDownloading(library)
+        let packageSize = approxSizeText(wordAudioPackageBytes(for: library))
         return StorageRow(
             icon: "speaker.wave.2.fill",
             title: library == .standard ? "标准词发音" : "扩展词发音",
             detail: active
                 ? "正在下载 \(min(audioCache.downloadAllCompleted + 1, audioCache.downloadAllTotal)) / \(audioCache.downloadAllTotal) 个"
                 : "\(library == .standard ? "NHK 真人" : "TTS 合成") · 已下载 \(cached) / \(total) 个",
+            value: active ? nil : packageSize,
             trailing: {
                 if active {
                     HStack(spacing: 12) {
@@ -259,6 +269,7 @@ struct StorageSettingsView: View {
             detail: active
                 ? "正在下载 \(min(paperCache.batchDone + 1, paperCache.batchTotal)) / \(paperCache.batchTotal) 套"
                 : "\(selectedLevel) · 已缓存 \(cached) / \(exams.count) 套",
+            value: active ? nil : approxSizeText(selectedPaperPackageBytes),
             trailing: {
                 if active {
                     HStack(spacing: 12) {
@@ -291,6 +302,7 @@ struct StorageSettingsView: View {
             detail: active
                 ? "正在下载 \(min(examAudioCache.batchDone + 1, examAudioCache.batchTotal)) / \(examAudioCache.batchTotal) 套"
                 : "\(selectedLevel) · 已下载 \(downloaded) / \(items.count) 套",
+            value: active ? nil : approxSizeText(selectedAudioPackageBytes),
             trailing: {
                 if active {
                     HStack(spacing: 12) {
@@ -307,6 +319,39 @@ struct StorageSettingsView: View {
                 }
             }
         )
+    }
+
+    // MARK: - 资源包大小估算
+
+    /// 词库发音整包大小：按 R2 上实际文件抽样均值估算（NHK 约 10 KB/词，TTS 约 19 KB/词）。
+    private func wordAudioPackageBytes(for library: VocabLibrary) -> Int64 {
+        let count = Int64(VocabStore.shared.wordIDs(for: library).count)
+        let perFile: Int64 = library == .standard ? 10_000 : 18_800
+        return count * perFile
+    }
+
+    /// 试卷整包大小：按单套 json.gz 约 280 KB 估算。
+    private var selectedPaperPackageBytes: Int64 {
+        Int64(selectedExams.count) * 280_000
+    }
+
+    /// 整套听力整包大小：直接累加索引里每套音频的实际字节数。
+    private var selectedAudioPackageBytes: Int64 {
+        let total = audioItems.reduce(Int64(0)) { $0 + $1.bytes }
+        return total > 0 ? total : Int64(audioItems.count) * 20_000_000
+    }
+
+    /// 近似体积文案：大文件取整，避免“约 908.5 MB”这种过度精确。
+    private func approxSizeText(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "大小未知" }
+        let mb = Double(bytes) / 1_048_576
+        if mb >= 1024 {
+            return String(format: "约 %.1f GB", mb / 1024)
+        }
+        if mb >= 1 {
+            return String(format: "约 %.0f MB", mb)
+        }
+        return String(format: "约 %.0f KB", Double(bytes) / 1024)
     }
 
     // MARK: - 辅助
