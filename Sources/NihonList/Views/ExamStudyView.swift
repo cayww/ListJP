@@ -7,9 +7,6 @@ struct ExamStudyView: View {
     @ObservedObject private var audioCache = ExamAudioCache.shared
     @EnvironmentObject private var examPresenter: ExamDetailPresenter
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var showWrongBook = false
-    @State private var showFavoriteBook = false
-    @State private var showRecords = false
     @State private var showSearch = false
 
     private let levels = ["N5", "N4", "N3", "N2", "N1"]
@@ -29,9 +26,6 @@ struct ExamStudyView: View {
             }
         }
         .background(AppBackground())
-        .sheet(isPresented: $showWrongBook) { WrongBookView(kind: .wrong) }
-        .sheet(isPresented: $showFavoriteBook) { WrongBookView(kind: .favorite) }
-        .sheet(isPresented: $showRecords) { ExamRecordsView() }
         .sheet(isPresented: $showSearch) { ExamPaperSearchView() }
     }
 
@@ -64,9 +58,6 @@ struct ExamStudyView: View {
                             .foregroundColor(.secondary)
                             .textCase(nil)
                         Spacer(minLength: 8)
-                        headerAction("成绩", icon: "chart.bar") { showRecords = true }
-                        headerAction("错题本", icon: "bookmark") { showWrongBook = true }
-                        headerAction("收藏本", icon: "star") { showFavoriteBook = true }
                     }
                 }
             }
@@ -99,9 +90,6 @@ struct ExamStudyView: View {
                             .foregroundColor(.secondary)
                     }
                     Spacer(minLength: 0)
-                    headerAction("成绩", icon: "chart.bar") { showRecords = true }
-                    headerAction("错题本", icon: "bookmark") { showWrongBook = true }
-                    headerAction("收藏本", icon: "star") { showFavoriteBook = true }
                 }
                 levelRow
             }
@@ -191,19 +179,6 @@ struct ExamStudyView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 32)
         .listRowSeparator(.hidden)
-    }
-
-    private func headerAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 13))
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-            }
-            .foregroundColor(.brandAccent)
-        }
-        .buttonStyle(.plain)
     }
 
     private func open(_ exam: ExamIndexEntry) {
