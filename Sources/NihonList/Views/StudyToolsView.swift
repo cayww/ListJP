@@ -35,13 +35,13 @@ struct StudyToolsView: View {
 
                 Section("学习本") {
                     toolRow(
-                        icon: "star.fill",
+                        icon: "character.book.closed.fill",
                         color: .orange,
                         title: "生词本",
                         detail: "\(store.starredWords().count) 个生词"
                     ) { tool = .wordbook }
                     toolRow(
-                        icon: "star.fill",
+                        icon: "text.book.closed.fill",
                         color: .green,
                         title: "语法本",
                         detail: "\(store.starredGrammarCount()) 条语法"

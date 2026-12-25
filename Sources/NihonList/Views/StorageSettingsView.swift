@@ -21,7 +21,9 @@ struct StorageSettingsView: View {
         case audio(VocabLibrary)
         case exampleAudio
         case paper
+        case paperLevel(level: String, examIDs: [String])
         case examAudio
+        case examAudioLevel(level: String, examIDs: [String])
         case clip
 
         var id: String {
@@ -29,7 +31,9 @@ struct StorageSettingsView: View {
             case .audio(let library): return "audio-\(library.rawValue)"
             case .exampleAudio: return "exampleAudio"
             case .paper: return "paper"
+            case .paperLevel(let level, _): return "paper-\(level)"
             case .examAudio: return "examAudio"
+            case .examAudioLevel(let level, _): return "examAudio-\(level)"
             case .clip: return "clip"
             }
         }
@@ -39,13 +43,22 @@ struct StorageSettingsView: View {
             case .audio(let library): return "删除\(library == .standard ? "标准词" : "扩展词")发音缓存？"
             case .exampleAudio: return "删除例句发音缓存？"
             case .paper: return "删除试卷缓存？"
+            case .paperLevel(let level, _): return "删除 \(level) 试卷缓存？"
             case .examAudio: return "删除整套听力缓存？"
+            case .examAudioLevel(let level, _): return "删除 \(level) 整套听力缓存？"
             case .clip: return "删除逐题听力片段缓存？"
             }
         }
 
         var message: String {
-            "删除后不影响学习计划与记录；再次用到时会自动按需重新下载。"
+            switch self {
+            case .paperLevel(let level, let examIDs):
+                return "将删除已下载的 \(examIDs.count) 套 \(level) 真题试卷，不影响其他级别与学习记录；再次用到时可重新下载。"
+            case .examAudioLevel(let level, let examIDs):
+                return "将删除已下载的 \(examIDs.count) 套 \(level) 整套听力，不影响其他级别与学习记录；再次用到时可重新下载。"
+            default:
+                return "删除后不影响学习计划与记录；再次用到时会自动按需重新下载。"
+            }
         }
     }
 
@@ -203,8 +216,12 @@ struct StorageSettingsView: View {
             exampleAudioCache.clearCache()
         case .paper:
             paperCache.clearAll()
+        case .paperLevel(_, let examIDs):
+            paperCache.remove(examIDs: examIDs)
         case .examAudio:
             examAudioCache.clearAll()
+        case .examAudioLevel(_, let examIDs):
+            examAudioCache.remove(examIDs: examIDs)
         case .clip:
             clipCache.clearAll()
         }
@@ -275,11 +292,16 @@ struct StorageSettingsView: View {
                             .tint(.brandAccent)
                         actionButton("取消") { paperCache.cancelBatch() }
                     }
+                } else if !exams.isEmpty && cached == exams.count {
+                    actionButton("删除", isDestructive: true) {
+                        let ids = exams.compactMap { $0.examID }.filter { !$0.isEmpty }
+                        pendingClear = .paperLevel(level: selectedLevel, examIDs: ids)
+                    }
                 } else {
-                    actionButton(!exams.isEmpty && cached == exams.count ? "已下载" : "下载") {
+                    actionButton("下载") {
                         paperCache.startBatch(id: paperBatchID, exams: exams)
                     }
-                    .disabled(exams.isEmpty || cached == exams.count)
+                    .disabled(exams.isEmpty)
                 }
             }
         )
@@ -298,7 +320,7 @@ struct StorageSettingsView: View {
             title: "整套听力",
             detail: active
                 ? "正在下载 \(min(examAudioCache.batchDone + 1, examAudioCache.batchTotal)) / \(examAudioCache.batchTotal) 套"
-                : "\(selectedLevel) · 已下载 \(downloaded) / \(items.count) 套",
+                : "\(selectedLevel) · 已缓存 \(downloaded) / \(items.count) 套",
             value: active ? nil : approxSizeText(selectedAudioPackageBytes),
             trailing: {
                 if active {
@@ -308,11 +330,15 @@ struct StorageSettingsView: View {
                             .tint(.brandAccent)
                         actionButton("取消") { examAudioCache.cancelBatch() }
                     }
+                } else if !items.isEmpty && downloaded == items.count {
+                    actionButton("删除", isDestructive: true) {
+                        pendingClear = .examAudioLevel(level: selectedLevel, examIDs: items.map { $0.examID })
+                    }
                 } else {
-                    actionButton(!items.isEmpty && downloaded == items.count ? "已下载" : "下载") {
+                    actionButton("下载") {
                         examAudioCache.startBatch(id: audioBatchID, items)
                     }
-                    .disabled(items.isEmpty || downloaded == items.count)
+                    .disabled(items.isEmpty)
                 }
             }
         )
@@ -353,10 +379,10 @@ struct StorageSettingsView: View {
 
     // MARK: - 辅助
 
-    private func actionButton(_ title: String, action: @escaping () -> Void) -> some View {
+    private func actionButton(_ title: String, isDestructive: Bool = false, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .font(.system(size: 15, weight: .medium))
-            .foregroundColor(.brandAccent)
+            .foregroundColor(isDestructive ? .red : .brandAccent)
             .buttonStyle(.plain)
     }
 

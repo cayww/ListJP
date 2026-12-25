@@ -125,6 +125,8 @@ struct GrammarTask: Identifiable, Hashable {
 struct GrammarState: Codable, Hashable {
     var mastered: Bool = false
     var starred: Bool = false
+    /// 加入语法本的时间，用于「从新到旧 / 从旧到新」排序；旧数据为空。
+    var starredAt: Date? = nil
     /// 「不熟次数」，可选以兼容旧 state.json。
     var hardness: Int? = nil
 }

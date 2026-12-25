@@ -473,98 +473,148 @@ private enum NoteEditMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// 笔记列表：汇总所有单词 / 语法 / 题目笔记，支持搜索并跳转编辑。
+/// 笔记本的入口范围：首页看全部，单词页 / 语法页 / 真题页只看各自内容。
+enum NotesScope {
+    case all
+    case word
+    case grammar
+    case exam
+
+    var navigationTitle: String {
+        switch self {
+        case .all: return "笔记本"
+        case .word: return "单词笔记本"
+        case .grammar: return "语法笔记本"
+        case .exam: return "真题笔记本"
+        }
+    }
+
+    var fixedSource: NotesSourceFilter? {
+        switch self {
+        case .all: return nil
+        case .word: return .word
+        case .grammar: return .grammar
+        case .exam: return .exam
+        }
+    }
+
+    var emptyTitle: String {
+        switch self {
+        case .all: return "还没有笔记"
+        case .word: return "还没有单词笔记"
+        case .grammar: return "还没有语法笔记"
+        case .exam: return "还没有真题笔记"
+        }
+    }
+
+    var emptyHint: String {
+        switch self {
+        case .all: return "在单词、语法或题目上点「笔记」即可记录，支持文字与手写。"
+        case .word: return "在单词详情里点「笔记」即可记录，支持文字与手写。"
+        case .grammar: return "在语法详情里点「笔记」即可记录，支持文字与手写。"
+        case .exam: return "在真题题目上点「笔记」即可记录，支持文字与手写。"
+        }
+    }
+}
+
+enum NotesSourceFilter: String, CaseIterable, Identifiable {
+    case all
+    case word
+    case grammar
+    case exam
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .word: return "单词"
+        case .grammar: return "语法"
+        case .exam: return "真题"
+        }
+    }
+}
+
+/// 笔记列表：支持按来源筛选、搜索、左滑删除并跳转编辑。
+/// 列表行模型与搜索文本只在笔记数据变化时重算；切换搜索 / 筛选只做轻量过滤。
 struct NotesListView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+
+    let scope: NotesScope
     @State private var query = ""
     @State private var settledQuery = ""
+    @State private var sourceFilter: NotesSourceFilter = .all
+
+    @State private var cachedNotes: [NoteListItem] = []
+    @State private var items: [NoteListItem] = []
+    @State private var scopedCount = 0
+
+    fileprivate struct NoteListItem: Identifiable {
+        let key: String
+        let note: UserNote
+        let kind: String
+        let title: String
+        let subtitle: String
+        let source: NotesSourceFilter
+        let searchText: String
+        var id: String { key }
+    }
+
+    init(scope: NotesScope = .all) {
+        self.scope = scope
+    }
 
     var body: some View {
-        let allEntries = store.allNotes()
-        let toks = SearchIndex.tokens(from: settledQuery)
-        let filtered: [(key: String, note: UserNote)] = toks.isEmpty ? allEntries : allEntries.filter { entry in
-            let info = title(for: entry.key)
-            let inkTag = entry.note.hasInk ? "手写" : ""
-            let text = SearchTextNormalizer.normalize("\(entry.note.content) \(inkTag) \(entry.key) \(info.title) \(info.subtitle) \(info.kind)")
-            return toks.allSatisfy { text.contains($0) }
-        }
-
         NavigationStack {
-            List {
-                if filtered.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "note.text")
-                            .font(.system(size: 30))
-                            .foregroundColor(.secondary)
-                        Text(allEntries.isEmpty ? "还没有笔记" : "没有匹配的笔记")
-                            .font(.system(size: 15))
-                            .foregroundColor(.secondary)
-                        Text("在单词、语法或题目上点「笔记」即可记录，支持文字与手写。")
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 28)
-                    .listRowSeparator(.hidden)
-                } else {
-                    ForEach(filtered, id: \.key) { entry in
-                        let info = title(for: entry.key)
-                        NavigationLink {
-                            NoteEditorView(
-                                noteKey: entry.key,
-                                title: info.title,
-                                subtitle: info.subtitle,
-                                initialText: entry.note.content,
-                                initialInkData: entry.note.inkData ?? Data(),
-                                embeddedInNavigation: true
-                            )
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 6) {
-                                    Text(info.kind)
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(.brandAccent)
-                                    Text(info.title)
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundColor(.primary)
-                                        .lineLimit(1)
-                                    if entry.note.hasInk {
-                                        Image(systemName: "pencil.tip")
-                                            .font(.system(size: 12))
-                                            .foregroundColor(.secondary)
-                                            .accessibilityLabel("含手写")
-                                    }
-                                    Spacer(minLength: 8)
-                                }
-                                if info.kind == "真题", !info.subtitle.isEmpty {
-                                    Text(info.subtitle)
-                                        .font(.system(size: 12))
-                                        .foregroundColor(.secondary)
-                                        .lineLimit(2)
-                                }
-                                if entry.note.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    Text("手写笔记")
-                                        .font(.system(size: 13))
-                                        .foregroundColor(.secondary)
-                                } else {
-                                    Text(entry.note.content)
-                                        .font(.system(size: 13))
-                                        .foregroundColor(.secondary)
-                                        .lineLimit(2)
+            VStack(spacing: 0) {
+                if scope == .all {
+                    sourcePicker
+                }
+                List {
+                    if scopedCount == 0 {
+                        emptyRow
+                    } else if items.isEmpty {
+                        noMatchRow
+                    } else {
+                        ForEach(items) { item in
+                            NavigationLink {
+                                NoteEditorView(
+                                    noteKey: item.key,
+                                    title: item.title,
+                                    subtitle: item.subtitle,
+                                    initialText: item.note.content,
+                                    initialInkData: item.note.inkData ?? Data(),
+                                    embeddedInNavigation: true
+                                )
+                            } label: {
+                                noteRow(item)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    store.setNote("", inkData: nil, for: item.key)
+                                    ToolHaptic.tap()
+                                } label: {
+                                    Label("删除", systemImage: "trash")
                                 }
                             }
-                            .padding(.vertical, 2)
                         }
                     }
                 }
+                .listStyle(.insetGrouped)
             }
-            .listStyle(.insetGrouped)
             .background(AppBackground())
-            .navigationTitle("笔记本")
+            .navigationTitle(scope.navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索笔记")
+            .onAppear {
+                rebuildBase()
+                applyFilter()
+            }
+            .onChange(of: store.state.notes) { _, _ in rebuildBase() }
+            .onChange(of: store.state.wrongBook) { _, _ in rebuildBase() }
+            .onChange(of: settledQuery) { _, _ in applyFilter() }
+            .onChange(of: sourceFilter) { _, _ in applyFilter() }
             .onDebouncedSearch(query) { value in settledQuery = value }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -573,6 +623,134 @@ struct NotesListView: View {
             }
         }
         .presentationDragIndicator(.visible)
+    }
+
+    private var sourcePicker: some View {
+        Picker("笔记来源", selection: $sourceFilter) {
+            ForEach(NotesSourceFilter.allCases) { source in
+                Text(source.title).tag(source)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+    }
+
+    private var emptyRow: some View {
+        let filteredSourceEmpty = scope == .all && sourceFilter != .all
+        return VStack(spacing: 10) {
+            Image(systemName: "note.text")
+                .font(.system(size: 30))
+                .foregroundColor(.secondary)
+            Text(filteredSourceEmpty ? "还没有\(sourceFilter.title)笔记" : scope.emptyTitle)
+                .font(.system(size: 15))
+                .foregroundColor(.secondary)
+            Text(filteredSourceEmpty ? "切换到其他来源，或去对应内容里点「笔记」记录。" : scope.emptyHint)
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .listRowSeparator(.hidden)
+    }
+
+    private var noMatchRow: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 30))
+                .foregroundColor(.secondary)
+            Text("没有匹配的笔记")
+                .font(.system(size: 15))
+                .foregroundColor(.secondary)
+            Text("可以换关键词，或切换笔记来源再试。")
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .listRowSeparator(.hidden)
+    }
+
+    private func noteRow(_ item: NoteListItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(item.kind)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.brandAccent)
+                Text(item.title)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                if item.note.hasInk {
+                    Image(systemName: "pencil.tip")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                        .accessibilityLabel("含手写")
+                }
+                Spacer(minLength: 8)
+            }
+            if item.source == .exam, !item.subtitle.isEmpty {
+                Text(item.subtitle)
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+            if item.note.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("手写笔记")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+            } else {
+                Text(item.note.content)
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func rebuildBase() {
+        cachedNotes = store.allNotes().map { entry in
+            let info = title(for: entry.key)
+            let inkTag = entry.note.hasInk ? "手写" : ""
+            let text = SearchTextNormalizer.normalize("\(entry.note.content) \(inkTag) \(entry.key) \(info.title) \(info.subtitle) \(info.kind)")
+            return NoteListItem(
+                key: entry.key,
+                note: entry.note,
+                kind: info.kind,
+                title: info.title,
+                subtitle: info.subtitle,
+                source: source(for: entry.key),
+                searchText: text
+            )
+        }
+        applyFilter()
+    }
+
+    private func applyFilter() {
+        let source = scope.fixedSource ?? sourceFilter
+        let scoped = source == .all
+            ? cachedNotes
+            : cachedNotes.filter { $0.source == source }
+        scopedCount = scoped.count
+        let toks = SearchIndex.tokens(from: settledQuery)
+        if toks.isEmpty {
+            items = scoped
+        } else {
+            items = scoped.filter { item in
+                toks.allSatisfy { item.searchText.contains($0) }
+            }
+        }
+    }
+
+    private func source(for key: String) -> NotesSourceFilter {
+        if key.hasPrefix("word:") { return .word }
+        if key.hasPrefix("grammar:") { return .grammar }
+        if key.hasPrefix("exam:") { return .exam }
+        return .all
     }
 
     private func title(for key: String) -> (kind: String, title: String, subtitle: String) {

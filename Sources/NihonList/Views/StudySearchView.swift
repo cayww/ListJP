@@ -219,7 +219,7 @@ struct StudySearchView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.primary)
                 hintLine("book", .blue, "完整单词库与语法库：搜单词、假名、释义、句型与语法说明")
-                hintLine("star.fill", .orange, "生词本 \(store.starredWords().count) 个词 · 语法本 \(store.starredGrammarCount()) 条语法会优先展示并标记来源")
+                hintLine("character.book.closed", .orange, "生词本 \(store.starredWords().count) 个词 · 语法本 \(store.starredGrammarCount()) 条语法会优先展示并标记来源")
                 hintLine("bookmark.fill", .red, "错题本与收藏本 \(store.wrongBookEntries().count) 道题：题干、原文、选项、答案、解析都会命中")
                 hintLine("note.text", .purple, "笔记本 \(store.allNotes().count) 篇：打字内容、标题与所属题目上下文")
                 if let index = searchStore.examIndex {

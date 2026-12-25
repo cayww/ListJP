@@ -22,6 +22,7 @@ struct GrammarPlanStudyView: View {
     @State private var showPlan = false
     @State private var showPlanCenter = false
     @State private var showGrammarBook = false
+    @State private var showNotes = false
     @State private var showSettings = false
     @State private var showQuiz = false
     @State private var showStats = false
@@ -162,6 +163,9 @@ struct GrammarPlanStudyView: View {
         }
         .sheet(isPresented: $showGrammarBook) {
             GrammarBookView()
+        }
+        .sheet(isPresented: $showNotes) {
+            NotesListView(scope: .grammar)
         }
         .sheet(isPresented: $showPlanCenter) {
             PlanCenterView(subject: .grammar)
@@ -510,7 +514,12 @@ struct GrammarPlanStudyView: View {
                     Button {
                         showGrammarBook = true
                     } label: {
-                        Label("语法本", systemImage: "star")
+                        Label("语法本", systemImage: "text.book.closed")
+                    }
+                    Button {
+                        showNotes = true
+                    } label: {
+                        Label("笔记本", systemImage: "note.text")
                     }
                     Button {
                         showSpelling = true
@@ -671,7 +680,12 @@ struct GrammarPlanStudyView: View {
         Button {
             showGrammarBook = true
         } label: {
-            Label("语法本", systemImage: "star")
+            Label("语法本", systemImage: "text.book.closed")
+        }
+        Button {
+            showNotes = true
+        } label: {
+            Label("笔记本", systemImage: "note.text")
         }
         Button {
             showPlanCenter = true

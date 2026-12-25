@@ -144,6 +144,19 @@ final class ExamAudioCache: NSObject, ObservableObject, URLSessionDownloadDelega
         refreshCachedBytes()
     }
 
+    /// 批量删除指定试卷的整套听力缓存，避免逐条刷新状态。
+    func remove(examIDs: [String]) {
+        let fm = FileManager.default
+        for examID in examIDs where !examID.isEmpty {
+            cancel(examID: examID)
+            let url = cacheRoot.appendingPathComponent("\(examID).mp3")
+            if fm.fileExists(atPath: url.path) {
+                try? fm.removeItem(at: url)
+            }
+        }
+        refreshCachedBytes()
+    }
+
     func clearAll() {
         for (_, task) in tasks { task.cancel() }
         tasks.removeAll()

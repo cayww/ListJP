@@ -96,8 +96,8 @@ struct DictionarySheet: View {
                         }
                         ToolHaptic.tap()
                     } label: {
-                        Image(systemName: store.isStarred(word.id) ? "star.fill" : "star")
-                            .foregroundColor(store.isStarred(word.id) ? .yellow : .primary)
+                        Image(systemName: store.isStarred(word.id) ? "character.book.closed.fill" : "character.book.closed")
+                            .foregroundColor(store.isStarred(word.id) ? .orange : .primary)
                     }
                     .accessibilityLabel(store.isStarred(word.id) ? "移出生词本" : "加入生词本")
 

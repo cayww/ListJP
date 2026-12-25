@@ -1,116 +1,77 @@
 import SwiftUI
 
-/// 生词本：所有星标加入的单词 + 手动添加的生词；支持排序、修改释义、删除。
+/// 生词本：星标加入的单词；支持排序、修改释义、移出。
+/// 列表数据在状态 / 搜索词 / 排序变化时一次性生成轻量行模型，避免 body 重复计算与拼接搜索文本。
 struct WordbookView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var sort: BookSort = .newest
-    @State private var randomSeed: UInt64 = 0x51A7E3
     @State private var query = ""
     @State private var settledQuery = ""
     @State private var editing: VocabWord?
     @State private var detailWord: VocabWord?
-    @State private var showAdd = false
-    @State private var pendingDelete: VocabWord?
-    @State private var confirmDelete = false
+    @State private var pendingRemove: VocabWord?
 
-    enum BookSort: String, CaseIterable, Identifiable {
-        case newest
-        case oldest
-        case kanaAsc
-        case kanaDesc
-        case random
+    @State private var items: [WordbookItem] = []
+    @State private var totalCount = 0
+    @State private var isFuzzy = false
+    @State private var hasActiveQuery = false
 
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .newest: return "从新到旧"
-            case .oldest: return "从旧到新"
-            case .kanaAsc: return "假名 A → Z"
-            case .kanaDesc: return "假名 Z → A"
-            case .random: return "随机乱序"
-            }
-        }
-    }
-
-    private var words: [VocabWord] {
-        var arr = store.starredWords()
-        switch sort {
-        case .newest:
-            break
-        case .oldest:
-            arr.reverse()
-        case .kanaAsc:
-            arr.sort { $0.k.localizedStandardCompare($1.k) == .orderedAscending }
-        case .kanaDesc:
-            arr.sort { $0.k.localizedStandardCompare($1.k) == .orderedDescending }
-        case .random:
-            var rng = SeededRNG(state: randomSeed)
-            arr = arr.shuffled(using: &rng)
-        }
-        return arr
-    }
-
-    private var tokens: [String] { SearchIndex.tokens(from: settledQuery) }
-
-    /// 在当前排序结果里按单词、假名、释义与例句过滤；搜索词为空时返回完整列表。
-    /// 没有精确结果时，再按单词 / 假名做整词编辑距离兜底。
-    private var filterResult: (items: [VocabWord], isFuzzy: Bool) {
-        let base = words
-        guard !tokens.isEmpty else { return (base, false) }
-        let exact = base.filter { word in
-            var fields: [String] = [word.w, word.k, store.meaning(for: word)]
-            if let a = word.a, !a.isEmpty { fields.append(a) }
-            for sentence in word.s ?? [] {
-                if !sentence.j.isEmpty { fields.append(sentence.j) }
-                if !sentence.z.isEmpty { fields.append(sentence.z) }
-            }
-            let text = SearchTextNormalizer.normalize(fields.joined(separator: " "))
-            return tokens.allSatisfy { text.contains($0) }
-        }
-        guard exact.isEmpty, SearchFuzzyMatcher.shouldFallback(exactCount: 0, tokens: tokens) else {
-            return (exact, false)
-        }
-        let fuzzy = base.compactMap { word -> (word: VocabWord, distance: Int)? in
-            let w = SearchTextNormalizer.normalize(word.w)
-            let k = SearchTextNormalizer.normalize(word.k)
-            guard let distance = SearchFuzzyMatcher.distance(tokens: tokens, in: w, k) else { return nil }
-            return (word, distance)
-        }
-        .sorted { $0.distance < $1.distance }
-        .prefix(SearchFuzzyMatcher.maxResults)
-        .map { $0.word }
-        return (Array(fuzzy), !fuzzy.isEmpty)
-    }
-
-    private var filteredWords: [VocabWord] { filterResult.items }
-
-    private var searchSummary: String {
-        if tokens.isEmpty { return "共 \(words.count) 个生词" }
-        let result = filterResult
-        return result.isFuzzy
-            ? "找到 \(result.items.count) 个相近生词"
-            : "找到 \(result.items.count) 个生词"
+    fileprivate struct WordbookItem: Identifiable {
+        let word: VocabWord
+        let meaning: String
+        let level: String
+        let searchText: String
+        let fuzzyWord: String
+        let fuzzyKana: String
+        var id: String { word.id }
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if !words.isEmpty {
+                if totalCount > 0 {
                     searchHeader
                 }
                 Group {
-                    if words.isEmpty {
+                    if totalCount == 0 {
                         emptyState
-                    } else if filteredWords.isEmpty {
+                    } else if items.isEmpty {
                         noMatchState
                     } else {
                         List {
                             Section {
-                                ForEach(filteredWords) { word in
-                                    row(word)
+                                ForEach(items) { item in
+                                    Button {
+                                        detailWord = item.word
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            WordbookRow(item: item)
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .foregroundColor(Color.secondary.opacity(0.5))
+                                                .accessibilityHidden(true)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                        Button {
+                                            editing = item.word
+                                        } label: {
+                                            Label("修改", systemImage: "pencil")
+                                        }
+                                        .tint(.brandBlue)
+                                    }
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        Button(role: .destructive) {
+                                            pendingRemove = item.word
+                                        } label: {
+                                            Label("移出", systemImage: "minus.circle")
+                                        }
+                                        .tint(.red)
+                                    }
                                 }
                             }
                         }
@@ -120,14 +81,13 @@ struct WordbookView: View {
                 }
             }
             .background(AppBackground())
-            .navigationTitle("生词本（\(store.starredWords().count)）")
+            .navigationTitle("生词本（\(totalCount)）")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         ForEach(BookSort.allCases) { mode in
                             Button {
-                                if mode == .random { randomSeed = randomSeed &+ 0x9E3779B97F4A7C15 }
                                 sort = mode
                             } label: {
                                 HStack {
@@ -140,39 +100,43 @@ struct WordbookView: View {
                         Text("排序")
                     }
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        showAdd = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
             }
+            .onAppear { rebuild() }
+            .onChange(of: store.state.wordStates) { _, _ in rebuild() }
+            .onChange(of: store.state.customWords) { _, _ in rebuild() }
+            .onChange(of: settledQuery) { _, _ in rebuild() }
+            .onChange(of: sort) { _, _ in rebuild() }
             .onDebouncedSearch(query) { value in settledQuery = value }
             .sheet(item: $editing) { word in MeaningEditor(word: word) }
             .sheet(item: $detailWord) { word in DictionarySheet(word: word) }
-            .sheet(isPresented: $showAdd) { AddWordView() }
             .confirmationDialog(
-                pendingDelete?.isCustom == true ? "删除这个单词？" : "移出生词本？",
-                isPresented: $confirmDelete,
-                titleVisibility: .visible
-            ) {
-                if let word = pendingDelete {
-                    Button("删除", role: .destructive) {
-                        store.unstar(word)
-                        ToolHaptic.tap()
-                        pendingDelete = nil
-                    }
+                "移出生词本？",
+                isPresented: Binding(
+                    get: { pendingRemove != nil },
+                    set: { if !$0 { pendingRemove = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingRemove
+            ) { word in
+                Button("移出", role: .destructive) {
+                    store.unstar(word)
+                    ToolHaptic.tap()
+                    pendingRemove = nil
                 }
-                Button("取消", role: .cancel) { pendingDelete = nil }
-            } message: {
-                if let word = pendingDelete {
-                    Text(word.isCustom ? "手动添加的「\(word.w)」将被永久删除。" : "「\(word.w)」将从生词本移出。")
-                }
+                Button("取消", role: .cancel) { pendingRemove = nil }
+            } message: { word in
+                Text("「\(word.w)」将从生词本移出。")
             }
         }
         .presentationDragIndicator(.visible)
+    }
+
+    private var searchSummary: String {
+        if !hasActiveQuery { return "共 \(totalCount) 个生词" }
+        return isFuzzy ? "找到 \(items.count) 个相近生词" : "找到 \(items.count) 个生词"
     }
 
     private var searchHeader: some View {
@@ -192,7 +156,7 @@ struct WordbookView: View {
 
     private var emptyState: some View {
         VStack(spacing: 12) {
-            Image(systemName: "star")
+            Image(systemName: "character.book.closed")
                 .font(.system(size: 38))
                 .foregroundColor(.secondary)
             Text("生词本为空")
@@ -218,83 +182,112 @@ struct WordbookView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func row(_ word: VocabWord) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            Button {
-                detailWord = word
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(word.w)
-                            .font(.system(size: 18))
-                        if word.k != word.w {
-                            Text(word.k)
-                                .font(.system(size: 13))
-                                .foregroundColor(.secondary)
-                        }
-                        if word.isCustom {
-                            Text("手动添加")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(.brandOrange)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.brandOrange.opacity(0.12)))
-                        }
-                        if let a = word.a, !a.isEmpty {
-                            Text(a)
-                                .font(.system(size: 13))
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                    Text(store.meaning(for: word))
-                        .font(.system(size: 14))
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+    private func rebuild() {
+        let base = sortedWords(store.starredWords())
+        totalCount = base.count
+        let allItems = base.map { word -> WordbookItem in
+            let meaning = store.meaning(for: word)
+            var fields: [String] = [word.w, word.k, meaning]
+            if let a = word.a, !a.isEmpty { fields.append(a) }
+            if let sentences = word.s {
+                for sentence in sentences {
+                    if !sentence.j.isEmpty { fields.append(sentence.j) }
+                    if !sentence.z.isEmpty { fields.append(sentence.z) }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            let level = word.isCustom
+                ? "自定义"
+                : (word.l.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未分级" : word.l)
+            return WordbookItem(
+                word: word,
+                meaning: meaning,
+                level: level,
+                searchText: SearchTextNormalizer.normalize(fields.joined(separator: " ")),
+                fuzzyWord: SearchTextNormalizer.normalize(word.w),
+                fuzzyKana: SearchTextNormalizer.normalize(word.k)
+            )
+        }
+        let toks = SearchIndex.tokens(from: settledQuery)
+        hasActiveQuery = !toks.isEmpty
+        guard !toks.isEmpty else {
+            items = allItems
+            isFuzzy = false
+            return
+        }
+        let exact = allItems.filter { item in
+            toks.allSatisfy { item.searchText.contains($0) }
+        }
+        guard exact.isEmpty, SearchFuzzyMatcher.shouldFallback(exactCount: 0, tokens: toks) else {
+            items = exact
+            isFuzzy = false
+            return
+        }
+        let fuzzy = allItems.compactMap { item -> (item: WordbookItem, distance: Int)? in
+            guard let distance = SearchFuzzyMatcher.distance(tokens: toks, in: item.fuzzyWord, item.fuzzyKana) else { return nil }
+            return (item, distance)
+        }
+        .sorted { $0.distance < $1.distance }
+        .prefix(SearchFuzzyMatcher.maxResults)
+        .map { $0.item }
+        items = Array(fuzzy)
+        isFuzzy = !fuzzy.isEmpty
+    }
 
-            Button {
-                pronounce(word, rate: store.settings.speechRate)
-            } label: {
-                Image(systemName: "speaker.wave.2")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .frame(width: 34, height: 34)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("朗读 \(word.w)")
-
-            Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color.secondary.opacity(0.5))
-                .accessibilityHidden(true)
+    private func sortedWords(_ base: [VocabWord]) -> [VocabWord] {
+        var arr = base
+        switch sort {
+        case .newest:
+            break
+        case .oldest:
+            arr.reverse()
+        case .kanaAsc:
+            arr.sort { $0.k.localizedStandardCompare($1.k) == .orderedAscending }
+        case .kanaDesc:
+            arr.sort { $0.k.localizedStandardCompare($1.k) == .orderedDescending }
         }
-        .padding(.vertical, 4)
-        .swipeActions(edge: .leading, allowsFullSwipe: false) {
-            Button {
-                editing = word
-            } label: {
-                Label("修改", systemImage: "pencil")
-            }
-            .tint(.brandBlue)
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                pendingDelete = word
-                confirmDelete = true
-            } label: {
-                Label("删除", systemImage: "trash")
-            }
-            .tint(.red)
-        }
+        return arr
     }
 }
 
-/// 修改中文释义：生词本/词库里的释义会同步改变；删除生词本单词后恢复原始释义。
+/// 生词本单行：单词 + 分级 + 假名/声调 + 释义；去掉发音按钮，保持列表干净。
+private struct WordbookRow: View {
+    let item: WordbookView.WordbookItem
+
+    var body: some View {
+        let word = item.word
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(word.w)
+                    .font(.system(size: 18))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Text(item.level)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.brandAccent)
+                    .fixedSize()
+                if word.k != word.w {
+                    Text(word.k)
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                if let a = word.a, !a.isEmpty {
+                    Text(a)
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Text(item.meaning)
+                .font(.system(size: 14))
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 修改中文释义：生词本/词库里的释义会同步改变；移出生词本后恢复原始释义。
 struct MeaningEditor: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -348,50 +341,6 @@ struct MeaningEditor: View {
                 guard !loaded else { return }
                 loaded = true
                 text = store.meaning(for: word)
-            }
-        }
-    }
-}
-
-/// 手动添加生词（进入生词本）。
-struct AddWordView: View {
-    @EnvironmentObject var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var wordText = ""
-    @State private var kanaText = ""
-    @State private var meaningText = ""
-
-    private var canSave: Bool {
-        !wordText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !meaningText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("单词") {
-                    TextField("日语单词（汉字或假名）", text: $wordText)
-                    TextField("假名读音（可留空）", text: $kanaText)
-                }
-                Section("中文释义") {
-                    TextField("例如：n. 苹果", text: $meaningText, axis: .vertical)
-                        .lineLimit(3...6)
-                }
-            }
-            .navigationTitle("添加生词")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        store.addCustomWord(w: wordText, k: kanaText, m: meaningText)
-                        dismiss()
-                    }
-                    .disabled(!canSave)
-                }
             }
         }
     }

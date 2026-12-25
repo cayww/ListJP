@@ -124,6 +124,24 @@ final class ExamPaperCache: ObservableObject {
         dataTask.resume()
     }
 
+    /// 删除指定试卷的本地缓存（按级别单独删除时使用），不影响其他级别与学习记录。
+    func remove(examIDs: [String]) {
+        let fm = FileManager.default
+        var removed = false
+        for examID in examIDs where !examID.isEmpty {
+            let url = ExamPaperLoader.cachedURL(examID: examID)
+            if fm.fileExists(atPath: url.path) {
+                try? fm.removeItem(at: url)
+                removed = true
+            }
+        }
+        if removed {
+            ExamNoteResolver.clearCache()
+            Task { @MainActor in SearchIndexStore.shared.invalidateExamIndex() }
+        }
+        refresh()
+    }
+
     func clearAll() {
         cancelBatch()
         ExamPaperLoader.clearCache()

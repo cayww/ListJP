@@ -523,7 +523,7 @@ struct ExamStudyView: View {
         case .favoriteBook:
             WrongBookView(kind: .favorite)
         case .notes:
-            NotesListView()
+            NotesListView(scope: .exam)
         }
     }
 }

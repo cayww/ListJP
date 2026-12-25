@@ -1351,6 +1351,12 @@ final class AppStore: ObservableObject {
         arr.insert(wordID, at: 0)
         p.known[String(listIndex)] = arr
         state.plans[planKey(for: p.config)] = p
+        // 标记掌握后自动移出生词本，避免已掌握单词仍留在复习清单里。
+        if var wordState = state.wordStates[wordID], wordState.starredAt != nil {
+            wordState.starredAt = nil
+            wordState.meaningOverride = nil
+            state.wordStates[wordID] = wordState
+        }
         scheduleSave()
     }
 
@@ -1460,6 +1466,7 @@ final class AppStore: ObservableObject {
         var dict = state.grammarStates ?? [:]
         var item = dict[id] ?? GrammarState()
         item.starred.toggle()
+        item.starredAt = item.starred ? Date() : nil
         dict[id] = item
         state.grammarStates = dict
         scheduleSave()
@@ -1488,7 +1495,16 @@ final class AppStore: ObservableObject {
 
     func starredGrammarPoints() -> [GrammarPoint] {
         let map = state.grammarStates ?? [:]
-        return GrammarStore.shared.allItemsAcrossLibraries.filter { map[$0.id]?.starred ?? false }
+        let all = GrammarStore.shared.allItemsAcrossLibraries
+        let order = Dictionary(uniqueKeysWithValues: all.enumerated().map { ($0.element.id, $0.offset) })
+        return all
+            .filter { map[$0.id]?.starred ?? false }
+            .sorted { lhs, rhs in
+                let l = map[lhs.id]?.starredAt ?? .distantPast
+                let r = map[rhs.id]?.starredAt ?? .distantPast
+                if l != r { return l > r }
+                return (order[lhs.id] ?? 0) < (order[rhs.id] ?? 0)
+            }
     }
 
     func masteredGrammarCount(level: String? = nil) -> Int {

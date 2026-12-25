@@ -663,7 +663,7 @@ struct HomeView: View {
         if isWide {
             wideSectionCard("学习本", height: boardHeight) {
                 VStack(spacing: 0) {
-                    wideEntry(icon: "star", title: "生词本", count: store.starredWords().count, unit: "个生词") {
+                    wideEntry(icon: "character.book.closed", title: "生词本", count: store.starredWords().count, unit: "个生词") {
                         sheetItem = .wordbook
                     }
                     wideDivider
@@ -687,7 +687,7 @@ struct HomeView: View {
         } else {
             sectionCard("学习本") {
                 LazyVGrid(columns: compactColumns, spacing: 6) {
-                    compactEntry(icon: "star", title: "生词本", count: store.starredWords().count, unit: "个生词") {
+                    compactEntry(icon: "character.book.closed", title: "生词本", count: store.starredWords().count, unit: "个生词") {
                         sheetItem = .wordbook
                     }
                     compactEntry(icon: "text.book.closed", title: "语法本", count: store.starredGrammarCount(), unit: "条语法") {

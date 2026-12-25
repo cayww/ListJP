@@ -14,6 +14,7 @@ struct StudyView: View {
     @State private var showQuiz = false
     @State private var showPlanCenter = false
     @State private var showWordbook = false
+    @State private var showNotes = false
     @State private var showWordSettings = false
     @State private var wordFilter: WordFilter = .all
 
@@ -76,6 +77,7 @@ struct StudyView: View {
         .sheet(isPresented: $showStats) { StatsView(initialScope: .words) }
         .sheet(isPresented: $showQuiz) { QuizView() }
         .sheet(isPresented: $showWordbook) { WordbookView() }
+        .sheet(isPresented: $showNotes) { NotesListView(scope: .word) }
         .sheet(isPresented: $showPlanCenter) {
             PlanCenterView(subject: .words)
         }
@@ -341,7 +343,12 @@ struct StudyView: View {
         Button {
             showWordbook = true
         } label: {
-            Label("生词本", systemImage: "star")
+            Label("生词本", systemImage: "character.book.closed")
+        }
+        Button {
+            showNotes = true
+        } label: {
+            Label("笔记本", systemImage: "note.text")
         }
         Button {
             showPlanCenter = true
@@ -561,7 +568,8 @@ struct StudyView: View {
                     }
                 }
                 Section("工具") {
-                    Button { showWordbook = true } label: { Label("生词本", systemImage: "star") }
+                    Button { showWordbook = true } label: { Label("生词本", systemImage: "character.book.closed") }
+                    Button { showNotes = true } label: { Label("笔记本", systemImage: "note.text") }
                     Button { showDictation = true } label: { Label("听写模式", systemImage: "ear") }
                     Button { showSpelling = true } label: { Label("拼词模式", systemImage: "square.grid.3x3") }
                     Button { showQuiz = true } label: { Label("强化测试", systemImage: "checkmark.circle") }
@@ -709,10 +717,10 @@ struct StudyView: View {
             } label: {
                 Label(
                     store.isStarred(word.id) ? "移出生词本" : "生词本",
-                    systemImage: store.isStarred(word.id) ? "star.slash" : "star.fill"
+                    systemImage: store.isStarred(word.id) ? "character.book.closed.fill" : "character.book.closed"
                 )
             }
-            .tint(.yellow)
+            .tint(.orange)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if let t = task {
@@ -725,10 +733,11 @@ struct StudyView: View {
                     .tint(.brandBlue)
                 }
                 Button {
+                    let wasStarred = store.isStarred(word.id)
                     store.markKnown(wordID: word.id, listIndex: t.listIndex)
                     revealed.remove(word.id)
                     ToolHaptic.success()
-                    store.toast = "已标记为掌握，已从当前列表收起"
+                    store.toast = wasStarred ? "已标记为掌握，已移出生词本与当前列表" : "已标记为掌握，已从当前列表收起"
                 } label: {
                     Label("掌握", systemImage: "checkmark")
                 }

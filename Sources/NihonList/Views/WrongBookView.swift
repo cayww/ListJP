@@ -9,121 +9,70 @@ struct WrongBookView: View {
     @State private var query = ""
     @State private var settledQuery = ""
 
+    @State private var cachedEntries: [WrongBookCachedEntry] = []
+    @State private var groups: [WrongBookGroup] = []
+    @State private var totalCount = 0
+    @State private var filteredCount = 0
+    @State private var hasActiveQuery = false
+
     init(kind: WrongBookKind = .wrong) {
         self.kind = kind
-    }
-
-    private var entries: [WrongBookEntry] { store.wrongBookEntries(kind: kind) }
-
-    private var tokens: [String] { SearchIndex.tokens(from: settledQuery) }
-
-    /// 在错题本 / 收藏本里按题干、材料、选项、答案与解析过滤。
-    private var filteredEntries: [WrongBookEntry] {
-        let base = entries
-        guard !tokens.isEmpty else { return base }
-        return base.filter { entry in
-            var fields: [String] = [
-                entry.stem ?? "",
-                entry.material ?? "",
-                entry.materialTranslation ?? "",
-                entry.analysis ?? "",
-                entry.examTitle ?? "",
-                entry.sectionTitle ?? "",
-                entry.categoryTitle ?? "",
-                entry.source
-            ]
-            let options = entry.options ?? []
-            fields.append(contentsOf: options)
-            if let ci = entry.correctIndex, ci >= 0, ci < options.count {
-                fields.append(options[ci])
-            }
-            let text = SearchTextNormalizer.normalize(fields.joined(separator: " "))
-            return tokens.allSatisfy { text.contains($0) }
-        }
-    }
-
-    /// 按试卷分组：组顺序跟随最近一次收录时间，组内按题号升序。
-    private var groups: [WrongBookGroup] {
-        var order: [String] = []
-        var buckets: [String: [WrongBookEntry]] = [:]
-        for entry in filteredEntries {
-            let key = entry.examID ?? entry.examKey ?? entry.examTitle ?? "unknown"
-            if buckets[key] == nil { order.append(key) }
-            buckets[key, default: []].append(entry)
-        }
-        return order.compactMap { key in
-            guard let list = buckets[key], let first = list.first else { return nil }
-            let sorted = list.sorted { a, b in
-                let na = a.questionNumber ?? Int.max
-                let nb = b.questionNumber ?? Int.max
-                if na != nb { return na < nb }
-                return a.addedAt > b.addedAt
-            }
-            let title = first.examTitle ?? ""
-            return WrongBookGroup(
-                id: key,
-                tag: first.examTag,
-                title: title.isEmpty ? "未知试卷" : title,
-                entries: sorted
-            )
-        }
-    }
-
-    private var summaryText: String {
-        if tokens.isEmpty {
-            return "共 \(entries.count) \(kind == .favorite ? "道收藏" : "道错题") · \(groups.count) 套试卷"
-        }
-        return "找到 \(filteredEntries.count) \(kind == .favorite ? "道收藏" : "道错题") · \(groups.count) 套试卷"
     }
 
     var body: some View {
         NavigationStack {
             Group {
-                if entries.isEmpty {
+                if totalCount == 0 {
                     emptyContent
                 } else {
                     VStack(spacing: 0) {
                         searchHeader
 
-                        if filteredEntries.isEmpty {
+                        if groups.isEmpty {
                             noMatchContent
                         } else {
-                        List {
-                            ForEach(groups) { group in
-                                Section {
-                                    WrongBookGroupHeader(group: group)
-                                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
-                                        .listRowSeparator(.hidden)
-                                    ForEach(group.entries) { entry in
-                                        NavigationLink {
-                                            WrongBookDetailView(entry: entry, kind: kind)
-                                        } label: {
-                                            WrongBookRow(entry: entry)
-                                        }
-                                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                            Button(role: .destructive) {
-                                                switch kind {
-                                                case .favorite:
-                                                    store.toggleFavorite(entry)
-                                                case .wrong:
-                                                    store.removeWrongBookKeepingFavorite(id: entry.id)
-                                                }
+                            List {
+                                ForEach(groups) { group in
+                                    Section {
+                                        WrongBookGroupHeader(group: group)
+                                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
+                                            .listRowSeparator(.hidden)
+                                        ForEach(group.entries) { entry in
+                                            NavigationLink {
+                                                WrongBookDetailView(entry: entry, kind: kind)
                                             } label: {
-                                                Label(kind == .favorite ? "取消收藏" : "移出错题本", systemImage: "trash")
+                                                WrongBookRow(entry: entry)
+                                            }
+                                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                                Button(role: .destructive) {
+                                                    switch kind {
+                                                    case .favorite:
+                                                        store.toggleFavorite(entry)
+                                                    case .wrong:
+                                                        store.removeWrongBookKeepingFavorite(id: entry.id)
+                                                    }
+                                                } label: {
+                                                    Label(kind == .favorite ? "取消收藏" : "移出错题本", systemImage: "trash")
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                        .listStyle(.insetGrouped)
-                        .listSectionSpacing(8)
-                        .contentMargins(.top, 0, for: .scrollContent)
+                            .listStyle(.insetGrouped)
+                            .listSectionSpacing(8)
+                            .contentMargins(.top, 0, for: .scrollContent)
                         }
                     }
                 }
             }
             .background(AppBackground())
+            .onAppear {
+                reloadEntries()
+                applyFilter()
+            }
+            .onChange(of: store.state.wrongBook) { _, _ in reloadEntries() }
+            .onChange(of: settledQuery) { _, _ in applyFilter() }
             .onDebouncedSearch(query) { value in settledQuery = value }
             .navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -133,6 +82,14 @@ struct WrongBookView: View {
                 }
             }
         }
+    }
+
+    private var summaryText: String {
+        let unit = kind == .favorite ? "道收藏" : "道错题"
+        if !hasActiveQuery {
+            return "共 \(totalCount) \(unit) · \(groups.count) 套试卷"
+        }
+        return "找到 \(filteredCount) \(unit) · \(groups.count) 套试卷"
     }
 
     private var searchHeader: some View {
@@ -197,6 +154,83 @@ struct WrongBookView: View {
         }
         .listStyle(.insetGrouped)
     }
+
+    /// 读取条目并预计算每条搜索文本，只在错题 / 收藏数据变化时执行。
+    private func reloadEntries() {
+        let entries = store.wrongBookEntries(kind: kind)
+        totalCount = entries.count
+        cachedEntries = entries.map { entry in
+            var fields: [String] = [
+                entry.stem ?? "",
+                entry.material ?? "",
+                entry.materialTranslation ?? "",
+                entry.analysis ?? "",
+                entry.examTitle ?? "",
+                entry.sectionTitle ?? "",
+                entry.categoryTitle ?? "",
+                entry.source
+            ]
+            let options = entry.options ?? []
+            fields.append(contentsOf: options)
+            if let ci = entry.correctIndex, ci >= 0, ci < options.count {
+                fields.append(options[ci])
+            }
+            return WrongBookCachedEntry(
+                entry: entry,
+                searchText: SearchTextNormalizer.normalize(fields.joined(separator: " "))
+            )
+        }
+        applyFilter()
+    }
+
+    /// 在已缓存的搜索文本上过滤，再按试卷分组；不在 body 中重复归一化长文本。
+    private func applyFilter() {
+        let toks = SearchIndex.tokens(from: settledQuery)
+        hasActiveQuery = !toks.isEmpty
+        let filtered: [WrongBookEntry]
+        if toks.isEmpty {
+            filtered = cachedEntries.map { $0.entry }
+        } else {
+            filtered = cachedEntries.filter { item in
+                toks.allSatisfy { item.searchText.contains($0) }
+            }.map { $0.entry }
+        }
+        filteredCount = filtered.count
+        groups = makeGroups(filtered)
+    }
+
+    /// 按试卷分组：组顺序跟随最近一次收录时间，组内按题号升序。
+    private func makeGroups(_ entries: [WrongBookEntry]) -> [WrongBookGroup] {
+        var order: [String] = []
+        var buckets: [String: [WrongBookEntry]] = [:]
+        for entry in entries {
+            let key = entry.examID ?? entry.examKey ?? entry.examTitle ?? "unknown"
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(entry)
+        }
+        return order.compactMap { key in
+            guard let list = buckets[key], let first = list.first else { return nil }
+            let sorted = list.sorted { a, b in
+                let na = a.questionNumber ?? Int.max
+                let nb = b.questionNumber ?? Int.max
+                if na != nb { return na < nb }
+                return a.addedAt > b.addedAt
+            }
+            let title = first.examTitle ?? ""
+            return WrongBookGroup(
+                id: key,
+                tag: first.examTag,
+                title: title.isEmpty ? "未知试卷" : title,
+                entries: sorted
+            )
+        }
+    }
+}
+
+private struct WrongBookCachedEntry: Identifiable {
+    let entry: WrongBookEntry
+    let searchText: String
+    var id: String { entry.id }
 }
 
 // MARK: - 按试卷分组
