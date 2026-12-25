@@ -438,12 +438,13 @@ struct GrammarPlanStudyView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "info.circle")
                                     .font(.system(size: 13, weight: .medium))
+                                    .foregroundColor(.brandAccent)
                                 Text("下一天内容 · 可继续学习")
                                     .font(.system(size: 14))
+                                    .foregroundColor(.secondary)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.9)
                             }
-                            .foregroundColor(.secondary)
                         } else {
                             Text(progressTitle)
                                 .font(.system(size: 15))

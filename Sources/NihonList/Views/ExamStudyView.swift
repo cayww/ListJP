@@ -483,7 +483,7 @@ struct ExamStudyView: View {
                     .foregroundColor(selected ? .brandAccent : .primary)
                     .lineLimit(1)
                 HStack(spacing: 6) {
-                    Text("JLPT \(exam.tag ?? "") · \(answered > 0 ? "已答 \(answered) 题" : "未开始")")
+                    Text(answered > 0 ? "JLPT \(exam.tag ?? "") · 已答 \(answered) 题" : "JLPT \(exam.tag ?? "")")
                     if downloaded {
                         Image(systemName: "checkmark.circle")
                             .foregroundColor(.doneGreen)
