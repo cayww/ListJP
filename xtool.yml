@@ -4,11 +4,5 @@ name: NihonList
 product: NihonList
 infoPath: Info.plist
 iconPath: AppIcon.png
-entitlementsPath: NihonList.entitlements
 resources:
 - LaunchScreen.storyboardc
-extensions:
-- product: NihonListWidget
-  bundleID: com.cay.nihonlist.widget
-  infoPath: NihonListWidget-Info.plist
-  entitlementsPath: NihonListWidget.entitlements

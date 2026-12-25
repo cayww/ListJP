@@ -1,7 +1,6 @@
 import Foundation
 import SwiftUI
 import Combine
-import NihonListShared
 
 /// Single source of truth for settings, word states, plans and study progress.
 /// A plan splits a word book into N word lists; day d learns list d and reviews
@@ -21,7 +20,7 @@ final class AppStore: ObservableObject {
 
     private let database: SQLiteDatabase
     private var saveWork: DispatchWorkItem?
-    private var lastWidgetSnapshot: StudyWidgetSnapshot?
+    private var lastBadgeCount: Int?
 
     init() {
         let fm = FileManager.default
@@ -43,13 +42,13 @@ final class AppStore: ObservableObject {
             applyState: { [weak self] newState in self?.applySyncedState(newState) }
         )
         SyncService.shared.start()
-        publishWidgetSnapshot()
+        syncBadgeIfNeeded()
     }
 
     // MARK: Persistence
 
     private func scheduleSave() {
-        publishWidgetSnapshot()
+        syncBadgeIfNeeded()
         saveWork?.cancel()
         let snapshot = state
         let database = self.database
@@ -72,7 +71,7 @@ final class AppStore: ObservableObject {
         if let data = try? JSONEncoder().encode(state) {
             AutoBackup.shared.backupIfNeeded(data: data, enabled: state.settings.autoBackupEnabled)
         }
-        publishWidgetSnapshot()
+        syncBadgeIfNeeded()
         if notifySync {
             SyncService.shared.scheduleSync()
         }
@@ -2101,64 +2100,25 @@ final class AppStore: ObservableObject {
         markGrammarPlanCheckedInToday(grammarActiveKey)
     }
 
-    // MARK: - 桌面小组件与角标
+    // MARK: - 桌面角标
 
-    private func widgetModule(from module: TodayPlanModule, title: String) -> WidgetModuleSnapshot {
-        WidgetModuleSnapshot(
-            title: title,
-            detail: module.itemsText.isEmpty ? "共 \(module.totalTasks) 组任务" : module.itemsText,
-            doneTasks: module.doneTasks,
-            totalTasks: module.totalTasks,
-            isDone: module.isDone
-        )
-    }
-
-    private func makeWidgetSnapshot() -> StudyWidgetSnapshot {
-        let now = Date()
+    /// 今日剩余学习任务组数；全部完成后为 0。
+    private var remainingTaskGroupCount: Int {
         let summary = todayPlanSummary()
-        let calendar = Calendar.current
-        var markedKeys: [String] = []
-        let today = calendar.startOfDay(for: now)
-        if let rec = state.studyLog[Self.dayKey(today)], isPlanCheckedIn(record: rec) {
-            markedKeys.append(Self.dayKey(today))
-        }
-        for offset in 1..<60 {
-            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { break }
-            let key = Self.dayKey(date)
-            if let rec = state.studyLog[key], isPlanCheckedIn(record: rec) {
-                markedKeys.append(key)
-            }
-        }
-        return StudyWidgetSnapshot(
-            updatedAt: now,
-            dayKey: Self.dayKey(now),
-            hasPlan: plan != nil || grammarPlan != nil,
-            checkedInToday: summary.todayCheckedIn,
-            deferredNotice: summary.deferredNotice,
-            word: summary.word.map { widgetModule(from: $0, title: "单词") },
-            grammar: summary.grammar.map { widgetModule(from: $0, title: "语法") },
-            checkedDayKeys: markedKeys
-        )
+        return summary.hasTasks ? max(0, summary.totalTasks - summary.completedTasks) : 0
     }
 
-    /// 状态变化后写入 App Group 快照并刷新小组件；内容未变化时不重复请求刷新。
-    private func publishWidgetSnapshot() {
-        var snapshot = makeWidgetSnapshot()
-        if let last = lastWidgetSnapshot {
-            var probe = snapshot
-            probe.updatedAt = last.updatedAt
-            if probe == last { return }
-        }
-        lastWidgetSnapshot = snapshot
-        WidgetSyncService.update(snapshot)
+    /// 状态变化后仅在剩余任务数变化时刷新角标。
+    private func syncBadgeIfNeeded() {
+        guard lastBadgeCount != remainingTaskGroupCount else { return }
         syncAppBadge()
     }
 
     /// 同步桌面角标：数字为今日剩余学习任务组数，全部完成后自动清零。
     func syncAppBadge(requestPermission: Bool = false, completion: ((Bool) -> Void)? = nil) {
-        let summary = todayPlanSummary()
-        let remaining = summary.hasTasks ? max(0, summary.totalTasks - summary.completedTasks) : 0
-        let enabled = settings.widgetBadgeEnabledValue
+        let remaining = remainingTaskGroupCount
+        lastBadgeCount = remaining
+        let enabled = settings.appBadgeEnabledValue
         NotificationService.shared.updateBadge(
             count: remaining,
             enabled: enabled,
@@ -2168,8 +2128,8 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func setWidgetBadgeEnabled(_ enabled: Bool, completion: ((Bool) -> Void)? = nil) {
-        updateSettings { $0.widgetBadgeEnabled = enabled }
+    func setAppBadgeEnabled(_ enabled: Bool, completion: ((Bool) -> Void)? = nil) {
+        updateSettings { $0.appBadgeEnabled = enabled }
         if enabled {
             syncAppBadge(requestPermission: true, completion: completion)
         } else {
@@ -2177,20 +2137,4 @@ final class AppStore: ObservableObject {
         }
     }
 
-    /// 整体打卡连续天数：今天没打卡时从昨天开始倒推（用于桌面小组件与预览）。
-    func overallStreakDays() -> Int {
-        let calendar = Calendar.current
-        var cursor = calendar.startOfDay(for: Date())
-        if !isPlanCheckedIn(record: state.studyLog[Self.dayKey(cursor)]) {
-            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: cursor) else { return 0 }
-            cursor = yesterday
-        }
-        var count = 0
-        while let rec = state.studyLog[Self.dayKey(cursor)], isPlanCheckedIn(record: rec) {
-            count += 1
-            guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
-            cursor = prev
-        }
-        return count
-    }
 }

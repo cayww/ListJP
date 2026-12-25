@@ -13,29 +13,16 @@ let package = Package(
             name: "NihonList",
             targets: ["NihonList"]
         ),
-        // WidgetKit extension for the home screen and lock screen.
-        .library(
-            name: "NihonListWidget",
-            targets: ["NihonListWidget"]
-        ),
     ],
     targets: [
         .target(
-            name: "NihonListShared"
-        ),
-        .target(
             name: "NihonList",
-            dependencies: ["NihonListShared"],
             resources: [
                 .process("Resources"),
             ],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
             ]
-        ),
-        .target(
-            name: "NihonListWidget",
-            dependencies: ["NihonListShared"]
         ),
     ],
     swiftLanguageModes: [.v5]

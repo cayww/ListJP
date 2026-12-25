@@ -35,7 +35,7 @@ final class NotificationService {
         }
     }
 
-    /// 更新桌面图标角标。首次在桌面设置页开启时再请求角标权限，避免启动即弹窗。
+    /// 更新桌面图标角标。首次在桌面角标设置页开启时再请求角标权限，避免启动即弹窗。
     func updateBadge(
         count: Int,
         enabled: Bool,

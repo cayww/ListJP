@@ -44,13 +44,13 @@ struct SettingsView: View {
 
                 Section("桌面") {
                     NavigationLink {
-                        DesktopWidgetSettingsView()
+                        AppBadgeSettingsView()
                     } label: {
                         IconRow(
-                            icon: "square.grid.2x2.fill",
+                            icon: "app.badge.fill",
                             color: .brandAccent,
-                            title: "小组件与角标",
-                            detail: "桌面查看今日进度"
+                            title: "桌面角标",
+                            detail: store.settings.appBadgeEnabledValue ? "显示剩余任务数" : "已关闭"
                         )
                     }
                 }
