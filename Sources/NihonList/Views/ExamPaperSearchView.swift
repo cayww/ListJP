@@ -23,7 +23,7 @@ struct ExamPaperSearchView: View {
     private static let rows: [ExamRow] = ExamStore.shared.allExams.map { exam in
         ExamRow(
             exam: exam,
-            text: "\(exam.title) \(exam.tag ?? "") \(exam.examID ?? "")".lowercased()
+            text: SearchTextNormalizer.normalize("\(exam.title) \(exam.tag ?? "") \(exam.examID ?? "")")
         )
     }
 
@@ -42,10 +42,7 @@ struct ExamPaperSearchView: View {
     )
 
     private func makeSnapshot(query: String) -> Snapshot {
-        let tokens = query
-            .lowercased()
-            .split(whereSeparator: \.isWhitespace)
-            .map(String.init)
+        let tokens = SearchIndex.tokens(from: query)
         guard !tokens.isEmpty else { return Self.emptySnapshot }
 
         let scoped = Self.rows.filter { row in

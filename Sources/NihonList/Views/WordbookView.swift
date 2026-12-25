@@ -66,7 +66,7 @@ struct WordbookView: View {
                 if !sentence.j.isEmpty { fields.append(sentence.j) }
                 if !sentence.z.isEmpty { fields.append(sentence.z) }
             }
-            let text = fields.joined(separator: " ").lowercased()
+            let text = SearchTextNormalizer.normalize(fields.joined(separator: " "))
             return tokens.allSatisfy { text.contains($0) }
         }
     }

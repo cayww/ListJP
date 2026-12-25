@@ -486,7 +486,7 @@ struct NotesListView: View {
         let filtered: [(key: String, note: UserNote)] = toks.isEmpty ? allEntries : allEntries.filter { entry in
             let info = title(for: entry.key)
             let inkTag = entry.note.hasInk ? "手写" : ""
-            let text = "\(entry.note.content) \(inkTag) \(entry.key) \(info.title) \(info.subtitle) \(info.kind)".lowercased()
+            let text = SearchTextNormalizer.normalize("\(entry.note.content) \(inkTag) \(entry.key) \(info.title) \(info.subtitle) \(info.kind)")
             return toks.allSatisfy { text.contains($0) }
         }
 

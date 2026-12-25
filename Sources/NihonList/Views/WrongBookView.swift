@@ -37,7 +37,7 @@ struct WrongBookView: View {
             if let ci = entry.correctIndex, ci >= 0, ci < options.count {
                 fields.append(options[ci])
             }
-            let text = fields.joined(separator: " ").lowercased()
+            let text = SearchTextNormalizer.normalize(fields.joined(separator: " "))
             return tokens.allSatisfy { text.contains($0) }
         }
     }

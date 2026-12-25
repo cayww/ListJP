@@ -42,7 +42,7 @@ struct SearchView: View {
     }
 
     private static func makeRows(_ words: [VocabWord]) -> [SearchRow] {
-        words.map { SearchRow(word: $0, text: "\($0.w) \($0.k) \($0.m)".lowercased()) }
+        words.map { SearchRow(word: $0, text: SearchTextNormalizer.normalize("\($0.w) \($0.k) \($0.m)")) }
     }
 
     private static let standardRows: [SearchRow] = makeRows(VocabStore.shared.allWords(in: .standard))
@@ -89,7 +89,7 @@ struct SearchView: View {
 
     private func makeSnapshot(query: String) -> Snapshot {
         let rows = scopeRows
-        let tokens = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        let tokens = SearchIndex.tokens(from: query)
         guard !tokens.isEmpty else { return Self.emptySnapshot }
         let matched = rows.filter { row in
             tokens.allSatisfy { row.text.contains($0) }

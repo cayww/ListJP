@@ -99,7 +99,7 @@ struct GrammarLibraryView: View {
 
     private func makeSnapshot(query: String, searching: Bool) -> Snapshot {
         let scopePoints = self.scopePoints
-        let tokens = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        let tokens = SearchIndex.tokens(from: query)
         // 搜索模式且还没输入关键词：不列出全部语法，只给输入提示。
         if searching, tokens.isEmpty {
             return Snapshot(

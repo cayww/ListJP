@@ -652,9 +652,9 @@ enum StudySearchEngine {
 // MARK: - 关键词匹配与高亮
 
 enum MatchText {
-    /// 所有关键词都出现（不区分大小写）才算命中。
+    /// 所有关键词都出现（不区分大小写，繁简等价）才算命中。
     static func matches(_ fields: [String], tokens: [String]) -> Bool {
-        let text = fields.joined(separator: " ").lowercased()
+        let text = SearchTextNormalizer.normalize(fields.joined(separator: " "))
         return tokens.allSatisfy { !$0.isEmpty && text.contains($0) }
     }
 
@@ -665,10 +665,15 @@ enum MatchText {
                 .replacingOccurrences(of: "\n", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !compact.isEmpty else { continue }
+            let converted = SearchTextNormalizer.convert(compact)
             var first: Range<String.Index>?
             for token in tokens where !token.isEmpty {
                 if let r = compact.range(of: token, options: [.caseInsensitive]) {
                     if first == nil || r.lowerBound < first!.lowerBound { first = r }
+                }
+                if let r = converted.range(of: token, options: [.caseInsensitive]),
+                   let original = originalRange(r, in: converted, original: compact) {
+                    if first == nil || original.lowerBound < first!.lowerBound { first = original }
                 }
             }
             guard let hit = first else { continue }
@@ -684,12 +689,14 @@ enum MatchText {
 
     /// 把文本里所有命中的关键词标成品牌色加粗。
     static func highlighted(_ text: String, tokens: [String]) -> AttributedString {
+        let converted = SearchTextNormalizer.convert(text)
         var ranges: [Range<String.Index>] = []
         for token in tokens where !token.isEmpty {
-            var searchStart = text.startIndex
-            while searchStart < text.endIndex,
-                  let r = text.range(of: token, options: [.caseInsensitive], range: searchStart..<text.endIndex) {
-                ranges.append(r)
+            var searchStart = converted.startIndex
+            while searchStart < converted.endIndex,
+                  let r = converted.range(of: token, options: [.caseInsensitive], range: searchStart..<converted.endIndex),
+                  let original = originalRange(r, in: converted, original: text) {
+                ranges.append(original)
                 searchStart = r.upperBound
             }
         }
@@ -719,6 +726,14 @@ enum MatchText {
             out.append(AttributedString(String(text[cursor...])))
         }
         return out
+    }
+
+    /// 把归一化文本中的命中范围按 UTF-16 偏移映射回原文（词表映射保证两边长度一致）。
+    private static func originalRange(_ range: Range<String.Index>, in converted: String, original: String) -> Range<String.Index>? {
+        let lower = range.lowerBound.utf16Offset(in: converted)
+        let upper = range.upperBound.utf16Offset(in: converted)
+        guard lower <= upper, upper <= original.utf16.count else { return nil }
+        return String.Index(utf16Offset: lower, in: original)..<String.Index(utf16Offset: upper, in: original)
     }
 }
 

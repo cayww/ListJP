@@ -190,12 +190,12 @@ struct SentenceHistoryView: View {
     private var records: [SentenceAnalysisRecord] { store.sentenceAnalyses() }
 
     private var filtered: [SentenceAnalysisRecord] {
-        let key = settledQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = SearchTextNormalizer.normalize(settledQuery.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !key.isEmpty else { return records }
         return records.filter {
-            $0.sentence.localizedStandardContains(key)
-                || $0.reference.localizedStandardContains(key)
-                || $0.result.localizedStandardContains(key)
+            SearchTextNormalizer.normalize($0.sentence).contains(key)
+                || SearchTextNormalizer.normalize($0.reference).contains(key)
+                || SearchTextNormalizer.normalize($0.result).contains(key)
         }
     }
 

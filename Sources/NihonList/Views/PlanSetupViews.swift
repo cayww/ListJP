@@ -22,12 +22,12 @@ struct PlanSourcePickerView: View {
 
     private func matches(_ option: PlanSourceOption, tokens: [String]) -> Bool {
         guard !tokens.isEmpty else { return true }
-        let text = "\(option.title) \(option.note) \(option.summary)".lowercased()
+        let text = SearchTextNormalizer.normalize("\(option.title) \(option.note) \(option.summary)")
         return tokens.allSatisfy { text.contains($0) }
     }
 
     private var levelSources: [PlanSourceOption] {
-        let tokens = settledQuery.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        let tokens = SearchIndex.tokens(from: settledQuery)
         return allSources.filter { option in
             guard case .level = option.kind else { return false }
             return matches(option, tokens: tokens)
@@ -35,7 +35,7 @@ struct PlanSourcePickerView: View {
     }
 
     private var collectionSources: [PlanSourceOption] {
-        let tokens = settledQuery.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        let tokens = SearchIndex.tokens(from: settledQuery)
         return allSources.filter { option in
             guard case .collection = option.kind else { return false }
             return matches(option, tokens: tokens)

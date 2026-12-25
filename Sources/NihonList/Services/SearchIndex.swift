@@ -24,7 +24,7 @@ struct ExampleHit: Identifiable, Hashable {
         self.jp = jp
         self.zh = zh
         self.reading = reading
-        self.searchText = "\(jp) \(zh) \(reading ?? "") \(title)".lowercased()
+        self.searchText = SearchTextNormalizer.normalize("\(jp) \(zh) \(reading ?? "") \(title)")
     }
 }
 
@@ -64,7 +64,7 @@ struct ExamQuestionHit: Identifiable, Hashable {
         self.options = options
         self.analysis = analysis
         self.correctIndex = correctIndex
-        self.searchText = ([stem, analysis, categoryTitle] + options).joined(separator: " ").lowercased()
+        self.searchText = SearchTextNormalizer.normalize(([stem, analysis, categoryTitle] + options).joined(separator: " "))
     }
 }
 
@@ -77,8 +77,7 @@ struct ExamSearchIndex {
 /// 本地搜索索引构建与过滤：纯函数，不触碰界面状态，可在后台线程执行。
 enum SearchIndex {
     static func tokens(from query: String) -> [String] {
-        query.trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
+        SearchTextNormalizer.normalize(query.trimmingCharacters(in: .whitespacesAndNewlines))
             .split(whereSeparator: \.isWhitespace)
             .map(String.init)
     }
