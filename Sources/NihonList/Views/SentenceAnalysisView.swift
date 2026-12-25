@@ -11,16 +11,9 @@ struct SentenceAnalysisView: View {
     @State private var result: String? = nil
     @State private var loading = false
     @State private var errorText: String? = nil
-    @State private var showClearHistory = false
+    @State private var showHistory = false
     /// 请求令牌：换句子或重新发起时递增，避免旧请求回写覆盖新结果。
     @State private var requestToken = 0
-
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "M月d日 HH:mm"
-        return f
-    }()
 
     init(initialSentence: String? = nil, initialReference: String? = nil) {
         _sentence = State(initialValue: initialSentence ?? "")
@@ -34,7 +27,6 @@ struct SentenceAnalysisView: View {
     private var configured: Bool { AIService.isConfigured(store.settings) }
 
     var body: some View {
-        let history = store.sentenceAnalyses()
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -106,10 +98,6 @@ struct SentenceAnalysisView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
                     }
-
-                    if !history.isEmpty {
-                        historySection(history)
-                    }
                 }
                 .padding(16)
             }
@@ -117,6 +105,14 @@ struct SentenceAnalysisView: View {
             .navigationTitle("句法解析")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showHistory = true
+                    } label: {
+                        Label("历史记录", systemImage: "clock.arrow.circlepath")
+                    }
+                    .accessibilityLabel("历史记录")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
@@ -140,110 +136,11 @@ struct SentenceAnalysisView: View {
                         ?? store.cachedAIExplanation(kind: .sentence, id: key)
                 }
             }
-            .alert("清空历史记录", isPresented: $showClearHistory) {
-                Button("清空", role: .destructive) {
-                    store.clearSentenceAnalyses()
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("将删除全部句法解析历史记录，无法恢复。")
-            }
+        }
+        .sheet(isPresented: $showHistory) {
+            SentenceHistoryView()
         }
         .presentationDragIndicator(.visible)
-    }
-
-    // MARK: - 历史记录
-
-    private func historySection(_ history: [SentenceAnalysisRecord]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("历史记录")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.primary)
-                Text("\(history.count)")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .monospacedDigit()
-                Spacer(minLength: 8)
-                Button("清空") {
-                    showClearHistory = true
-                }
-                .font(.system(size: 13))
-                .foregroundColor(.brandAccent)
-            }
-            VStack(spacing: 0) {
-                ForEach(Array(history.enumerated()), id: \.element.id) { index, record in
-                    if index > 0 {
-                        Divider()
-                    }
-                    historyRow(record)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
-        }
-    }
-
-    private func historyRow(_ record: SentenceAnalysisRecord) -> some View {
-        let isCurrent = record.sentence == cacheKey && result == record.result
-        return HStack(alignment: .top, spacing: 8) {
-            Button {
-                selectHistory(record)
-            } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(record.sentence)
-                        .font(.system(size: 15))
-                        .foregroundColor(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 8) {
-                        Text(Self.dateFormatter.string(from: record.updatedAt))
-                            .font(.system(size: 12))
-                            .foregroundColor(.secondary)
-                        if !record.reference.isEmpty {
-                            Text("含参考译文")
-                                .font(.system(size: 12))
-                                .foregroundColor(.secondary)
-                        }
-                        if isCurrent {
-                            Text("当前")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(.brandAccent)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                store.deleteSentenceAnalysis(sentence: record.sentence)
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 16))
-                    .foregroundColor(Color.secondary.opacity(0.55))
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("删除这条记录")
-        }
-        .padding(.vertical, 8)
-    }
-
-    private func selectHistory(_ record: SentenceAnalysisRecord) {
-        requestToken += 1
-        loading = false
-        errorText = nil
-        reference = record.reference
-        if sentence != record.sentence {
-            // 赋值后 onChange 会从历史记录 / 缓存同步 result。
-            sentence = record.sentence
-        }
-        result = record.result
     }
 
     private func analyze(force: Bool) {
@@ -275,5 +172,184 @@ struct SentenceAnalysisView: View {
                 loading = false
             }
         }
+    }
+}
+
+
+// MARK: - 历史记录页
+
+/// 句法解析历史：独立页面查看与搜索，详情只用于阅读，不会回填到解析页。
+struct SentenceHistoryView: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var query = ""
+    @State private var settledQuery = ""
+    @State private var showClearConfirm = false
+
+    private var records: [SentenceAnalysisRecord] { store.sentenceAnalyses() }
+
+    private var filtered: [SentenceAnalysisRecord] {
+        let key = settledQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return records }
+        return records.filter {
+            $0.sentence.localizedStandardContains(key)
+                || $0.reference.localizedStandardContains(key)
+                || $0.result.localizedStandardContains(key)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            content
+                .background(AppBackground())
+                .navigationTitle("句法解析历史")
+                .navigationBarTitleDisplayMode(.inline)
+                .searchable(
+                    text: $query,
+                    placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "搜索句子或译文"
+                )
+                .onDebouncedSearch(query) { settledQuery = $0 }
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        if !records.isEmpty {
+                            Button("清空", role: .destructive) {
+                                showClearConfirm = true
+                            }
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("完成") { dismiss() }
+                    }
+                }
+                .alert("清空历史记录", isPresented: $showClearConfirm) {
+                    Button("清空", role: .destructive) {
+                        store.clearSentenceAnalyses()
+                    }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("将删除全部句法解析历史记录，无法恢复。")
+                }
+        }
+        .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if records.isEmpty {
+            ContentUnavailableView(
+                "还没有历史记录",
+                systemImage: "clock.arrow.circlepath",
+                description: Text("完成一次句法解析后，记录会保存在这里。")
+            )
+        } else if filtered.isEmpty {
+            ContentUnavailableView.search(text: settledQuery)
+        } else {
+            List {
+                ForEach(filtered) { record in
+                    NavigationLink {
+                        SentenceHistoryDetailView(record: record)
+                    } label: {
+                        historyRow(record)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            store.deleteSentenceAnalysis(sentence: record.sentence)
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+        }
+    }
+
+    private func historyRow(_ record: SentenceAnalysisRecord) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(record.sentence)
+                .font(.system(size: 15))
+                .foregroundColor(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Text(SentenceHistoryDate.text(record.updatedAt))
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                if !record.reference.isEmpty {
+                    Text("含参考译文")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+/// 单条解析记录详情：只读查看原句、参考译文与完整解析，不回填到解析输入框。
+struct SentenceHistoryDetailView: View {
+    let record: SentenceAnalysisRecord
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                detailCard(title: "原句") {
+                    Text(record.sentence)
+                        .font(.system(size: 16))
+                        .foregroundColor(.primary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !record.reference.isEmpty {
+                    detailCard(title: "参考译文") {
+                        Text(record.reference)
+                            .font(.system(size: 15))
+                            .foregroundColor(.primary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                detailCard(title: "结构解析") {
+                    MarkdownContentView(source: record.result)
+                }
+                Text("更新于 \(SentenceHistoryDate.text(record.updatedAt))")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(16)
+        }
+        .background(AppBackground())
+        .navigationTitle("解析详情")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func detailCard<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.primary)
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+    }
+}
+
+private enum SentenceHistoryDate {
+    static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日 HH:mm"
+        return f
+    }()
+
+    static func text(_ date: Date) -> String {
+        formatter.string(from: date)
     }
 }

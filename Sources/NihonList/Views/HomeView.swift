@@ -106,7 +106,7 @@ struct HomeView: View {
             let contentMaxWidth: CGFloat = isPadWide ? 1120 : (isPadLayout ? 780 : .infinity)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: isPadWide ? 18 : 16) {
+                VStack(alignment: .leading, spacing: isPadWide ? 18 : (isPadLayout ? 16 : 12)) {
                     header
                     if isPadWide {
                         // iPad 横屏：左栏主卡与打卡，中栏学习本，右栏工具；顶部标题与设置通栏。
@@ -457,61 +457,61 @@ struct HomeView: View {
 
     // MARK: - 学习本 / 工具入口
 
+    private var compactColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 4), count: 5)
+    }
+
     private var booksCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("学习本")
-            VStack(spacing: 0) {
-                entryRow(icon: "star", title: "生词本", count: store.starredWords().count, unit: "个生词") {
+        sectionCard("学习本") {
+            LazyVGrid(columns: compactColumns, spacing: 6) {
+                compactEntry(icon: "star", title: "生词本", count: store.starredWords().count, unit: "个生词") {
                     sheetItem = .wordbook
                 }
-                rowDivider
-                entryRow(icon: "text.book.closed", title: "语法本", count: store.starredGrammarCount(), unit: "条语法") {
+                compactEntry(icon: "text.book.closed", title: "语法本", count: store.starredGrammarCount(), unit: "条语法") {
                     sheetItem = .grammarBook
                 }
-                rowDivider
-                entryRow(icon: "bookmark", title: "错题本", count: store.wrongBookEntries(kind: .wrong).count, unit: "道错题") {
+                compactEntry(icon: "bookmark", title: "错题本", count: store.wrongBookEntries(kind: .wrong).count, unit: "道错题") {
                     sheetItem = .wrongBook
                 }
-                rowDivider
-                entryRow(icon: "heart", title: "收藏本", count: store.favoriteCount(), unit: "道收藏") {
+                compactEntry(icon: "heart", title: "收藏本", count: store.favoriteCount(), unit: "道收藏") {
                     sheetItem = .favoriteBook
                 }
-                rowDivider
-                entryRow(icon: "note.text", title: "笔记本", count: store.allNotes().count, unit: "篇笔记") {
+                compactEntry(icon: "note.text", title: "笔记本", count: store.allNotes().count, unit: "篇笔记") {
                     sheetItem = .notes
                 }
             }
-            .padding(.horizontal, 14)
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
         }
     }
 
     private var toolsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("工具")
-            VStack(spacing: 0) {
-                entryRow(icon: "magnifyingglass", title: "全部搜索", count: nil, unit: nil) {
+        sectionCard("工具") {
+            LazyVGrid(columns: compactColumns, spacing: 6) {
+                compactEntry(icon: "magnifyingglass", title: "全部搜索", count: nil, unit: nil) {
                     sheetItem = .search
                 }
-                rowDivider
-                entryRow(icon: "chart.bar", title: "学习统计", count: nil, unit: nil) {
+                compactEntry(icon: "chart.bar", title: "学习统计", count: nil, unit: nil) {
                     sheetItem = .stats
                 }
-                rowDivider
-                entryRow(icon: "checkmark.seal", title: "真题成绩", count: nil, unit: nil) {
+                compactEntry(icon: "checkmark.seal", title: "真题成绩", count: nil, unit: nil) {
                     sheetItem = .examRecords
                 }
-                rowDivider
-                entryRow(icon: "a.square", title: "五十音表", count: nil, unit: nil) {
+                compactEntry(icon: "a.square", title: "五十音表", count: nil, unit: nil) {
                     sheetItem = .kana
                 }
-                rowDivider
-                entryRow(icon: "list.bullet.indent", title: "句法解析", count: nil, unit: nil) {
+                compactEntry(icon: "list.bullet.indent", title: "句法解析", count: nil, unit: nil) {
                     sheetItem = .sentence
                 }
             }
-            .padding(.horizontal, 14)
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
+        }
+    }
+
+    private func sectionCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionTitle(title)
+            content()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.card))
         }
     }
 
@@ -522,38 +522,39 @@ struct HomeView: View {
             .padding(.leading, 6)
     }
 
-    private var rowDivider: some View {
-        Rectangle()
-            .fill(Color(.separator))
-            .frame(height: 0.5)
-            .padding(.leading, 36)
-    }
-
-    private func entryRow(icon: String, title: String, count: Int?, unit: String?, action: @escaping () -> Void) -> some View {
+    private func compactEntry(
+        icon: String,
+        title: String,
+        count: Int?,
+        unit: String?,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.system(size: 18, weight: .regular))
                     .foregroundColor(.primary)
-                    .frame(width: 24, height: 24)
+                    .frame(height: 22)
                 Text(title)
-                    .font(.system(size: 17))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundColor(.primary)
-                Spacer(minLength: 8)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 if let count {
                     Text(unit.map { "\(count) \($0)" } ?? "\(count)")
-                        .font(.system(size: 15))
+                        .font(.system(size: 10))
                         .monospacedDigit()
                         .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color.secondary.opacity(0.5))
             }
-            .frame(minHeight: 48)
+            .frame(maxWidth: .infinity)
+            .frame(height: 58)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(count.map { "\(title)，\($0) \(unit ?? "")" } ?? title)
     }
 
     // MARK: - Sheets
