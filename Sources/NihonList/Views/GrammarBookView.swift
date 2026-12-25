@@ -27,30 +27,33 @@ struct GrammarBookView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
-                        ForEach(points) { point in
-                            Button {
-                                detailPoint = point
-                            } label: {
-                                HStack(spacing: 6) {
-                                    GrammarRow(point: point, showsLevel: true)
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(Color.secondary.opacity(0.5))
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    pendingRemove = point
+                        Section {
+                            ForEach(points) { point in
+                                Button {
+                                    detailPoint = point
                                 } label: {
-                                    Label("移出", systemImage: "star.slash")
+                                    HStack(spacing: 6) {
+                                        GrammarRow(point: point, showsLevel: true)
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundColor(Color.secondary.opacity(0.5))
+                                    }
+                                    .contentShape(Rectangle())
                                 }
-                                .tint(.red)
+                                .buttonStyle(.plain)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) {
+                                        pendingRemove = point
+                                    } label: {
+                                        Label("移出", systemImage: "star.slash")
+                                    }
+                                    .tint(.red)
+                                }
                             }
                         }
                     }
-                    .listStyle(.plain)
+                    .listStyle(.insetGrouped)
+                    .listSectionSpacing(8)
                 }
             }
             .navigationTitle("语法本（\(points.count)）")

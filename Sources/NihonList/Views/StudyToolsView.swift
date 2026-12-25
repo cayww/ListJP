@@ -7,6 +7,7 @@ struct StudyToolsView: View {
     @Environment(\.dismiss) private var dismiss
 
     private enum Tool: String, Identifiable {
+        case search
         case wordbook
         case grammarBook
         case wrongBook
@@ -23,6 +24,15 @@ struct StudyToolsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    toolRow(
+                        icon: "magnifyingglass",
+                        color: .brandAccent,
+                        title: "全部搜索",
+                        detail: "一次搜索生词、语法、错题、收藏、笔记与试卷题目"
+                    ) { tool = .search }
+                }
+
                 Section("学习本") {
                     toolRow(
                         icon: "star.fill",
@@ -78,6 +88,7 @@ struct StudyToolsView: View {
             }
             .sheet(item: $tool) { item in
                 switch item {
+                case .search: StudySearchView()
                 case .wordbook: WordbookView()
                 case .grammarBook: GrammarBookView()
                 case .wrongBook: WrongBookView(kind: .wrong)
