@@ -37,6 +37,11 @@ struct ExamStudyView: View {
         ExamStore.shared.allExams.count
     }
 
+    /// 与单词 / 语法页统一的标题结构：主标题为当前级别，副标题为试卷数量。
+    private var pageTitle: String { selectedLevel }
+    private var pageSubtitle: String { "\(exams.count) 套真题" }
+    private var listSectionTitle: String { "\(pageTitle) · \(pageSubtitle)" }
+
     var body: some View {
         Group {
             if isWide {
@@ -112,7 +117,7 @@ struct ExamStudyView: View {
         Menu {
             sortMenuContent
         } label: {
-            Image(systemName: "arrow.up.arrow.down")
+            Image(systemName: StudyTopBarMetrics.sortSymbol)
                 .font(.system(size: 16, weight: .medium))
                 .foregroundColor(.primary)
                 .frame(width: StudyTopBarMetrics.glassButtonSize, height: StudyTopBarMetrics.glassButtonSize)
@@ -251,7 +256,7 @@ struct ExamStudyView: View {
                     sidebarIcon("magnifyingglass") { sheetItem = .search }
                 }
 
-                Text("大屏刷题更沉浸，选一个级别开始吧。")
+                Text("笔下见真章，分数不撒谎。")
                     .font(.system(size: 15))
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -357,24 +362,34 @@ struct ExamStudyView: View {
     }
 
     private var mainHeader: some View {
-        HStack(spacing: 12) {
-            Text("\(selectedLevel) · \(exams.count) 套真题")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundColor(.primary)
-            Spacer(minLength: 0)
-            Menu {
-                sortMenuContent
-            } label: {
-                Image(systemName: "arrow.up.arrow.down")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(.primary)
-                    .frame(width: 36, height: 40)
-                    .contentShape(Rectangle())
+        GeometryReader { geo in
+            let showsText = geo.size.width >= StudyTopBarMetrics.wideHeaderLabelMinWidth
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pageTitle)
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                    Text(pageSubtitle)
+                        .font(.system(size: 15))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Menu {
+                    sortMenuContent
+                } label: {
+                    StudyHeaderMenuLabel(
+                        title: "排序",
+                        systemImage: StudyTopBarMetrics.sortSymbol,
+                        showsText: showsText
+                    )
+                }
             }
-            .accessibilityLabel("试卷排序")
+            .padding(.horizontal, 20)
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 6)
+        .frame(height: 56)
         .background(.bar)
     }
 
@@ -405,7 +420,7 @@ struct ExamStudyView: View {
                 Section {
                     examRows
                 } header: {
-                    Text("\(selectedLevel) · \(exams.count) 套真题")
+                    Text(listSectionTitle)
                         .font(.system(size: 13))
                         .foregroundColor(.secondary)
                         .textCase(nil)

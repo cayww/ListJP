@@ -55,7 +55,7 @@ struct StudyView: View {
                     Divider()
                     VStack(spacing: 0) {
                         iPadMainHeader
-                        wordList
+                        wordList(showsSectionHeader: false)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -63,7 +63,7 @@ struct StudyView: View {
                 VStack(spacing: 0) {
                     topBar
                     taskChipsRow
-                    wordList
+                    wordList(showsSectionHeader: true)
                 }
             }
         }
@@ -134,6 +134,23 @@ struct StudyView: View {
         if totalTaskCount == 0 { return "今天没有任务" }
         if doneTaskCount == totalTaskCount { return "今日任务已完成" }
         return "今日共 \(totalTaskCount) 项，还剩 \(totalTaskCount - doneTaskCount) 项"
+    }
+
+    /// 单词页统一标题：主标题为当前词单，副标题为数量（筛选时带筛选条件）。
+    private var pageTitle: String { task?.displayName ?? "今日任务" }
+
+    private var pageSubtitle: String {
+        let count = "\(words.count) 词"
+        return wordFilter == .all ? count : "\(wordFilter.title) · \(count)"
+    }
+
+    private var listSectionTitle: String { "\(pageTitle) · \(pageSubtitle)" }
+
+    private var listSectionHeader: some View {
+        Text(listSectionTitle)
+            .font(.system(size: 13))
+            .foregroundColor(.secondary)
+            .textCase(nil)
     }
 
     private var topBar: some View {
@@ -316,31 +333,36 @@ struct StudyView: View {
         }
     }
 
+    @ViewBuilder
+    private var displayModeMenuContent: some View {
+        ForEach(DisplayMode.allCases) { mode in
+            Button {
+                store.updateSettings { $0.displayMode = mode }
+                revealed.removeAll()
+            } label: {
+                HStack {
+                    Text(mode.title)
+                    if settings.displayMode == mode { Image(systemName: "checkmark") }
+                }
+            }
+        }
+        Divider()
+        ForEach(TapBehavior.allCases) { behavior in
+            Button {
+                store.updateSettings { $0.tapBehavior = behavior }
+                revealed.removeAll()
+            } label: {
+                HStack {
+                    Text(behavior.title)
+                    if settings.tapBehavior == behavior { Image(systemName: "checkmark") }
+                }
+            }
+        }
+    }
+
     private var displayModeMenu: some View {
         Menu {
-            ForEach(DisplayMode.allCases) { mode in
-                Button {
-                    store.updateSettings { $0.displayMode = mode }
-                    revealed.removeAll()
-                } label: {
-                    HStack {
-                        Text(mode.title)
-                        if settings.displayMode == mode { Image(systemName: "checkmark") }
-                    }
-                }
-            }
-            Divider()
-            ForEach(TapBehavior.allCases) { behavior in
-                Button {
-                    store.updateSettings { $0.tapBehavior = behavior }
-                    revealed.removeAll()
-                } label: {
-                    HStack {
-                        Text(behavior.title)
-                        if settings.tapBehavior == behavior { Image(systemName: "checkmark") }
-                    }
-                }
-            }
+            displayModeMenuContent
         } label: {
             Label("显示与点击", systemImage: "eye")
         }
@@ -358,21 +380,59 @@ struct StudyView: View {
         }
     }
 
-    private var filterMenu: some View {
-        Menu {
-            ForEach(WordFilter.allCases) { filter in
-                Button {
-                    wordFilter = filter
-                    revealed.removeAll()
-                } label: {
-                    HStack {
-                        Text(filter.title)
-                        if wordFilter == filter { Image(systemName: "checkmark") }
-                    }
+    @ViewBuilder
+    private var filterMenuContent: some View {
+        ForEach(WordFilter.allCases) { filter in
+            Button {
+                wordFilter = filter
+                revealed.removeAll()
+            } label: {
+                HStack {
+                    Text(filter.title)
+                    if wordFilter == filter { Image(systemName: "checkmark") }
                 }
             }
+        }
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            filterMenuContent
         } label: {
             Label("筛选当前词单", systemImage: "line.3.horizontal.decrease.circle")
+        }
+    }
+
+    private func headerFilterMenu(showsText: Bool) -> some View {
+        Menu {
+            filterMenuContent
+        } label: {
+            StudyHeaderMenuLabel(
+                title: "筛选当前词单",
+                systemImage: "line.3.horizontal.decrease.circle",
+                showsText: showsText,
+                tint: wordFilter == .all ? .primary : .brandAccent
+            )
+        }
+    }
+
+    private func headerSortMenu(showsText: Bool) -> some View {
+        Menu {
+            sortMenuContent
+        } label: {
+            StudyHeaderMenuLabel(
+                title: "排序",
+                systemImage: StudyTopBarMetrics.sortSymbol,
+                showsText: showsText
+            )
+        }
+    }
+
+    private func headerDisplayModeMenu(showsText: Bool) -> some View {
+        Menu {
+            displayModeMenuContent
+        } label: {
+            StudyHeaderMenuLabel(title: "显示与点击", systemImage: "eye", showsText: showsText)
         }
     }
 
@@ -439,9 +499,11 @@ struct StudyView: View {
                             revealed.removeAll()
                         } label: {
                             HStack(spacing: 10) {
+                                let selected = task?.id == t.id
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(t.displayName)
-                                        .font(.system(size: 17, weight: task?.id == t.id ? .semibold : .regular))
+                                        .font(.system(size: 17, weight: selected ? .semibold : .regular))
+                                        .foregroundColor(selected ? .brandAccent : .primary)
                                     Text(t.kind.title)
                                         .font(.system(size: 14))
                                         .foregroundColor(.secondary)
@@ -451,10 +513,16 @@ struct StudyView: View {
                                     Image(systemName: "checkmark.circle.fill")
                                         .foregroundColor(.doneGreen)
                                 }
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(.brandAccent)
+                                }
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .listRowBackground(task?.id == t.id ? Color.brandAccent.opacity(0.12) : nil)
                     }
                 }
                 Section("工具") {
@@ -484,30 +552,37 @@ struct StudyView: View {
     }
 
     private var iPadMainHeader: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(task?.displayName ?? "今日任务")
-                    .font(.system(size: 20, weight: .semibold))
-                Text(wordFilter == .all ? "\(words.count) 词" : "\(wordFilter.title) · \(words.count) 词")
-                    .font(.system(size: 15))
-                    .foregroundColor(.secondary)
+        GeometryReader { geo in
+            let showsText = geo.size.width >= StudyTopBarMetrics.wideHeaderLabelMinWidth
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pageTitle)
+                        .font(.system(size: 20, weight: .semibold))
+                        .lineLimit(1)
+                    Text(pageSubtitle)
+                        .font(.system(size: 15))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                headerSortMenu(showsText: showsText)
+                headerFilterMenu(showsText: showsText)
+                headerDisplayModeMenu(showsText: showsText)
             }
-            Spacer(minLength: 0)
-            sortMenu
-            filterMenu
-            displayModeMenu
+            .padding(.horizontal, 20)
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 6)
+        .frame(height: 56)
         .background(.bar)
     }
 
     // MARK: - Word list
 
-    private var wordList: some View {
+    private func wordList(showsSectionHeader: Bool) -> some View {
         List {
-            if words.isEmpty {
-                VStack(spacing: 10) {
+            Section {
+                if words.isEmpty {
+                    VStack(spacing: 10) {
                     if wordFilter != .all && !baseWords.isEmpty {
                         Image(systemName: "line.3.horizontal.decrease.circle")
                             .font(.system(size: 34))
@@ -532,15 +607,20 @@ struct StudyView: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 48)
-                .listRowSeparator(.hidden)
-            } else {
-                ForEach(Array(words.enumerated()), id: \.element.id) { index, word in
-                    row(for: word, index: index + 1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+                    .listRowSeparator(.hidden)
+                } else {
+                    ForEach(Array(words.enumerated()), id: \.element.id) { index, word in
+                        row(for: word, index: index + 1)
+                    }
+                    if !baseWords.isEmpty && masteredCount > 0 {
+                        masteredRow
+                    }
                 }
-                if !baseWords.isEmpty && masteredCount > 0 {
-                    masteredRow
+            } header: {
+                if showsSectionHeader {
+                    listSectionHeader
                 }
             }
             Section {
@@ -717,20 +797,25 @@ struct StudyView: View {
         }
     }
 
-    private var sortMenu: some View {
-        Menu {
-            ForEach(SortMode.allCases) { mode in
-                Button {
-                    store.setSortMode(mode)
-                } label: {
-                    HStack {
-                        Text(mode.title(sequential: store.plan?.config.sequential ?? true))
-                        if store.plan?.sortMode == mode { Image(systemName: "checkmark") }
-                    }
+    @ViewBuilder
+    private var sortMenuContent: some View {
+        ForEach(SortMode.allCases) { mode in
+            Button {
+                store.setSortMode(mode)
+            } label: {
+                HStack {
+                    Text(mode.title(sequential: store.plan?.config.sequential ?? true))
+                    if store.plan?.sortMode == mode { Image(systemName: "checkmark") }
                 }
             }
+        }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            sortMenuContent
         } label: {
-            Label("排序", systemImage: "arrow.up.arrow.down")
+            Label("排序", systemImage: StudyTopBarMetrics.sortSymbol)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundColor(.primary)
                 .frame(height: 44)

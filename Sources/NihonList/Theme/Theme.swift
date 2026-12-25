@@ -41,6 +41,37 @@ enum StudyTopBarMetrics {
     /// 交互式玻璃圆按钮按压/拖拽放大预留的透明边距：玻璃本身的渲染区域要比可见圆大一圈，
     /// 否则系统在按压或拖动时会按视图边界裁掉扩张部分。
     static let glassInteractiveSlop: CGFloat = 16
+    /// 三个学习页统一的排序图标。
+    static let sortSymbol = "arrow.up.arrow.down"
+    /// 大屏主屏标题栏：达到此宽度才给工具图标配文字，中屏宽度只显示图标。
+    static let wideHeaderLabelMinWidth: CGFloat = 620
+}
+
+/// 大屏主屏标题栏右侧的工具菜单标签：宽屏图标 + 文字，中屏只保留图标。
+struct StudyHeaderMenuLabel: View {
+    let title: String
+    let systemImage: String
+    let showsText: Bool
+    var tint: Color = .primary
+
+    var body: some View {
+        Group {
+            if showsText {
+                Label(title, systemImage: systemImage)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(tint)
+                    .frame(height: 40)
+                    .contentShape(Rectangle())
+            } else {
+                Image(systemName: systemImage)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(tint)
+                    .frame(width: 36, height: 40)
+                    .contentShape(Rectangle())
+            }
+        }
+        .accessibilityLabel(title)
+    }
 }
 
 /// 在更大的矩形内绘制固定直径的圆：给交互式液态玻璃的按压放大留出透明空间，避免被视图边界截断。

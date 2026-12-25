@@ -83,6 +83,23 @@ struct GrammarPlanStudyView: View {
         return "今日共 \(tasks.count) 项，还剩 \(tasks.count - doneCount) 项"
     }
 
+    /// 语法页统一标题：主标题为当前任务，副标题为数量（筛选时带筛选条件）。
+    private var pageTitle: String { task?.displayName ?? "今日语法" }
+
+    private var pageSubtitle: String {
+        let count = "\(taskPoints.count) 条语法"
+        return filter == .all ? count : "\(filter.title) · \(count)"
+    }
+
+    private var listSectionTitle: String { "\(pageTitle) · \(pageSubtitle)" }
+
+    private var listSectionHeader: some View {
+        Text(listSectionTitle)
+            .font(.system(size: 13))
+            .foregroundColor(.secondary)
+            .textCase(nil)
+    }
+
     var body: some View {
         Group {
             if horizontalSizeClass == .regular {
@@ -92,7 +109,7 @@ struct GrammarPlanStudyView: View {
                     Divider()
                     VStack(spacing: 0) {
                         iPadMainHeader
-                        planList
+                        planList(showsSectionHeader: false)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -100,7 +117,7 @@ struct GrammarPlanStudyView: View {
                 VStack(spacing: 0) {
                     topBar
                     taskChipsRow
-                    planList
+                    planList(showsSectionHeader: true)
                 }
             }
         }
@@ -288,10 +305,10 @@ struct GrammarPlanStudyView: View {
         .accessibilityLabel("更多")
     }
 
-    private var planList: some View {
+    private func planList(showsSectionHeader: Bool) -> some View {
         List {
-            if allTaskPoints.isEmpty {
-                Section {
+            Section {
+                if allTaskPoints.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "checkmark.seal")
                             .font(.system(size: 34))
@@ -303,9 +320,7 @@ struct GrammarPlanStudyView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 48)
                     .listRowSeparator(.hidden)
-                }
-            } else if baseTaskPoints.isEmpty {
-                Section {
+                } else if baseTaskPoints.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 34))
@@ -319,9 +334,7 @@ struct GrammarPlanStudyView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 44)
                     .listRowSeparator(.hidden)
-                }
-            } else if taskPoints.isEmpty {
-                Section {
+                } else if taskPoints.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "line.3.horizontal.decrease.circle")
                             .font(.system(size: 34))
@@ -335,13 +348,17 @@ struct GrammarPlanStudyView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 44)
                     .listRowSeparator(.hidden)
+                } else {
+                    ForEach(Array(taskPoints.enumerated()), id: \.element.id) { index, point in
+                        row(for: point, index: index + 1)
+                    }
+                    if masteredTaskCount > 0 {
+                        masteredRow
+                    }
                 }
-            } else {
-                ForEach(Array(taskPoints.enumerated()), id: \.element.id) { index, point in
-                    row(for: point, index: index + 1)
-                }
-                if masteredTaskCount > 0 {
-                    masteredRow
+            } header: {
+                if showsSectionHeader {
+                    listSectionHeader
                 }
             }
             Section {
@@ -427,10 +444,12 @@ struct GrammarPlanStudyView: View {
                         Button {
                             store.selectGrammarTask(item)
                         } label: {
+                            let selected = task?.id == item.id
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.displayName)
-                                        .font(.system(size: 17, weight: task?.id == item.id ? .semibold : .regular))
+                                        .font(.system(size: 17, weight: selected ? .semibold : .regular))
+                                        .foregroundColor(selected ? .brandAccent : .primary)
                                     Text(item.kind.title)
                                         .font(.system(size: 14))
                                         .foregroundColor(.secondary)
@@ -440,10 +459,16 @@ struct GrammarPlanStudyView: View {
                                     Image(systemName: "checkmark.circle.fill")
                                         .foregroundColor(.doneGreen)
                                 }
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(.brandAccent)
+                                }
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .listRowBackground(task?.id == item.id ? Color.brandAccent.opacity(0.12) : nil)
                     }
                 }
                 Section("工具") {
@@ -496,55 +521,93 @@ struct GrammarPlanStudyView: View {
     }
 
     private var iPadMainHeader: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(task?.displayName ?? "今日语法")
-                    .font(.system(size: 20, weight: .semibold))
-                Text(iPadTaskSubtitle)
-                    .font(.system(size: 15))
-                    .foregroundColor(.secondary)
+        GeometryReader { geo in
+            let showsText = geo.size.width >= StudyTopBarMetrics.wideHeaderLabelMinWidth
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pageTitle)
+                        .font(.system(size: 20, weight: .semibold))
+                        .lineLimit(1)
+                    Text(pageSubtitle)
+                        .font(.system(size: 15))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                headerSortMenu(showsText: showsText)
+                headerFilterMenu(showsText: showsText)
+                headerDisplayModeMenu(showsText: showsText)
             }
-            Spacer(minLength: 0)
-            sortMenu
-            filterMenu
-            displayModeMenu
+            .padding(.horizontal, 20)
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 6)
+        .frame(height: 56)
         .background(.bar)
     }
 
-    private var iPadTaskSubtitle: String {
-        guard let task else { return "今天没有任务" }
-        let prefix = filter == .all ? "" : "\(filter.title) · "
-        return "\(task.kind.title) · \(prefix)\(taskPoints.count) 条语法"
+    @ViewBuilder
+    private var displayModeMenuContent: some View {
+        ForEach(DisplayMode.allCases) { mode in
+            Button {
+                store.updateSettings { $0.grammarDisplayModeRaw = mode.rawValue }
+            } label: {
+                HStack {
+                    Text(mode.title)
+                    if store.settings.grammarDisplayMode == mode { Image(systemName: "checkmark") }
+                }
+            }
+        }
+        Divider()
+        ForEach(GrammarTapBehavior.allCases) { behavior in
+            Button {
+                store.updateSettings { $0.grammarTapBehaviorRaw = behavior.rawValue }
+            } label: {
+                HStack {
+                    Text(behavior.title)
+                    if store.settings.grammarTapBehavior == behavior { Image(systemName: "checkmark") }
+                }
+            }
+        }
     }
 
     private var displayModeMenu: some View {
         Menu {
-            ForEach(DisplayMode.allCases) { mode in
-                Button {
-                    store.updateSettings { $0.grammarDisplayModeRaw = mode.rawValue }
-                } label: {
-                    HStack {
-                        Text(mode.title)
-                        if store.settings.grammarDisplayMode == mode { Image(systemName: "checkmark") }
-                    }
-                }
-            }
-            Divider()
-            ForEach(GrammarTapBehavior.allCases) { behavior in
-                Button {
-                    store.updateSettings { $0.grammarTapBehaviorRaw = behavior.rawValue }
-                } label: {
-                    HStack {
-                        Text(behavior.title)
-                        if store.settings.grammarTapBehavior == behavior { Image(systemName: "checkmark") }
-                    }
-                }
-            }
+            displayModeMenuContent
         } label: {
             Label("显示与点击", systemImage: "eye")
+        }
+    }
+
+    private func headerSortMenu(showsText: Bool) -> some View {
+        Menu {
+            sortMenuContent
+        } label: {
+            StudyHeaderMenuLabel(
+                title: "排序",
+                systemImage: StudyTopBarMetrics.sortSymbol,
+                showsText: showsText
+            )
+        }
+    }
+
+    private func headerFilterMenu(showsText: Bool) -> some View {
+        Menu {
+            filterMenuContent
+        } label: {
+            StudyHeaderMenuLabel(
+                title: "筛选当前语法",
+                systemImage: "line.3.horizontal.decrease.circle",
+                showsText: showsText,
+                tint: filter == .all ? .primary : .brandAccent
+            )
+        }
+    }
+
+    private func headerDisplayModeMenu(showsText: Bool) -> some View {
+        Menu {
+            displayModeMenuContent
+        } label: {
+            StudyHeaderMenuLabel(title: "显示与点击", systemImage: "eye", showsText: showsText)
         }
     }
 
@@ -734,20 +797,25 @@ struct GrammarPlanStudyView: View {
         }
     }
 
-    private var sortMenu: some View {
-        Menu {
-            ForEach(SortMode.allCases.filter { $0 != .frequency }) { mode in
-                Button {
-                    store.setGrammarSortMode(mode)
-                } label: {
-                    HStack {
-                        Text(grammarSortTitle(mode))
-                        if store.grammarSortMode == mode { Image(systemName: "checkmark") }
-                    }
+    @ViewBuilder
+    private var sortMenuContent: some View {
+        ForEach(SortMode.allCases.filter { $0 != .frequency }) { mode in
+            Button {
+                store.setGrammarSortMode(mode)
+            } label: {
+                HStack {
+                    Text(grammarSortTitle(mode))
+                    if store.grammarSortMode == mode { Image(systemName: "checkmark") }
                 }
             }
+        }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            sortMenuContent
         } label: {
-            Label("排序", systemImage: "arrow.up.arrow.down")
+            Label("排序", systemImage: StudyTopBarMetrics.sortSymbol)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundColor(.primary)
                 .frame(height: 44)
@@ -756,18 +824,23 @@ struct GrammarPlanStudyView: View {
         .accessibilityLabel("排序")
     }
 
-    private var filterMenu: some View {
-        Menu {
-            ForEach(GrammarTaskFilter.allCases) { option in
-                Button {
-                    filter = option
-                } label: {
-                    HStack {
-                        Text(option.title)
-                        if filter == option { Image(systemName: "checkmark") }
-                    }
+    @ViewBuilder
+    private var filterMenuContent: some View {
+        ForEach(GrammarTaskFilter.allCases) { option in
+            Button {
+                filter = option
+            } label: {
+                HStack {
+                    Text(option.title)
+                    if filter == option { Image(systemName: "checkmark") }
                 }
             }
+        }
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            filterMenuContent
         } label: {
             Label("筛选当前语法", systemImage: "line.3.horizontal.decrease.circle")
         }
