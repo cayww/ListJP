@@ -226,10 +226,12 @@ struct ExamBlock: Decodable, Hashable {
     var rightAnswer: String?
     var items: [String]?
     var mediaId: String?
+    var imageId: String?
+    var parentId: String?
     var identity: [String]?
 
     private enum CodingKeys: String, CodingKey {
-        case objectId, dataType, questionType, index, title, subtitle, translation, analysis, options, rightAnswer, items, mediaId, identity
+        case objectId, dataType, questionType, index, title, subtitle, translation, analysis, options, rightAnswer, items, mediaId, imageId, parentId, identity
     }
 
     init(from decoder: Decoder) throws {
@@ -245,6 +247,8 @@ struct ExamBlock: Decodable, Hashable {
         rightAnswer = try? c.decode(String.self, forKey: .rightAnswer)
         items = try? c.decode([String].self, forKey: .items)
         mediaId = try? c.decode(String.self, forKey: .mediaId)
+        imageId = try? c.decode(String.self, forKey: .imageId)
+        parentId = try? c.decode(String.self, forKey: .parentId)
         identity = try? c.decode([String].self, forKey: .identity)
         if let raw = try? c.decode([ExamRawOption].self, forKey: .options) {
             options = raw.map { option -> String in
@@ -290,11 +294,13 @@ struct ExamPaper: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.meta = ((try? container.decode([ExamMeta].self, forKey: .s670)) ?? []).first
-        self.blocks = (try? container.decode([ExamBlock].self, forKey: .s671)) ?? []
+        var decodedBlocks = (try? container.decode([ExamBlock].self, forKey: .s671)) ?? []
+        Self.enrichListeningOptions(&decodedBlocks)
+        self.blocks = decodedBlocks
 
         var texts: [String: ExamBlockText] = [:]
-        texts.reserveCapacity(blocks.count)
-        for b in blocks {
+        texts.reserveCapacity(decodedBlocks.count)
+        for b in decodedBlocks {
             let title = b.title ?? ""
             let subtitle = b.subtitle ?? ""
             texts[b.objectId] = ExamBlockText(
@@ -311,9 +317,117 @@ struct ExamPaper: Decodable {
             )
         }
         self.texts = texts
-        let built = Self.buildOutline(from: blocks)
+        let built = Self.buildOutline(from: decodedBlocks)
         self.outline = built.0
         self.totalQuestions = built.1
+    }
+
+    // MARK: - 听力选项补全
+
+    /// 部分试卷的听力题只存了 `["1","2","3"]` 这类占位选项：
+    /// 一组是文字选项只出现在听力原文里（特に問題3 / 問題4），另一组是原卷配图题。
+    /// 解码后统一把能还原的日文选项从所属材料的原文中提取出来，避免界面直接显示「1 1」。
+    private static func enrichListeningOptions(_ blocks: inout [ExamBlock]) {
+        var indexByID: [String: Int] = [:]
+        indexByID.reserveCapacity(blocks.count)
+        for (index, block) in blocks.enumerated() where !block.objectId.isEmpty {
+            indexByID[block.objectId] = index
+        }
+        var materialIndexByQuestion: [String: Int] = [:]
+        for (index, block) in blocks.enumerated() {
+            for childID in block.items ?? [] {
+                materialIndexByQuestion[childID] = index
+            }
+        }
+
+        for index in blocks.indices {
+            let block = blocks[index]
+            guard block.dataType == 22,
+                  ExamCategory.from(questionType: block.questionType) == .listening,
+                  let current = block.options,
+                  !current.isEmpty,
+                  current.allSatisfy(isPlaceholderOption) else { continue }
+
+            let materialIndex = materialIndexByQuestion[block.objectId]
+                ?? block.parentId.flatMap { indexByID[$0] }
+            if let materialIndex,
+               let parsed = numberedOptions(fromHTML: blocks[materialIndex].subtitle ?? "", count: current.count) {
+                blocks[index].options = parsed
+            } else if !(block.imageId ?? "").isEmpty {
+                blocks[index].options = Array(repeating: "图片选项（配图未收录）", count: current.count)
+            } else {
+                blocks[index].options = Array(repeating: "录音选项（原文暂缺）", count: current.count)
+            }
+        }
+    }
+
+    private static func isPlaceholderOption(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        let placeholders: Set<String> = [
+            "1", "2", "3", "4",
+            "１", "２", "３", "４",
+            "①", "②", "③", "④",
+            "⑴", "⑵", "⑶", "⑷",
+            "❶", "❷", "❸", "❹"
+        ]
+        if placeholders.contains(trimmed) { return true }
+        if trimmed.count <= 2, let first = trimmed.first, optionIndex(for: first) != nil {
+            return trimmed.dropFirst().allSatisfy { ".．、:：)）".contains($0) }
+        }
+        return false
+    }
+
+    private static func optionIndex(for character: Character) -> Int? {
+        switch character {
+        case "1", "１", "①", "⑴", "❶": return 1
+        case "2", "２", "②", "⑵", "❷": return 2
+        case "3", "３", "③", "⑶", "❸": return 3
+        case "4", "４", "④", "⑷", "❹": return 4
+        default: return nil
+        }
+    }
+
+    /// 从听力原文末尾的编号行里取出第 1…count 个选项。
+    /// 兼容 `1．…`、`1. …`、`1　…`、`1…` 与 `① …` 等写法，从后往前找，避免误取对话里的数字。
+    private static func numberedOptions(fromHTML html: String, count: Int) -> [String]? {
+        guard count > 0 else { return nil }
+        let lines = examPlainText(html)
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard lines.count >= count else { return nil }
+
+        var found = Array<String?>(repeating: nil, count: count)
+        var upperBound = lines.count - 1
+        for number in stride(from: count, through: 1, by: -1) {
+            var matched: (index: Int, text: String)?
+            if upperBound >= 0 {
+                for lineIndex in stride(from: upperBound, through: 0, by: -1) {
+                    if let text = optionText(fromLine: lines[lineIndex], number: number) {
+                        matched = (lineIndex, text)
+                        break
+                    }
+                }
+            }
+            guard let matched else { return nil }
+            found[number - 1] = matched.text
+            upperBound = matched.index - 1
+        }
+        let result = found.compactMap { $0 }
+        return result.count == count ? result : nil
+    }
+
+    private static func optionText(fromLine line: String, number: Int) -> String? {
+        guard let first = line.first, optionIndex(for: first) == number else { return nil }
+        var rest = String(line.dropFirst())
+        rest = rest.trimmingCharacters(in: CharacterSet(charactersIn: " \t\u{3000}.．、:：)）"))
+        // 去掉第二个符号，如「（1）」或「1．」后再清理空白。
+        if let first = rest.first, ".．、:：)）".contains(first) {
+            rest = String(rest.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard rest.count >= 1 else { return nil }
+        return rest
     }
 
     private static func buildOutline(from blocks: [ExamBlock]) -> ([ExamOutlineSection], Int) {
