@@ -3,7 +3,7 @@ import Foundation
 /// 内置词库：同时加载「标准词库」与「扩展词库」，按当前选中的版本提供查询。
 /// 标准库沿用旧版资源（vocab.json / vocab_collections.json），扩展库使用 vocab_ext.json / vocab_collections_ext.json。
 ///
-/// 扩展库里级别为空（原显示为「未分级」）的词条实际上来自 MOJiTest 的导入词书
+/// 扩展库里级别为空（原显示为「未分级」）的词条实际上来自外部导入词书
 /// （绿宝书 lvbaoshu、白宝书 baibaoshu、考研、高考等），加载时按来源标签派生为命名词书合集，
 /// 不再作为「未分级」级别供新建计划选择。
 final class VocabStore {

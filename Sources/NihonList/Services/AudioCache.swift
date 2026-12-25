@@ -8,7 +8,7 @@ final class AudioCache: ObservableObject {
 
     // MARK: - 词库 → 发音目录
 
-    /// 标准词为 NHK 真人录音，扩展词为 MojiTest TTS 合成音频，两者分别存放，不共用目录。
+    /// 标准词为 NHK 真人录音，扩展词为 TTS 合成音频，两者分别存放，不共用目录。
     func directory(for library: VocabLibrary) -> String {
         library == .standard ? "nhk" : "words"
     }

@@ -1,8 +1,9 @@
 import Foundation
 import SwiftUI
+import CryptoKit
 
 /// 真题试卷配图缓存。
-/// 通过 App 内置的 `exam_picture_map.json`（imageId → R2 相对路径）定位配图，
+/// 通过 App 内置的 `exam_picture_map.json`（归一化 imageId 的 SHA256 → R2 相对路径）定位配图，
 /// 命中后下载并缓存到 `Application Support/NihonList/exam-pictures`，供离线查看。
 final class ExamPictureStore {
     static let shared = ExamPictureStore()
@@ -11,6 +12,20 @@ final class ExamPictureStore {
     private let cacheRoot: URL
     private let memory = NSCache<NSString, UIImage>()
     private let session: URLSession
+
+    /// 与映射表生成规则一致：取去来源前缀后的相对路径，再做 SHA256。
+    private static func lookupKey(for imageId: String) -> String {
+        let normalized: String
+        if imageId.hasPrefix("exams/picture/") {
+            normalized = imageId
+        } else if let slash = imageId.firstIndex(of: "/") {
+            normalized = String(imageId[imageId.index(after: slash)...])
+        } else {
+            normalized = imageId
+        }
+        let digest = SHA256.hash(data: Data(normalized.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
 
     init() {
         let fm = FileManager.default
@@ -34,12 +49,12 @@ final class ExamPictureStore {
     }
 
     func hasPicture(for imageId: String) -> Bool {
-        !imageId.isEmpty && map[imageId] != nil
+        !imageId.isEmpty && map[Self.lookupKey(for: imageId)] != nil
     }
 
     /// 取配图：内存 → 磁盘 → R2。任一环节失败返回 nil。
     func image(for imageId: String) async -> UIImage? {
-        guard !imageId.isEmpty, let relative = map[imageId],
+        guard !imageId.isEmpty, let relative = map[Self.lookupKey(for: imageId)],
               let url = URL(string: ResourceHost.audio(relative)) else { return nil }
 
         let key = relative as NSString
