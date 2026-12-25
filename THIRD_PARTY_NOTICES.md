@@ -43,3 +43,11 @@
 ## 6. 其他开源引用
 
 - [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/)：`CODE_OF_CONDUCT.md` 采用的行为准则模板。
+
+## 7. 假名笔顺数据（KanjiVG）
+
+- 来源：[KanjiVG](https://kanjivg.tagaini.net)（Copyright (C) 2009/2010/2011 Ulrich Apel）。
+- 许可：Creative Commons Attribution-ShareAlike 3.0 International（CC BY-SA 3.0）
+  <https://creativecommons.org/licenses/by-sa/3.0/>
+- 本仓库中的位置：`Sources/NihonList/Resources/kana_strokes.json`（平假名、片假名及长音符共 173 个字符）。
+- 修改说明：仅提取原始 SVG 中各笔画的路径数据并整理为 JSON，路径内容未改动；App 在「关于 → 开源内容」署名「假名笔顺：KanjiVG（CC BY-SA 3.0）」。

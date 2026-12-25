@@ -5,6 +5,7 @@ struct AboutView: View {
     private let deckURL = URL(string: "https://github.com/5mdld/anki-jlpt-decks")!
     private let kotobaURL = URL(string: "https://github.com/mistval/kotoba")!
     private let kanaAudioURL = URL(string: "https://funjapaneselearning.com")!
+    private let kanjiVGURL = URL(string: "https://kanjivg.tagaini.net")!
 
     var body: some View {
         List {
@@ -34,6 +35,12 @@ struct AboutView: View {
                     .font(.system(size: 15))
                 Link(destination: kanaAudioURL) {
                     Label("FUN Japanese Learning", systemImage: "arrow.up.right.square")
+                        .font(.system(size: 15))
+                }
+                Text("假名笔顺：KanjiVG（CC BY-SA 3.0）")
+                    .font(.system(size: 15))
+                Link(destination: kanjiVGURL) {
+                    Label("KanjiVG", systemImage: "arrow.up.right.square")
                         .font(.system(size: 15))
                 }
             }

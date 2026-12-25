@@ -7,6 +7,7 @@ struct KanaTableView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var script: KanaScript = .hiragana
     @State private var activeKana: String? = nil
+    @State private var strokeItem: KanaStrokeItem? = nil
 
     private enum KanaScript: String, CaseIterable, Identifiable {
         case hiragana
@@ -162,7 +163,7 @@ struct KanaTableView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    Text("点按任意假名朗读")
+                    Text("点按任意假名查看笔顺与发音")
                         .font(.system(size: 13))
                         .foregroundColor(.secondary)
 
@@ -232,6 +233,11 @@ struct KanaTableView: View {
                 }
             }
             .onDisappear { SpeechService.shared.stop() }
+            .sheet(item: $strokeItem, onDismiss: { activeKana = nil }) { item in
+                KanaStrokeSheet(item: item) {
+                    speak(item.hira, display: item.display)
+                }
+            }
         }
         .presentationDragIndicator(.visible)
     }
@@ -252,7 +258,8 @@ struct KanaTableView: View {
                 let roman = Self.romaji[hira] ?? ""
                 let isActive = activeKana == text
                 Button {
-                    speak(hira, display: text)
+                    activeKana = text
+                    strokeItem = KanaStrokeItem(hira: hira, display: text, romaji: roman)
                 } label: {
                     VStack(spacing: 2) {
                         Text(text)
