@@ -15,11 +15,13 @@ struct StorageSettingsView: View {
     /// 发音缓存数量与字节数不是 @Published，用刷新计数触发重算。
     @State private var audioStatVersion = 0
     @State private var confirmDownloadLibrary: VocabLibrary?
+    @State private var confirmDownloadGrammar = false
     @State private var pendingClear: StorageClear?
 
     private enum StorageClear: Identifiable {
         case audio(VocabLibrary)
         case exampleAudio
+        case grammarAudio
         case paper
         case paperLevel(level: String, examIDs: [String])
         case examAudio
@@ -30,6 +32,7 @@ struct StorageSettingsView: View {
             switch self {
             case .audio(let library): return "audio-\(library.rawValue)"
             case .exampleAudio: return "exampleAudio"
+            case .grammarAudio: return "grammarAudio"
             case .paper: return "paper"
             case .paperLevel(let level, _): return "paper-\(level)"
             case .examAudio: return "examAudio"
@@ -42,6 +45,7 @@ struct StorageSettingsView: View {
             switch self {
             case .audio(let library): return "删除\(library == .standard ? "标准词" : "扩展词")发音缓存？"
             case .exampleAudio: return "删除例句发音缓存？"
+            case .grammarAudio: return "删除语法发音缓存？"
             case .paper: return "删除试卷缓存？"
             case .paperLevel(let level, _): return "删除 \(level) 试卷缓存？"
             case .examAudio: return "删除整套听力缓存？"
@@ -118,6 +122,18 @@ struct StorageSettingsView: View {
             Text("共 \(VocabStore.shared.wordIDs(for: library).count) 个\(library.title)发音，建议使用 Wi-Fi。")
         }
         .confirmationDialog(
+            "下载语法发音？",
+            isPresented: $confirmDownloadGrammar,
+            titleVisibility: .visible
+        ) {
+            Button("下载") {
+                exampleAudioCache.downloadAllGrammar()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("共 \(exampleAudioCache.grammarTotalCount) 个语法发音，\(approxSizeText(grammarAudioPackageBytes))，建议使用 Wi-Fi。")
+        }
+        .confirmationDialog(
             pendingClear?.title ?? "",
             isPresented: Binding(
                 get: { pendingClear != nil },
@@ -157,6 +173,12 @@ struct StorageSettingsView: View {
         }
 
         Section {
+            grammarAudioRow
+        } header: {
+            Text("语法发音")
+        }
+
+        Section {
             Picker("级别", selection: $selectedLevel) {
                 ForEach(levels, id: \.self) { Text($0).tag($0) }
             }
@@ -177,7 +199,8 @@ struct StorageSettingsView: View {
             ForEach(VocabLibrary.allCases, id: \.self) { library in
                 cachedAudioRow(for: library)
             }
-            cachedRow(icon: "quote.bubble", title: "例句发音", value: byteText(exampleAudioCache.cachedBytes), clear: .exampleAudio, disabled: exampleAudioCache.cachedCount == 0)
+            cachedRow(icon: "quote.bubble", title: "例句发音", value: byteText(exampleAudioCache.exampleCachedBytes), clear: .exampleAudio, disabled: exampleAudioCache.exampleCachedCount == 0)
+            cachedRow(icon: "text.book.closed", title: "语法发音", value: byteText(exampleAudioCache.grammarCachedBytes), clear: .grammarAudio, disabled: exampleAudioCache.grammarCachedCount == 0 || exampleAudioCache.isDownloadingGrammar)
             cachedRow(icon: "doc.text", title: "试卷", value: byteText(paperCache.cachedBytes), clear: .paper, disabled: paperCache.cachedBytes == 0)
             cachedRow(icon: "headphones", title: "整套听力", value: byteText(examAudioCache.cachedBytes), clear: .examAudio, disabled: examAudioCache.cachedBytes == 0)
             cachedRow(icon: "waveform.path.ecg", title: "逐题听力片段", value: byteText(clipCache.cachedBytes), clear: .clip, disabled: clipCache.cachedBytes == 0)
@@ -213,7 +236,9 @@ struct StorageSettingsView: View {
             audioCache.clearCache(for: library)
             bumpAudioStat()
         case .exampleAudio:
-            exampleAudioCache.clearCache()
+            exampleAudioCache.clearExampleCache()
+        case .grammarAudio:
+            exampleAudioCache.clearGrammarCache()
         case .paper:
             paperCache.clearAll()
         case .paperLevel(_, let examIDs):
@@ -265,6 +290,41 @@ struct StorageSettingsView: View {
                         confirmDownloadLibrary = library
                     }
                     .disabled(audioCache.isDownloadingAll || (total > 0 && cached >= total))
+                }
+            }
+        )
+    }
+
+    private var grammarAudioRow: some View {
+        let total = exampleAudioCache.grammarTotalCount
+        let cached = exampleAudioCache.grammarCachedCount
+        let active = exampleAudioCache.isDownloadingGrammar
+        return StorageRow(
+            icon: "speaker.wave.2.fill",
+            title: "语法发音",
+            detail: active
+                ? "正在下载 \(min(exampleAudioCache.grammarDownloadCompleted + 1, exampleAudioCache.grammarDownloadTotal)) / \(exampleAudioCache.grammarDownloadTotal) 个"
+                : "句型与例句 · 已下载 \(cached) / \(total) 个",
+            value: active ? nil : approxSizeText(grammarAudioPackageBytes),
+            trailing: {
+                if active {
+                    HStack(spacing: 12) {
+                        ProgressView(
+                            value: Double(exampleAudioCache.grammarDownloadCompleted),
+                            total: Double(max(exampleAudioCache.grammarDownloadTotal, 1))
+                        )
+                        .frame(width: 56)
+                        .tint(.brandAccent)
+                        actionButton(exampleAudioCache.isCancellingGrammar ? "取消中" : "取消") {
+                            exampleAudioCache.cancelDownloadGrammar()
+                        }
+                        .disabled(exampleAudioCache.isCancellingGrammar)
+                    }
+                } else {
+                    actionButton(total > 0 && cached >= total ? "已下载" : "下载") {
+                        confirmDownloadGrammar = true
+                    }
+                    .disabled(total == 0 || cached >= total)
                 }
             }
         )
@@ -351,6 +411,11 @@ struct StorageSettingsView: View {
         let count = Int64(VocabStore.shared.wordIDs(for: library).count)
         let perFile: Int64 = library == .standard ? 10_000 : 18_800
         return count * perFile
+    }
+
+    /// 语法发音整包大小：按 R2 上实际文件抽样均值估算（约 37 KB/个）。
+    private var grammarAudioPackageBytes: Int64 {
+        Int64(exampleAudioCache.grammarTotalCount) * 37_000
     }
 
     /// 试卷整包大小：按单套 json.gz 约 280 KB 估算。
