@@ -35,8 +35,8 @@ final class RootTabRouter: ObservableObject {
     @Published var selection: RootTab = .home
 }
 
-/// 入口式首页：今日计划主卡 + 本周打卡 + 学习本 / 工具两组入口。
-/// iPhone 单列；iPad 竖屏主卡通栏、学习本与工具并排；iPad 横屏三栏：左侧主卡与打卡、右侧学习本与工具。
+/// 入口式首页：今日计划主卡 + 打卡日历 + 学习本 / 工具两组入口。
+/// iPhone 单列；iPad 竖屏主卡通栏、学习本与工具并排；iPad 横屏三栏：左侧主卡与本月打卡、中栏学习本、右栏工具。
 struct HomeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: RootTabRouter
@@ -90,11 +90,32 @@ struct HomeView: View {
         let status: WeekDayStatus
     }
 
+    private struct MonthDay: Identifiable {
+        let id: String
+        let day: Int?
+        let isToday: Bool
+        let isFuture: Bool
+        let status: WeekDayStatus
+    }
+
+    /// iPad 横屏三栏看板的高度，让左栏主卡 + 月历、中栏学习本、右栏工具上下对齐并填满一屏。
+    private static let wideDashboardHeight: CGFloat = 622
+    private static let wideHeroHeight: CGFloat = 278
+    private static let wideMonthHeight: CGFloat = 328
+
     private static let dateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.calendar = Calendar(identifier: .gregorian)
         f.locale = Locale(identifier: "zh_CN")
         f.dateFormat = "M月d日 EEE"
+        return f
+    }()
+
+    private static let monthFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyy年M月"
         return f
     }()
 
@@ -109,35 +130,35 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: isPadWide ? 18 : (isPadLayout ? 16 : 12)) {
                     header
                     if isPadWide {
-                        // iPad 横屏：左栏主卡与打卡，中栏学习本，右栏工具；顶部标题与设置通栏。
+                        // iPad 横屏：左栏主卡与本月打卡，中栏学习本、右栏工具放大为纵向入口列表，三栏等高。
                         HStack(alignment: .top, spacing: 16) {
                             VStack(spacing: 16) {
-                                heroCard
-                                weekCard
+                                heroCard(isWide: true)
+                                monthCard
                             }
                             .frame(maxWidth: .infinity, alignment: .top)
 
-                            booksCard
+                            booksCard(isWide: true)
                                 .frame(maxWidth: .infinity, alignment: .top)
 
-                            toolsCard
+                            toolsCard(isWide: true)
                                 .frame(maxWidth: .infinity, alignment: .top)
                         }
                     } else if isPadLayout {
                         // iPad 竖屏：主卡通栏，学习本与工具并排，本周打卡在底部通栏。
-                        heroCard
+                        heroCard()
                         HStack(alignment: .top, spacing: 16) {
-                            booksCard
+                            booksCard()
                                 .frame(maxWidth: .infinity, alignment: .top)
-                            toolsCard
+                            toolsCard()
                                 .frame(maxWidth: .infinity, alignment: .top)
                         }
                         weekCard
                     } else {
-                        heroCard
+                        heroCard()
                         weekCard
-                        booksCard
-                        toolsCard
+                        booksCard()
+                        toolsCard()
                     }
                 }
                 .frame(maxWidth: contentMaxWidth)
@@ -234,7 +255,7 @@ struct HomeView: View {
 
     // MARK: - 今日计划主卡
 
-    private var heroCard: some View {
+    private func heroCard(isWide: Bool = false) -> some View {
         let plan = store.todayPlanSummary()
         let fraction: Double = {
             guard plan.totalTasks > 0 else { return 0 }
@@ -267,6 +288,9 @@ struct HomeView: View {
                         moduleRow(title: "语法", module: grammar, tab: .grammar)
                     }
                 }
+                if isWide {
+                    Spacer(minLength: 0)
+                }
                 callToAction(plan)
             } else {
                 Text("今天没有需要新学或复习的内容")
@@ -276,6 +300,7 @@ struct HomeView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: isWide ? Self.wideHeroHeight : nil, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
     }
 
@@ -350,6 +375,134 @@ struct HomeView: View {
         if let word = plan.word, !word.isDone { return (.words, "单词") }
         if let grammar = plan.grammar, !grammar.isDone { return (.grammar, "语法") }
         return nil
+    }
+
+    // MARK: - 本月打卡（iPad 横屏）
+
+    private var monthColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 0), count: 7)
+    }
+
+    private var monthCard: some View {
+        let month = monthCalendar()
+        let doneCount = month.cells.filter { $0.status == .done }.count
+        let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("本月打卡")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                Text(month.title)
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                Spacer(minLength: 8)
+                Text("已打卡 \(doneCount) 天")
+                    .font(.system(size: 13))
+                    .monospacedDigit()
+                    .foregroundColor(.secondary)
+            }
+            VStack(spacing: 6) {
+                HStack(spacing: 0) {
+                    ForEach(weekdays, id: \.self) { symbol in
+                        Text(symbol)
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                LazyVGrid(columns: monthColumns, spacing: 2) {
+                    ForEach(month.cells) { cell in
+                        monthDayCell(cell)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: Self.wideMonthHeight, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
+    }
+
+    @ViewBuilder
+    private func monthDayCell(_ cell: MonthDay) -> some View {
+        if let day = cell.day {
+            VStack(spacing: 0) {
+                Text("\(day)")
+                    .font(.system(size: 13, weight: cell.isToday ? .bold : .medium))
+                    .monospacedDigit()
+                    .foregroundColor(cell.isToday ? .brandAccent : (cell.isFuture ? Color.secondary.opacity(0.45) : .primary))
+                    .frame(width: 25, height: 25)
+                    .background(
+                        Circle()
+                            .stroke(Color.brandAccent, lineWidth: 1.5)
+                            .opacity(cell.isToday ? 1 : 0)
+                    )
+                monthMark(for: cell.status)
+                    .frame(height: 14)
+                    .opacity(cell.isFuture ? 0 : 1)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 39)
+        } else {
+            Color.clear
+                .frame(height: 39)
+        }
+    }
+
+    @ViewBuilder
+    private func monthMark(for status: WeekDayStatus) -> some View {
+        switch status {
+        case .done:
+            Text("済")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundColor(.brandAccent)
+                .frame(width: 16, height: 16)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .stroke(Color.brandAccent, lineWidth: 1)
+                )
+                .accessibilityLabel("已打卡")
+        case .partial:
+            Circle()
+                .stroke(Color.secondary.opacity(0.55), lineWidth: 1.3)
+                .frame(width: 8, height: 8)
+                .accessibilityLabel("学过未打卡")
+        case .none:
+            Color.clear
+        }
+    }
+
+    private func monthCalendar() -> (title: String, cells: [MonthDay]) {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let comps = cal.dateComponents([.year, .month], from: today)
+        let first = cal.date(from: comps) ?? today
+        let range = cal.range(of: .day, in: .month, for: first) ?? 1..<1
+        let weekdayIndex = cal.component(.weekday, from: first) // 1 = 周日
+        let leading = (weekdayIndex + 5) % 7 // 周一开头
+        var cells: [MonthDay] = []
+        for offset in 0..<leading {
+            cells.append(MonthDay(id: "lead-\(offset)", day: nil, isToday: false, isFuture: false, status: .none))
+        }
+        for day in range {
+            guard let date = cal.date(byAdding: .day, value: day - 1, to: first) else { continue }
+            let key = AppStore.dayKey(date)
+            let rec = store.record(key: key)
+            let done = (rec?.wordCheckedIn == true) || (rec?.grammarCheckedIn == true)
+            let future = date > today
+            let status: WeekDayStatus = future ? .none : (done ? .done : (rec != nil ? .partial : .none))
+            cells.append(MonthDay(
+                id: key,
+                day: day,
+                isToday: cal.isDate(date, inSameDayAs: today),
+                isFuture: future,
+                status: status
+            ))
+        }
+        while cells.count % 7 != 0 {
+            cells.append(MonthDay(id: "tail-\(cells.count)", day: nil, isToday: false, isFuture: false, status: .none))
+        }
+        return (Self.monthFormatter.string(from: first), cells)
     }
 
     // MARK: - 本周打卡
@@ -457,45 +610,99 @@ struct HomeView: View {
         Array(repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 4), count: 5)
     }
 
-    private var booksCard: some View {
-        sectionCard("学习本") {
-            LazyVGrid(columns: compactColumns, spacing: 6) {
-                compactEntry(icon: "star", title: "生词本", count: store.starredWords().count, unit: "个生词") {
-                    sheetItem = .wordbook
+    @ViewBuilder
+    private func booksCard(isWide: Bool = false) -> some View {
+        if isWide {
+            wideSectionCard("学习本") {
+                VStack(spacing: 0) {
+                    wideEntry(icon: "star", title: "生词本", count: store.starredWords().count, unit: "个生词") {
+                        sheetItem = .wordbook
+                    }
+                    wideDivider
+                    wideEntry(icon: "text.book.closed", title: "语法本", count: store.starredGrammarCount(), unit: "条语法") {
+                        sheetItem = .grammarBook
+                    }
+                    wideDivider
+                    wideEntry(icon: "bookmark", title: "错题本", count: store.wrongBookEntries(kind: .wrong).count, unit: "道错题") {
+                        sheetItem = .wrongBook
+                    }
+                    wideDivider
+                    wideEntry(icon: "heart", title: "收藏本", count: store.favoriteCount(), unit: "道收藏") {
+                        sheetItem = .favoriteBook
+                    }
+                    wideDivider
+                    wideEntry(icon: "note.text", title: "笔记本", count: store.allNotes().count, unit: "篇笔记") {
+                        sheetItem = .notes
+                    }
                 }
-                compactEntry(icon: "text.book.closed", title: "语法本", count: store.starredGrammarCount(), unit: "条语法") {
-                    sheetItem = .grammarBook
-                }
-                compactEntry(icon: "bookmark", title: "错题本", count: store.wrongBookEntries(kind: .wrong).count, unit: "道错题") {
-                    sheetItem = .wrongBook
-                }
-                compactEntry(icon: "heart", title: "收藏本", count: store.favoriteCount(), unit: "道收藏") {
-                    sheetItem = .favoriteBook
-                }
-                compactEntry(icon: "note.text", title: "笔记本", count: store.allNotes().count, unit: "篇笔记") {
-                    sheetItem = .notes
+            }
+        } else {
+            sectionCard("学习本") {
+                LazyVGrid(columns: compactColumns, spacing: 6) {
+                    compactEntry(icon: "star", title: "生词本", count: store.starredWords().count, unit: "个生词") {
+                        sheetItem = .wordbook
+                    }
+                    compactEntry(icon: "text.book.closed", title: "语法本", count: store.starredGrammarCount(), unit: "条语法") {
+                        sheetItem = .grammarBook
+                    }
+                    compactEntry(icon: "bookmark", title: "错题本", count: store.wrongBookEntries(kind: .wrong).count, unit: "道错题") {
+                        sheetItem = .wrongBook
+                    }
+                    compactEntry(icon: "heart", title: "收藏本", count: store.favoriteCount(), unit: "道收藏") {
+                        sheetItem = .favoriteBook
+                    }
+                    compactEntry(icon: "note.text", title: "笔记本", count: store.allNotes().count, unit: "篇笔记") {
+                        sheetItem = .notes
+                    }
                 }
             }
         }
     }
 
-    private var toolsCard: some View {
-        sectionCard("工具") {
-            LazyVGrid(columns: compactColumns, spacing: 6) {
-                compactEntry(icon: "magnifyingglass", title: "全部搜索", count: nil, unit: nil) {
-                    sheetItem = .search
+    @ViewBuilder
+    private func toolsCard(isWide: Bool = false) -> some View {
+        if isWide {
+            wideSectionCard("工具") {
+                VStack(spacing: 0) {
+                    wideEntry(icon: "magnifyingglass", title: "全部搜索", count: nil, unit: nil) {
+                        sheetItem = .search
+                    }
+                    wideDivider
+                    wideEntry(icon: "chart.bar", title: "学习统计", count: nil, unit: nil) {
+                        sheetItem = .stats
+                    }
+                    wideDivider
+                    wideEntry(icon: "checkmark.seal", title: "真题成绩", count: nil, unit: nil) {
+                        sheetItem = .examRecords
+                    }
+                    wideDivider
+                    wideEntry(icon: "a.square", title: "五十音表", count: nil, unit: nil) {
+                        sheetItem = .kana
+                    }
+                    wideDivider
+                    wideEntry(icon: "list.bullet.indent", title: "句法解析", count: nil, unit: nil) {
+                        sheetItem = .sentence
+                    }
                 }
-                compactEntry(icon: "chart.bar", title: "学习统计", count: nil, unit: nil) {
-                    sheetItem = .stats
-                }
-                compactEntry(icon: "checkmark.seal", title: "真题成绩", count: nil, unit: nil) {
-                    sheetItem = .examRecords
-                }
-                compactEntry(icon: "a.square", title: "五十音表", count: nil, unit: nil) {
-                    sheetItem = .kana
-                }
-                compactEntry(icon: "list.bullet.indent", title: "句法解析", count: nil, unit: nil) {
-                    sheetItem = .sentence
+            }
+        } else {
+            sectionCard("工具") {
+                LazyVGrid(columns: compactColumns, spacing: 6) {
+                    compactEntry(icon: "magnifyingglass", title: "全部搜索", count: nil, unit: nil) {
+                        sheetItem = .search
+                    }
+                    compactEntry(icon: "chart.bar", title: "学习统计", count: nil, unit: nil) {
+                        sheetItem = .stats
+                    }
+                    compactEntry(icon: "checkmark.seal", title: "真题成绩", count: nil, unit: nil) {
+                        sheetItem = .examRecords
+                    }
+                    compactEntry(icon: "a.square", title: "五十音表", count: nil, unit: nil) {
+                        sheetItem = .kana
+                    }
+                    compactEntry(icon: "list.bullet.indent", title: "句法解析", count: nil, unit: nil) {
+                        sheetItem = .sentence
+                    }
                 }
             }
         }
@@ -511,11 +718,71 @@ struct HomeView: View {
         }
     }
 
+    private func wideSectionCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(title)
+            content()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
+        }
+        .frame(height: Self.wideDashboardHeight, alignment: .top)
+    }
+
     private func sectionTitle(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 14, weight: .semibold))
             .foregroundColor(.secondary)
             .padding(.leading, 6)
+    }
+
+    private var wideDivider: some View {
+        Divider().padding(.leading, 58)
+    }
+
+    private func wideEntry(
+        icon: String,
+        title: String,
+        count: Int?,
+        unit: String?,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 21, weight: .medium))
+                    .foregroundColor(.brandAccent)
+                    .frame(width: 46, height: 46)
+                    .background(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(Color.brandAccent.opacity(0.10))
+                    )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                    if let count {
+                        Text(unit.map { "\(count) \($0)" } ?? "\(count)")
+                            .font(.system(size: 13))
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color.secondary.opacity(0.4))
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityLabel(count.map { "\(title)，\($0) \(unit ?? "")" } ?? title)
     }
 
     private func compactEntry(
