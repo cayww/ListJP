@@ -216,23 +216,19 @@ private extension WrongBookEntry {
         !(stem ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    var isListening: Bool {
-        categoryTitle == ExamCategory.listening.title
-    }
-
     /// 听力题等源数据没有文字题干时的占位提示，避免列表行整块空白。
     var rowStemPlaceholder: String {
-        isListening ? "（听力题，题干为音频，点开查看原文）" : "（请根据材料作答）"
+        isListening ? "（听力题，题干为音频，点开播放并查看原文）" : "（请根据材料作答）"
     }
 
     var detailStemPlaceholder: String {
-        isListening ? "（听力题，题干为音频，原文见下方「材料与译文」）" : "（请根据材料作答）"
+        isListening ? "（听力题，题干为音频，可播放本题音频并查看原文）" : "（请根据材料作答）"
     }
 }
 
 // MARK: - 错题详情：完整上下文与 AI 解析
 
-private struct WrongBookDetailView: View {
+struct WrongBookDetailView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
@@ -240,6 +236,9 @@ private struct WrongBookDetailView: View {
     let kind: WrongBookKind
 
     @State private var showMaterial = false
+    @State private var showAudioScript = false
+    @State private var clipPlayer = ExamAudioPlayer()
+    @ObservedObject private var clipCache = ExamClipCache.shared
     @State private var showAI = false
     @State private var aiText: String?
     @State private var aiError: String?
@@ -258,11 +257,32 @@ private struct WrongBookDetailView: View {
         "\(entry.examID ?? entry.examKey ?? ""):\(entry.questionID ?? "")"
     }
 
+    /// 条目所属试卷（用于定位逐题听力片段包）。
+    private var audioExam: ExamIndexEntry? {
+        let eid = entry.examID ?? entry.examKey ?? ""
+        guard !eid.isEmpty else { return nil }
+        return ExamStore.shared.allExams.first {
+            ($0.examID ?? "") == eid || $0.key == eid
+        }
+    }
+
+    /// 听力题音频上下文：新条目直接带在条目里，旧条目回退到本机已缓存试卷解析。
+    private var audioContext: ExamAudioContext? {
+        if let materialID = entry.audioMaterialID, !materialID.isEmpty {
+            return ExamAudioContext(materialID: materialID, subtitleHTML: entry.audioSubtitleHTML ?? "")
+        }
+        guard entry.isListening, let qid = entry.questionID else { return nil }
+        return ExamNoteResolver.audioContext(examID: entry.examID ?? entry.examKey ?? "", questionID: qid)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
                 stemBlock
+                if let audio = audioContext, let exam = audioExam {
+                    audioBlock(exam: exam, audio: audio)
+                }
                 if hasMaterial || hasTranslation {
                     materialBlock
                 }
@@ -280,6 +300,7 @@ private struct WrongBookDetailView: View {
         .background(AppBackground())
         .navigationTitle(kind.detailTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { clipPlayer.stop() }
         .onAppear {
             if aiText == nil {
                 aiText = store.cachedAIExplanation(kind: .examQuestion, id: aiCacheID)
@@ -386,6 +407,24 @@ private struct WrongBookDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// 听力题的音频上下文：播放本题片段 + 逐句同步原文（与真题页同一播放器与片段缓存）。
+    private func audioBlock(exam: ExamIndexEntry, audio: ExamAudioContext) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ExamClipPlayerView(
+                exam: exam,
+                materialID: audio.materialID,
+                subtitleHTML: audio.subtitleHTML,
+                clipCache: clipCache,
+                player: clipPlayer,
+                onWillPlay: {},
+                showScript: $showAudioScript
+            )
+            .padding(.vertical, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
     }
 
     /// 材料 / 译文用系统原生 DisclosureGroup，动画平滑且不触发 List 行高硬切。
