@@ -314,7 +314,7 @@ struct AppSettings: Codable, Equatable {
     var dictationAutoNext: Bool? = nil
     var dictationLoopPlaylist: Bool? = nil
     var dictationContentModeRaw: String? = nil
-    /// 桌面图标角标（显示今日剩余学习任务组数）；nil 默认开启。
+    /// 桌面图标角标（显示今日剩余学习任务组数）；nil 默认关闭。
     var appBadgeEnabled: Bool? = nil
 
     /// 当前生效的 AI 服务商（按接口域名自动识别）。
@@ -373,7 +373,7 @@ extension AppSettings {
         return .chineseOnly
     }
 
-    var appBadgeEnabledValue: Bool { appBadgeEnabled ?? true }
+    var appBadgeEnabledValue: Bool { appBadgeEnabled ?? false }
 
     var grammarTapBehavior: GrammarTapBehavior {
         if let raw = grammarTapBehaviorRaw, let behavior = GrammarTapBehavior(rawValue: raw) {
