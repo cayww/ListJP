@@ -511,8 +511,9 @@ struct ExamPaper: Decodable {
                         }
                     }
                 }
-                let title = examPlainText(header.title ?? "")
-                result.append(ExamOutlineSection(id: header.objectId, title: title, category: category, items: items))
+                let rawTitle = header.title ?? ""
+                let title = examPlainText(rawTitle)
+                result.append(ExamOutlineSection(id: header.objectId, title: title, titleMarkup: rawTitle, category: category, items: items))
             }
         }
         return (result, number)
@@ -601,6 +602,8 @@ enum ExamOutlineItem: Identifiable {
 struct ExamOutlineSection: Identifiable {
     let id: String
     let title: String
+    /// 原始大题说明（可能带 `<u>` 下划线与填空空格），供富文本渲染保留标记。
+    let titleMarkup: String
     let category: ExamCategory
     let items: [ExamOutlineItem]
 }
@@ -696,6 +699,23 @@ func examSingleLine(_ raw: String) -> String {
 private enum ExamUnderlineMarker {
     static let open = "\u{0001}U\u{0001}"
     static let close = "\u{0001}/U\u{0001}"
+    /// 临时保护 `<u>` 内的填空空格，避免 `examPlainText` 把它压缩或裁掉。
+    static let space = "\u{E000}"
+
+    /// 只保护下划线内部的 `&nbsp;`，其余空白仍沿用纯文本清洗规则。
+    static func protectSpaces(in text: String) -> String {
+        var result = ""
+        var rest = text[...]
+        while let openRange = rest.range(of: open) {
+            result += rest[..<openRange.upperBound]
+            rest = rest[openRange.upperBound...]
+            guard let closeRange = rest.range(of: close) else { break }
+            result += rest[..<closeRange.lowerBound].replacingOccurrences(of: "&nbsp;", with: space)
+            rest = rest[closeRange.lowerBound...]
+        }
+        result += rest
+        return result
+    }
 }
 
 private final class ExamAttributedTextBox: NSObject {
@@ -725,9 +745,9 @@ func examAttributedText(_ raw: String, singleLine: Bool = false) -> AttributedSt
     if let close = ExamTextRegex.underlineClose {
         s = ExamTextRegex.replace(close, in: s, with: ExamUnderlineMarker.close)
     }
-    let plain = singleLine ? examSingleLine(s) : examPlainText(s)
-
     var result = AttributedString()
+    let protected = ExamUnderlineMarker.protectSpaces(in: s)
+    let plain = singleLine ? examSingleLine(protected) : examPlainText(protected)
     var underlined = false
     let scanner = plain
     var index = scanner.startIndex
@@ -743,6 +763,7 @@ func examAttributedText(_ raw: String, singleLine: Bool = false) -> AttributedSt
                 ?? scanner[index...].range(of: ExamUnderlineMarker.close)
             let end = next?.lowerBound ?? scanner.endIndex
             let chunk = String(scanner[index..<end])
+                .replacingOccurrences(of: ExamUnderlineMarker.space, with: " ")
             if !chunk.isEmpty {
                 var attr = AttributedString(chunk)
                 if underlined { attr.underlineStyle = .single }

@@ -924,7 +924,7 @@ struct ExamDetailView: View {
                 }
                 if !sectionRows.isEmpty {
                     if !section.title.isEmpty {
-                        categoryBody.append(.sectionTitle(id: section.id, title: section.title))
+                        categoryBody.append(.sectionTitle(id: section.id, title: section.titleMarkup))
                     }
                     categoryBody.append(contentsOf: sectionRows)
                 }
@@ -946,8 +946,8 @@ struct ExamDetailView: View {
         switch row {
         case .header(let category, let answered, let total):
             categoryHeader(category: category, answered: answered, total: total)
-        case .sectionTitle(_, let title):
-            Text(title)
+        case .sectionTitle(_, let markup):
+            Text(examAttributedText(markup))
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
