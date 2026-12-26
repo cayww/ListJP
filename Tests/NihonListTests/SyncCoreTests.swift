@@ -44,21 +44,20 @@ final class SyncCoreTests: XCTestCase {
         XCTAssertLessThan(elapsed, 0.6, "单设备且无远端目录时不应等待多轮 quiet-round")
     }
 
-    func testExamSessionRecordRoundTripsThroughSyncMerge() throws {
+    func testExamSessionMetaRecordRoundTripsThroughSyncMerge() throws {
         let remoteID = UUID()
-        let snapshot = ExamSessionSnapshot(
-            answers: ["q1": 2],
+        let meta = ExamSessionMeta(
             remainingSeconds: 1500,
             currentQuestionID: "q2",
             scrollRowID: "q-q2",
             expandedCategories: ["grammar", "reading"]
         )
         let revision = SyncRevision(counter: 5, deviceID: remoteID)
-        var map = SyncedMap<ExamSessionSnapshot>()
-        map.entries["exam-1"] = SyncedEntry(value: snapshot, revision: revision)
+        var map = SyncedMap<ExamSessionMeta>()
+        map.entries["exam-1"] = SyncedEntry(value: meta, revision: revision)
         let record = SyncRecord(revision: revision, deviceName: "Remote", payload: map)
         let data = try JSONEncoder().encode(record)
-        let decoded = try JSONDecoder().decode(SyncRecord<SyncedMap<ExamSessionSnapshot>>.self, from: data)
+        let decoded = try JSONDecoder().decode(SyncRecord<SyncedMap<ExamSessionMeta>>.self, from: data)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "SyncCoreTests-\(UUID().uuidString)"))
         let clock = SyncRevisionClock(defaults: defaults, deviceID: UUID(), deviceName: "Local")
 
@@ -70,8 +69,120 @@ final class SyncCoreTests: XCTestCase {
             clock: clock
         )
 
-        XCTAssertEqual(result.items["exam-1"], snapshot)
+        XCTAssertEqual(result.items["exam-1"], meta)
         XCTAssertTrue(result.needsPublish)
-        XCTAssertEqual(result.payload.entries["exam-1"]?.value, Optional(snapshot))
+        let entry = try XCTUnwrap(result.payload.entries["exam-1"])
+        XCTAssertEqual(entry.value, meta)
+    }
+
+    func testExamSessionAnswersMergePerQuestionAcrossDevices() throws {
+        let remoteID = UUID()
+        let localItem = SyncedExamAnswer(examID: "exam-1", questionID: "q1", option: 1)
+        let remoteItem = SyncedExamAnswer(examID: "exam-1", questionID: "q2", option: 3)
+        let revision = SyncRevision(counter: 5, deviceID: remoteID)
+        var map = SyncedMap<SyncedExamAnswer>()
+        map.entries[remoteItem.key] = SyncedEntry(value: remoteItem, revision: revision)
+        let record = SyncRecord(revision: revision, deviceName: "Remote", payload: map)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "SyncCoreTests-\(UUID().uuidString)"))
+        let clock = SyncRevisionClock(defaults: defaults, deviceID: UUID(), deviceName: "Local")
+
+        let result = try SyncMergeEngine.mergeCollection(
+            domain: .examSessionAnswers,
+            localItems: [localItem.key: localItem],
+            known: [:],
+            records: [record],
+            clock: clock
+        )
+
+        XCTAssertEqual(result.items.count, 2)
+        XCTAssertEqual(result.items[localItem.key], localItem)
+        XCTAssertEqual(result.items[remoteItem.key], remoteItem)
+    }
+
+    func testExamSessionAnswerConflictUsesNewerRemoteRevision() throws {
+        let localID = UUID()
+        let remoteID = UUID()
+        let localItem = SyncedExamAnswer(examID: "exam-1", questionID: "q1", option: 1)
+        let remoteItem = SyncedExamAnswer(examID: "exam-1", questionID: "q1", option: 2)
+        let oldRevision = SyncRevision(counter: 1, deviceID: localID)
+        let remoteRevision = SyncRevision(counter: 5, deviceID: remoteID)
+        let known = [
+            localItem.key: KnownEntry(digest: SyncDigest.hash(localItem), revision: oldRevision)
+        ]
+        var map = SyncedMap<SyncedExamAnswer>()
+        map.entries[remoteItem.key] = SyncedEntry(value: remoteItem, revision: remoteRevision)
+        let record = SyncRecord(revision: remoteRevision, deviceName: "Remote", payload: map)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "SyncCoreTests-\(UUID().uuidString)"))
+        let clock = SyncRevisionClock(defaults: defaults, deviceID: UUID(), deviceName: "Local")
+
+        let result = try SyncMergeEngine.mergeCollection(
+            domain: .examSessionAnswers,
+            localItems: [localItem.key: localItem],
+            known: known,
+            records: [record],
+            clock: clock
+        )
+
+        XCTAssertEqual(result.items[localItem.key], remoteItem)
+        XCTAssertFalse(result.localEdits)
+        XCTAssertTrue(result.needsPublish)
+    }
+
+    func testExamSessionMetaLocalEditPublishesNewerRevision() throws {
+        let localID = UUID()
+        let oldMeta = ExamSessionMeta(remainingSeconds: 1200)
+        let newMeta = ExamSessionMeta(remainingSeconds: 900, currentQuestionID: "q3")
+        let oldRevision = SyncRevision(counter: 1, deviceID: localID)
+        let known = [
+            "exam-1": KnownEntry(digest: SyncDigest.hash(oldMeta), revision: oldRevision)
+        ]
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "SyncCoreTests-\(UUID().uuidString)"))
+        let clock = SyncRevisionClock(defaults: defaults, deviceID: localID, deviceName: "Local")
+        clock.observe(oldRevision)
+
+        let result = try SyncMergeEngine.mergeCollection(
+            domain: .examSessions,
+            localItems: ["exam-1": newMeta],
+            known: known,
+            records: [],
+            clock: clock
+        )
+
+        XCTAssertTrue(result.localEdits)
+        XCTAssertTrue(result.needsPublish)
+        XCTAssertEqual(result.items["exam-1"], newMeta)
+        let entry = try XCTUnwrap(result.payload.entries["exam-1"])
+        XCTAssertEqual(entry.value, newMeta)
+        let knownEntry = try XCTUnwrap(result.known["exam-1"])
+        XCTAssertEqual(knownEntry.digest, SyncDigest.hash(newMeta))
+        XCTAssertGreaterThan(knownEntry.revision.counter, oldRevision.counter)
+    }
+
+    func testExamSessionMetaDeletionPublishesTombstone() throws {
+        let localID = UUID()
+        let oldMeta = ExamSessionMeta(remainingSeconds: 1200)
+        let oldRevision = SyncRevision(counter: 1, deviceID: localID)
+        let known = [
+            "exam-1": KnownEntry(digest: SyncDigest.hash(oldMeta), revision: oldRevision)
+        ]
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "SyncCoreTests-\(UUID().uuidString)"))
+        let clock = SyncRevisionClock(defaults: defaults, deviceID: localID, deviceName: "Local")
+        clock.observe(oldRevision)
+
+        let result = try SyncMergeEngine.mergeCollection(
+            domain: .examSessions,
+            localItems: [:],
+            known: known,
+            records: [],
+            clock: clock
+        )
+
+        XCTAssertNil(result.items["exam-1"])
+        XCTAssertTrue(result.localEdits)
+        XCTAssertTrue(result.needsPublish)
+        let tombstone = try XCTUnwrap(result.payload.entries["exam-1"])
+        XCTAssertNil(tombstone.value)
+        XCTAssertNil(result.known["exam-1"]?.digest)
+        XCTAssertNotNil(result.known["exam-1"]?.deletedAt)
     }
 }

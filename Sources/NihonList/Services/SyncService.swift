@@ -401,6 +401,11 @@ final class SyncService: ObservableObject {
             // 本机在合并期间又有改动时，本次合并结果没有应用到本机；known 也必须保持旧值，
             // 否则下一轮会把「尚未合并进来的远端条目」误判成本机删除并发布墓碑。
             if !stateChangedDuringSync, !examAnswersChangedDuringSync, !examSessionsChangedDuringSync {
+                // applySynced 只把考试会话写入提交到后台串行队列；knownMeta 必须等快照文件真正落盘后再写，
+                // 否则崩溃/写盘失败后下次启动会把磁盘上的旧快照误判为本机增删，进而发布错误的墓碑或复活数据。
+                if computation.newExamSessions != localExamSessions {
+                    ExamSessionStore.shared.flushSynchronously()
+                }
                 let knownToSave = computation.known
                 try await Task.detached(priority: .utility) {
                     try SyncFileStore.saveKnownMeta(knownToSave)
@@ -576,7 +581,8 @@ final class SyncService: ObservableObject {
         let studySessionRecords = try decodeMap(.studySessions, StudySession.self)
         let quizBucketRecords = try decodeMap(.quizBuckets, QuizBucket.self)
         let examAnswerRecords = try decodeMap(.examAnswers, SyncedExamAnswer.self)
-        let examSessionRecords = try decodeMap(.examSessions, ExamSessionSnapshot.self)
+        let examSessionRecords = try decodeMap(.examSessions, ExamSessionMeta.self)
+        let examSessionAnswerRecords = try decodeMap(.examSessionAnswers, SyncedExamAnswer.self)
         let metaRecords = try decodeMap(.meta, String.self)
 
         func hasEntries<T: Codable & Equatable>(_ records: [SyncRecord<SyncedMap<T>>]) -> Bool {
@@ -587,7 +593,7 @@ final class SyncService: ObservableObject {
             || hasEntries(aiRecords) || hasEntries(wrongBookRecords) || hasEntries(notesRecords)
             || hasEntries(sentenceRecords) || hasEntries(examRecordRecords) || hasEntries(studySessionRecords)
             || hasEntries(quizBucketRecords) || hasEntries(examAnswerRecords)
-            || hasEntries(examSessionRecords) || hasEntries(metaRecords)
+            || hasEntries(examSessionRecords) || hasEntries(examSessionAnswerRecords) || hasEntries(metaRecords)
 
         let pref = try SyncMergeEngine.mergePreferences(local: state.settings, known: knownMeta.preferences, records: prefRecords, clock: clock)
         let words = try SyncMergeEngine.mergeCollection(domain: .wordStates, localItems: state.wordStates, known: knownMeta.known(for: .wordStates), records: wordRecords, clock: clock)
@@ -634,11 +640,27 @@ final class SyncService: ObservableObject {
             records: examAnswerRecords,
             clock: clock
         )
+        var localExamSessionItems: [String: ExamSessionMeta] = [:]
+        var localExamSessionAnswerItems: [String: SyncedExamAnswer] = [:]
+        for (examID, snapshot) in localExamSessions {
+            localExamSessionItems[examID] = snapshot.meta
+            for (questionID, option) in snapshot.answers {
+                let item = SyncedExamAnswer(examID: examID, questionID: questionID, option: option)
+                localExamSessionAnswerItems[item.key] = item
+            }
+        }
         let examSessions = try SyncMergeEngine.mergeCollection(
             domain: .examSessions,
-            localItems: localExamSessions,
+            localItems: localExamSessionItems,
             known: knownMeta.known(for: .examSessions),
             records: examSessionRecords,
+            clock: clock
+        )
+        let examSessionAnswers = try SyncMergeEngine.mergeCollection(
+            domain: .examSessionAnswers,
+            localItems: localExamSessionAnswerItems,
+            known: knownMeta.known(for: .examSessionAnswers),
+            records: examSessionAnswerRecords,
             clock: clock
         )
         var localMetaItems: [String: String] = [:]
@@ -666,13 +688,21 @@ final class SyncService: ObservableObject {
         for item in examAnswers.items.values {
             newExamAnswers[item.examID, default: [:]][item.questionID] = item.option
         }
-        let newExamSessions = examSessions.items
+        var sessionAnswersByExam: [String: [String: Int]] = [:]
+        for item in examSessionAnswers.items.values {
+            sessionAnswersByExam[item.examID, default: [:]][item.questionID] = item.option
+        }
+        var newExamSessions: [String: ExamSessionSnapshot] = [:]
+        for (examID, sessionMeta) in examSessions.items {
+            newExamSessions[examID] = ExamSessionSnapshot(meta: sessionMeta, answers: sessionAnswersByExam[examID] ?? [:])
+        }
 
         let anyLocalEdits = pref.localEdits || words.localEdits || grammar.localEdits || wordPlans.localEdits
             || grammarPlans.localEdits || study.localEdits
             || ai.localEdits || wrongBook.localEdits || notes.localEdits || sentences.localEdits
             || examRecords.localEdits || studySessions.localEdits || quizBuckets.localEdits
-            || examAnswers.localEdits || examSessions.localEdits || meta.localEdits
+            || examAnswers.localEdits || examSessions.localEdits || examSessionAnswers.localEdits
+            || meta.localEdits
         let anyApplied = newState != local
             || newExamAnswers != localExamAnswers
             || newExamSessions != localExamSessions
@@ -698,6 +728,7 @@ final class SyncService: ObservableObject {
         try appendWrite(.quizBuckets, quizBuckets.payload, quizBuckets.needsPublish)
         try appendWrite(.examAnswers, examAnswers.payload, examAnswers.needsPublish)
         try appendWrite(.examSessions, examSessions.payload, examSessions.needsPublish)
+        try appendWrite(.examSessionAnswers, examSessionAnswers.payload, examSessionAnswers.needsPublish)
         try appendWrite(.meta, meta.payload, meta.needsPublish)
 
         var newKnown = knownMeta
@@ -716,6 +747,7 @@ final class SyncService: ObservableObject {
         newKnown.setKnown(quizBuckets.known, for: .quizBuckets)
         newKnown.setKnown(examAnswers.known, for: .examAnswers)
         newKnown.setKnown(examSessions.known, for: .examSessions)
+        newKnown.setKnown(examSessionAnswers.known, for: .examSessionAnswers)
         newKnown.setKnown(meta.known, for: .meta)
 
         let isFirstSync = knownMeta.isEmpty

@@ -934,6 +934,45 @@ struct ExamSessionSnapshot: Codable, Equatable, Sendable {
     var expandedCategories: [String] = []
 }
 
+/// 同步使用的考试会话元数据；逐题答案单独走 `exam-session-answers` 域做逐题 LWW 合并。
+struct ExamSessionMeta: Codable, Equatable, Sendable {
+    var remainingSeconds: Int
+    var currentQuestionID: String? = nil
+    var scrollRowID: String? = nil
+    var expandedCategories: [String] = []
+
+    init(
+        remainingSeconds: Int,
+        currentQuestionID: String? = nil,
+        scrollRowID: String? = nil,
+        expandedCategories: [String] = []
+    ) {
+        self.remainingSeconds = remainingSeconds
+        self.currentQuestionID = currentQuestionID
+        self.scrollRowID = scrollRowID
+        self.expandedCategories = expandedCategories
+    }
+}
+
+extension ExamSessionSnapshot {
+    var meta: ExamSessionMeta {
+        ExamSessionMeta(
+            remainingSeconds: remainingSeconds,
+            currentQuestionID: currentQuestionID,
+            scrollRowID: scrollRowID,
+            expandedCategories: expandedCategories
+        )
+    }
+
+    init(meta: ExamSessionMeta, answers: [String: Int]) {
+        self.answers = answers
+        self.remainingSeconds = meta.remainingSeconds
+        self.currentQuestionID = meta.currentQuestionID
+        self.scrollRowID = meta.scrollRowID
+        self.expandedCategories = meta.expandedCategories
+    }
+}
+
 /// 独立保存考试模式暂停中的会话，键为试卷 ID；退出应用、返回其他界面后再次进入考试时恢复。
 @MainActor
 final class ExamSessionStore: ObservableObject {
@@ -942,6 +981,8 @@ final class ExamSessionStore: ObservableObject {
     @Published private(set) var sessions: [String: ExamSessionSnapshot] = [:]
     /// 备份恢复 / 重置全部数据等外部整体替换时变化，供常驻试卷页丢弃已经过期的本地快照。
     @Published private(set) var generation = UUID()
+    /// 每个试卷最近一次被 iCloud 合并结果更新的标记；本机保存不会改变它，供当前活动考试页收敛远端更新。
+    @Published private(set) var externalExamRevisions: [String: UUID] = [:]
     private let fileURL: URL
     private let persistenceQueue: DispatchQueue
 
@@ -991,9 +1032,20 @@ final class ExamSessionStore: ObservableObject {
     }
 
     /// 应用 iCloud 合并结果：不推进 generation，避免远端更新其他试卷时打断当前正在进行的考试页面。
+    /// 仅对实际变化的试卷写入 externalExamRevisions，供当前页按 examID 精确收敛远端更新。
     func applySynced(_ newSessions: [String: ExamSessionSnapshot]) {
-        guard sessions != newSessions else { return }
+        var changedIDs = Set<String>()
+        for examID in Set(sessions.keys).union(newSessions.keys) where sessions[examID] != newSessions[examID] {
+            changedIDs.insert(examID)
+        }
+        guard !changedIDs.isEmpty else { return }
         sessions = newSessions
+        let token = UUID()
+        var revisions = externalExamRevisions
+        for examID in changedIDs {
+            revisions[examID] = token
+        }
+        externalExamRevisions = revisions
         persist()
     }
 

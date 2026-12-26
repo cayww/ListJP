@@ -156,7 +156,36 @@ final class ExamSessionStoreTests: XCTestCase {
 
         XCTAssertEqual(store.sessions, replacement)
         XCTAssertEqual(store.generation, generation)
+        XCTAssertNotNil(store.externalExamRevisions["exam-1"])
+        XCTAssertNotNil(store.externalExamRevisions["exam-2"])
         store.flushSynchronously()
         XCTAssertEqual(try readDiskSessions(), replacement)
+    }
+
+    @MainActor
+    func testApplySyncedMarksOnlyChangedExams() throws {
+        let store = ExamSessionStore(fileURL: fileURL)
+        store.save(examID: "exam-1", snapshot: snapshot(answer: 1))
+        store.save(examID: "exam-2", snapshot: snapshot(answer: 2))
+        XCTAssertNil(store.externalExamRevisions["exam-1"])
+
+        var replacement = store.sessions
+        replacement["exam-2"] = snapshot(answer: 3)
+        store.applySynced(replacement)
+
+        XCTAssertNil(store.externalExamRevisions["exam-1"])
+        XCTAssertNotNil(store.externalExamRevisions["exam-2"])
+        XCTAssertEqual(store.sessions["exam-2"]?.answers["q1"], 3)
+    }
+
+    @MainActor
+    func testApplySyncedWithSameSessionsDoesNotMarkExternalChange() throws {
+        let store = ExamSessionStore(fileURL: fileURL)
+        store.save(examID: "exam-1", snapshot: snapshot())
+        let before = store.sessions
+        store.applySynced(before)
+
+        XCTAssertEqual(store.sessions, before)
+        XCTAssertTrue(store.externalExamRevisions.isEmpty)
     }
 }

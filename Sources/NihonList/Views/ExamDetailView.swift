@@ -159,6 +159,9 @@ struct ExamDetailView: View {
             restoreExamSessionIfNeeded()
             examRunning = isExamRunning
         }
+        .onChange(of: sessionStore.externalExamRevisions[examID]) { _, _ in
+            handleExternalExamSessionChange()
+        }
         .onChange(of: isExamRunning) { _, running in
             if isActive { examRunning = running }
         }
@@ -224,7 +227,10 @@ struct ExamDetailView: View {
                 paper: paper,
                 navigable: navigable,
                 navigableIDs: navigableIDs,
-                currentQuestionID: $currentQuestionID
+                currentQuestionID: $currentQuestionID,
+                onJumpFinished: { token in
+                    finishScrollJump(token: token)
+                }
             ) {
                 examHeader(total: total, answered: answered)
                     .id("exam-top")
@@ -311,8 +317,8 @@ struct ExamDetailView: View {
     ) {
         // `.scrollPosition(id:)` 的绑定是滚动位置的状态源：只调用 proxy.scrollTo
         // 会让下一次视图更新把列表恢复到旧绑定行（通常是最顶部）。
-        // 跳转时先短暂关闭滚动以终止惯性减速，解锁后再把请求交给 ScrollView 内部的
-        // ScrollViewReader 重试；父视图不持有 proxy，避免弹层关闭后旧 proxy 失效。
+        // 跳转时先关闭滚动以终止惯性减速，并保持到内部 ScrollViewReader 重试结束，
+        // 避免重试期间用户手势被反复拉回；父视图不持有 proxy，避免弹层关闭后旧 proxy 失效。
         let state = scrollState
         isScrollJumpLocked = true
         state.scrollJumpTask?.cancel()
@@ -323,15 +329,30 @@ struct ExamDetailView: View {
                 return
             }
             guard !Task.isCancelled, state.scrollHoldToken == token else { return }
-            isScrollJumpLocked = false
             do {
                 try await Task.sleep(nanoseconds: 40_000_000)
             } catch {
                 return
             }
             guard !Task.isCancelled, state.scrollHoldToken == token else { return }
+            // 滚动锁保持到内部 ScrollViewReader 的重试完成，避免重试期间用户手势被反复拉回。
             state.jumpRequest = ExamScrollJumpRequest(rowID: rowID, token: token)
+            do {
+                try await Task.sleep(nanoseconds: 750_000_000)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, state.scrollHoldToken == token else { return }
+            isScrollJumpLocked = false
+            state.scrollJumpTask = nil
         }
+    }
+
+    private func finishScrollJump(token: UUID) {
+        guard scrollState.scrollHoldToken == token else { return }
+        scrollState.scrollJumpTask?.cancel()
+        scrollState.scrollJumpTask = nil
+        isScrollJumpLocked = false
     }
 
     private func cancelScrollTasks() {
@@ -821,6 +842,34 @@ struct ExamDetailView: View {
             expandedCategories: expandedCategories.map(\.rawValue).sorted()
         )
         sessionStore.save(examID: examID, snapshot: snapshot)
+    }
+
+    /// iCloud 合并结果更新了当前试卷的会话：活动页按运行状态收敛，避免离开时用旧内存快照覆盖远端进度。
+    private func handleExternalExamSessionChange() {
+        guard isActive, isExam, reviewRecord == nil, !examTimeUp else { return }
+        let remote = sessionStore.session(for: examID)
+        if isExamRunning {
+            // 正在本机作答：不打断当前页，只并入远端新增作答；同题冲突保留本机选择。
+            guard let remote else { return }
+            var merged = remote.answers
+            for (questionID, option) in examAnswers {
+                merged[questionID] = option
+            }
+            if merged != examAnswers {
+                examAnswers = merged
+            }
+            return
+        }
+        if !examStarted {
+            restoreExamSessionIfNeeded()
+            examRunning = isExamRunning
+            return
+        }
+        // 暂停态收到远端更新（或远端已交卷删除会话）：丢弃旧页面状态并按最新会话重建。
+        cancelScrollTasks()
+        resetExamState()
+        restoreExamSessionIfNeeded()
+        examRunning = isExamRunning
     }
 
     /// 重新进入考试时恢复上次暂停的会话：答案、剩余时间、当前题、滚动位置与展开板块。
@@ -2148,6 +2197,7 @@ private struct ExamPaperScrollView<Content: View>: View {
     let navigable: [ExamQuestion]
     let navigableIDs: Set<String>
     @Binding var currentQuestionID: String?
+    let onJumpFinished: (UUID) -> Void
     let content: Content
 
     init(
@@ -2157,6 +2207,7 @@ private struct ExamPaperScrollView<Content: View>: View {
         navigable: [ExamQuestion],
         navigableIDs: Set<String>,
         currentQuestionID: Binding<String?>,
+        onJumpFinished: @escaping (UUID) -> Void,
         @ViewBuilder content: () -> Content
     ) {
         _scrollState = ObservedObject(wrappedValue: scrollState)
@@ -2165,6 +2216,7 @@ private struct ExamPaperScrollView<Content: View>: View {
         self.navigable = navigable
         self.navigableIDs = navigableIDs
         _currentQuestionID = currentQuestionID
+        self.onJumpFinished = onJumpFinished
         self.content = content()
     }
 
@@ -2200,8 +2252,10 @@ private struct ExamPaperScrollView<Content: View>: View {
     /// 在短窗口内重复定位并同步 `.scrollPosition(id:)` 绑定，同时覆盖弹层关闭后的惯性残余。
     private func performJump(_ request: ExamScrollJumpRequest, proxy: ScrollViewProxy) {
         let state = scrollState
+        let finishJump = onJumpFinished
         state.scrollRetryTask?.cancel()
         state.scrollRetryTask = Task { @MainActor in
+            defer { finishJump(request.token) }
             let retryDelays: [UInt64] = [0, 60, 80, 110, 150, 200]
             for delay in retryDelays {
                 if delay > 0 {

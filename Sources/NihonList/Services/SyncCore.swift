@@ -253,6 +253,7 @@ enum SyncDomain: String, CaseIterable {
     case quizBuckets = "quiz-buckets"
     case examAnswers = "exam-answers"
     case examSessions = "exam-sessions"
+    case examSessionAnswers = "exam-session-answers"
     case meta
 
     var fileName: String { rawValue + ".json" }

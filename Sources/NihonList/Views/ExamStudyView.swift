@@ -537,21 +537,31 @@ struct ExamStudyView: View {
 /// 只订阅考试会话集合的小徽标：有暂停中的考试时在试卷列表显示图标 + 文案。
 struct ExamPausedSessionBadge: View {
     let examID: String
-    @ObservedObject private var sessionStore = ExamSessionStore.shared
+    @State private var isPaused = false
 
-    @ViewBuilder
     var body: some View {
-        if !examID.isEmpty, sessionStore.session(for: examID) != nil {
-            HStack(spacing: 3) {
-                Image(systemName: "pause.circle.fill")
-                Text("考试暂停")
+        Group {
+            if isPaused {
+                HStack(spacing: 3) {
+                    Image(systemName: "pause.circle.fill")
+                    Text("考试暂停")
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(.brandAccent)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule(style: .continuous).fill(Color.brandAccent.opacity(0.12)))
+                .accessibilityLabel("考试暂停中")
             }
-            .font(.system(size: 11, weight: .medium))
-            .foregroundColor(.brandAccent)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Capsule(style: .continuous).fill(Color.brandAccent.opacity(0.12)))
-            .accessibilityLabel("考试暂停中")
+        }
+        .onAppear { refresh() }
+        .onReceive(ExamSessionStore.shared.$sessions) { _ in refresh() }
+    }
+
+    private func refresh() {
+        let value = !examID.isEmpty && ExamSessionStore.shared.session(for: examID) != nil
+        if value != isPaused {
+            isPaused = value
         }
     }
 }
