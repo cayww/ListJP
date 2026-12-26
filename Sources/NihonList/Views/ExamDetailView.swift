@@ -1061,7 +1061,9 @@ struct ExamDetailView: View {
     }
 
     private func examHeader(total: Int, answered: Int) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let remaining = max(0, total - answered)
+        let showsRemaining = isExam && examResult == nil
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(exam.title)
                     .font(.system(size: 22, weight: .semibold))
@@ -1073,10 +1075,12 @@ struct ExamDetailView: View {
                     .padding(.vertical, 4)
                     .background(Capsule(style: .continuous).fill(Color.brandAccent.opacity(0.12)))
                 Spacer(minLength: 0)
-                Text("已答 \(answered) / \(total)")
+                Text(showsRemaining ? "已答 \(answered) / \(total) · 剩 \(remaining) 题" : "已答 \(answered) / \(total)")
                     .font(.system(size: 14, weight: .medium))
                     .monospacedDigit()
                     .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             if !isExam {
                 ProgressView(value: total > 0 ? Double(answered) / Double(total) : 0)
@@ -2176,7 +2180,7 @@ private struct ExamCountdownView: View {
                 Button {
                     showSubmitConfirm = true
                 } label: {
-                    Text(canSubmit ? "交卷" : "还剩 \(unanswered) 题")
+                    Text("交卷")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(canSubmit ? Color.brandAccent : .secondary)
                         .padding(.horizontal, 12)
@@ -2185,6 +2189,7 @@ private struct ExamCountdownView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSubmit)
+                .accessibilityHint(Text(canSubmit ? "确认后进入评卷模式" : "还有 \(unanswered) 题未作答"))
                 Button {
                     isPaused.toggle()
                 } label: {
