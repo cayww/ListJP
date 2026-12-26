@@ -25,20 +25,6 @@ struct ExamOverviewView: View {
             .padding(.bottom, 32)
         }
         .background(AppBackground())
-        .navigationTitle(exam.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            // 返回试卷列表：iPhone 关闭整层；iPad 关闭右侧详情，回到当前级别试卷列表。
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    presenter.close()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
-                }
-                .accessibilityLabel("返回试卷列表")
-            }
-        }
         .alert("清除本套答题记录？", isPresented: $showClearRecordConfirm) {
             Button("清除", role: .destructive) { progress.reset(examID: examID) }
             Button("取消", role: .cancel) {}

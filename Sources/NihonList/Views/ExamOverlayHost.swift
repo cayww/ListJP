@@ -32,10 +32,23 @@ struct ExamOverlayHost: View {
         if usesNavigationChrome {
             NavigationStack {
                 ExamOverviewView(exam: exam)
+                    .navigationTitle(exam.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            backButton(label: "返回试卷列表", canGoBack: true) {
+                                examPresenter.close()
+                            }
+                        }
+                    }
             }
         } else {
             VStack(spacing: 0) {
-                inlineHeader(title: exam.title, canGoBack: true) {
+                inlineHeader(
+                    title: exam.title,
+                    backLabel: "返回试卷列表",
+                    canGoBack: true
+                ) {
                     examPresenter.close()
                 }
                 ExamOverviewView(exam: exam)
@@ -56,21 +69,23 @@ struct ExamOverlayHost: View {
                 )
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button {
+                        backButton(
+                            label: "返回试卷信息",
+                            canGoBack: !(active && examPresenter.examRunning)
+                        ) {
                             examPresenter.backToOverview(session.exam)
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 16, weight: .semibold))
                         }
-                        .accessibilityLabel("返回试卷信息")
-                        .disabled(active && examPresenter.examRunning)
                     }
                 }
             }
         } else {
             let canGoBack = !(active && examPresenter.examRunning)
             VStack(spacing: 0) {
-                inlineHeader(title: session.exam.title, canGoBack: canGoBack) {
+                inlineHeader(
+                    title: session.exam.title,
+                    backLabel: "返回试卷信息",
+                    canGoBack: canGoBack
+                ) {
                     examPresenter.backToOverview(session.exam)
                 }
                 ExamDetailView(
@@ -84,9 +99,28 @@ struct ExamOverlayHost: View {
         }
     }
 
+    /// 系统导航栏与 iPad 自绘顶部栏共用的返回按钮，避免两边样式或无障碍标签分叉。
+    private func backButton(
+        label: String,
+        canGoBack: Bool,
+        onBack: @escaping () -> Void
+    ) -> some View {
+        Button(action: onBack) {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canGoBack)
+        .opacity(canGoBack ? 1 : 0.35)
+        .accessibilityLabel(label)
+    }
+
     /// iPad 分栏内自绘的顶部栏：与系统 inline 导航栏保持一致的返回按钮与居中标题。
     private func inlineHeader(
         title: String,
+        backLabel: String,
         canGoBack: Bool,
         onBack: @escaping () -> Void
     ) -> some View {
@@ -97,16 +131,7 @@ struct ExamOverlayHost: View {
                 .lineLimit(1)
                 .padding(.horizontal, 56)
             HStack {
-                Button(action: onBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canGoBack)
-                .opacity(canGoBack ? 1 : 0.35)
-                .accessibilityLabel("返回")
+                backButton(label: backLabel, canGoBack: canGoBack, onBack: onBack)
                 Spacer(minLength: 0)
             }
         }
