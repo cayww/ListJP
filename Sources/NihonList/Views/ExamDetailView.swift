@@ -43,6 +43,8 @@ struct ExamDetailView: View {
     /// 当前定位的题目，用于题号导航与答题卡跳转。
     @State private var currentQuestionID: String?
     @State private var showQuestionMap = false
+    /// 从答题卡选中题目后先收起弹层，等弹层真正消失再执行滚动定位，避免背后的惯性滚动吞掉跳转。
+    @State private var pendingQuestionMapJump: String?
     /// 滚动位置独立放在可观察对象里：父视图不订阅它，滚动时不会带动整页 body 重算。
     @State private var scrollState = ExamScrollState()
     /// 行模型缓存：只有在筛选、展开或作答变化时才重建行。
@@ -218,6 +220,7 @@ struct ExamDetailView: View {
 
                 ExamPaperScrollView(
                     scrollState: scrollState,
+                    isScrollDisabled: showQuestionMap,
                     paper: paper,
                     navigable: navigable,
                     navigableIDs: navigableIDs,
@@ -251,7 +254,9 @@ struct ExamDetailView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showQuestionMap) {
+            .sheet(isPresented: $showQuestionMap, onDismiss: {
+                resumePendingQuestionMapJump(in: paper, proxy: proxy)
+            }) {
                 questionMapSheet(paper: paper, questions: allQuestions, proxy: proxy)
             }
             .onChange(of: reviewFilter) { _, _ in
@@ -335,6 +340,7 @@ struct ExamDetailView: View {
         state.scrollJumpTask?.cancel()
         state.scrollJumpTask = nil
         state.ignoreScrollTracking = false
+        pendingQuestionMapJump = nil
     }
 
     private func setScrollPosition(to rowID: String) {
@@ -355,6 +361,18 @@ struct ExamDetailView: View {
         return questions.filter { matchesReviewFilter($0, filter: filter) }
     }
 
+    private func startScrollJump(to rowID: String, proxy: ScrollViewProxy, delay: TimeInterval) {
+        let token = holdScrollTracking(for: 0.6)
+        scrollToRow(rowID, proxy: proxy, delay: delay, token: token)
+    }
+
+    private func resumePendingQuestionMapJump(in paper: ExamPaper, proxy: ScrollViewProxy) {
+        guard let questionID = pendingQuestionMapJump else { return }
+        pendingQuestionMapJump = nil
+        guard let anchor = paper.locationByQuestionID[questionID] else { return }
+        startScrollJump(to: anchor.rowID, proxy: proxy, delay: 0.05)
+    }
+
     private func jumpToQuestion(
         _ question: ExamQuestion,
         in paper: ExamPaper,
@@ -363,7 +381,6 @@ struct ExamDetailView: View {
     ) {
         guard let anchor = questionAnchor(for: question, in: paper) else { return }
         let previousID = currentQuestionID
-        if dismissSheet { showQuestionMap = false }
 
         if !expandedCategories.contains(anchor.category) {
             expandedCategories.insert(anchor.category)
@@ -391,9 +408,15 @@ struct ExamDetailView: View {
         } else {
             loadedRowLimit = max(loadedRowLimit, 300)
         }
-        let token = holdScrollTracking(for: dismissSheet ? 0.75 : 0.5)
-        // 点击答题卡后立即在底部更新位置，不等弹层完全收起，收起时已定位到目标题。
-        scrollToRow(anchor.rowID, proxy: proxy, delay: dismissSheet ? 0.12 : 0.05, token: token)
+        // 点击答题卡时等弹层完全收起后再滚动：弹层打开期间列表已停止惯性滚动，
+        // 若此时先用 delay 0.12 抢跑，滚动视图仍在动画/减速中会把跳转目标覆盖回去。
+        if dismissSheet {
+            pendingQuestionMapJump = question.id
+            showQuestionMap = false
+            return
+        }
+        let token = holdScrollTracking(for: 0.5)
+        scrollToRow(anchor.rowID, proxy: proxy, delay: 0.05, token: token)
     }
 
     private func moveQuestion(
@@ -770,6 +793,7 @@ struct ExamDetailView: View {
         expandedCategories = []
         currentQuestionID = nil
         showQuestionMap = false
+        pendingQuestionMapJump = nil
         examTimer.remaining = 0
         cancelScrollTasks()
         scrollState.scrolledRowID = nil
@@ -2116,6 +2140,7 @@ private final class ExamScrollState: ObservableObject {
 /// 逐行滚动只刷新这个子视图，父视图的页头、题号导航与弹层状态不参与重算。
 private struct ExamPaperScrollView<Content: View>: View {
     @ObservedObject var scrollState: ExamScrollState
+    let isScrollDisabled: Bool
     let paper: ExamPaper
     let navigable: [ExamQuestion]
     let navigableIDs: Set<String>
@@ -2124,6 +2149,7 @@ private struct ExamPaperScrollView<Content: View>: View {
 
     init(
         scrollState: ExamScrollState,
+        isScrollDisabled: Bool,
         paper: ExamPaper,
         navigable: [ExamQuestion],
         navigableIDs: Set<String>,
@@ -2131,6 +2157,7 @@ private struct ExamPaperScrollView<Content: View>: View {
         @ViewBuilder content: () -> Content
     ) {
         _scrollState = ObservedObject(wrappedValue: scrollState)
+        self.isScrollDisabled = isScrollDisabled
         self.paper = paper
         self.navigable = navigable
         self.navigableIDs = navigableIDs
@@ -2148,6 +2175,7 @@ private struct ExamPaperScrollView<Content: View>: View {
             .padding(.bottom, 28)
         }
         .scrollPosition(id: $scrollState.scrolledRowID, anchor: .top)
+        .scrollDisabled(isScrollDisabled)
         .onAppear {
             if currentQuestionID == nil, let first = navigable.first {
                 currentQuestionID = first.id
