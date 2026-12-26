@@ -27,6 +27,7 @@ final class AppStore: ObservableObject {
     private let saveQueue = DispatchQueue(label: "com.cay.nihonlist.persistence", qos: .utility)
     private var saveTask: Task<Void, Never>?
     private var examAnswersObserver: AnyCancellable?
+    private var examAnswersBackupPending = false
     private var lastBadgeCount: Int?
 
     init() {
@@ -37,14 +38,8 @@ final class AppStore: ObservableObject {
         let database = SQLiteDatabase(url: dir.appendingPathComponent("state.sqlite"))
         self.database = database
         self.state = PersistedState()
-        // 真题练习作答变化后也走统一保存链路：写入 SQLite、自动备份并触发同步。
-        examAnswersObserver = ExamProgressStore.shared.$answers
-            .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async {
-                    self?.scheduleSave()
-                }
-            }
+        // 提前启动练习作答的后台读取；观察器在首屏就绪前安装，避免把初始加载误当成变更。
+        _ = ExamProgressStore.shared
         startInitialLoad(database: database)
     }
 
@@ -59,13 +54,12 @@ final class AppStore: ObservableObject {
             _ = GrammarLibraryView.allLibraryPoints
             _ = GrammarLibraryView.searchTextCache
             _ = GrammarLibraryView.fuzzyTextCache
-            await MainActor.run { [weak self] in
-                self?.finishInitialLoad(loaded)
-            }
+            await self?.finishInitialLoad(loaded)
         }
     }
 
-    private func finishInitialLoad(_ loaded: PersistedState?) {
+    private func finishInitialLoad(_ loaded: PersistedState?) async {
+        await ExamProgressStore.shared.waitForInitialLoad()
         state = loaded ?? PersistedState()
         applyLibrarySettings()
         if let p = plan {
@@ -74,6 +68,7 @@ final class AppStore: ObservableObject {
         if let g = grammarPlan {
             grammarViewDay = min(max(1, g.currentDay), grammarMaxDay(g))
         }
+        observeExamAnswers()
         SyncService.shared.attach(
             provideState: { [weak self] in self?.state ?? PersistedState() },
             applyState: { [weak self] newState in self?.applySyncedState(newState) }
@@ -81,6 +76,20 @@ final class AppStore: ObservableObject {
         SyncService.shared.start()
         syncBadgeIfNeeded()
         isReady = true
+    }
+
+    /// 真题练习作答变化后也走统一保存链路：写入 SQLite、自动备份并触发同步。
+    private func observeExamAnswers() {
+        guard examAnswersObserver == nil else { return }
+        examAnswersObserver = ExamProgressStore.shared.$answers
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.examAnswersBackupPending = true
+                    self.scheduleSave()
+                }
+            }
     }
 
     // MARK: Persistence
@@ -101,11 +110,15 @@ final class AppStore: ObservableObject {
         let database = self.database
         let autoBackupEnabled = snapshot.settings.autoBackupEnabled
         let examAnswers = ExamProgressStore.shared.answers
+        let forceBackup = examAnswersBackupPending
+        if forceBackup && autoBackupEnabled {
+            examAnswersBackupPending = false
+        }
         saveQueue.async {
             database.saveState(snapshot)
             let archive = BackupArchive(state: snapshot, examAnswers: examAnswers)
             if let data = try? JSONEncoder().encode(archive) {
-                AutoBackup.shared.backupIfNeeded(data: data, enabled: autoBackupEnabled)
+                AutoBackup.shared.backupIfNeeded(data: data, enabled: autoBackupEnabled, force: forceBackup)
             }
             if notifySync {
                 DispatchQueue.main.async {

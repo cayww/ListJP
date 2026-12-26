@@ -354,10 +354,17 @@ final class SyncService: ObservableObject {
                 }
             }
 
-            if computation.newState != local {
+            // 后台合并期间用户可能继续编辑：有更新时保留本机更改，立即补跑一轮同步再合并。
+            let currentState = provideState()
+            let stateChangedDuringSync = currentState != local
+            let examAnswersChangedDuringSync = ExamProgressStore.shared.answers != localExamAnswers
+            if stateChangedDuringSync || examAnswersChangedDuringSync {
+                pendingSync = true
+            }
+            if !stateChangedDuringSync, computation.newState != local {
                 applyState?(computation.newState)
             }
-            if computation.newExamAnswers != localExamAnswers {
+            if !examAnswersChangedDuringSync, computation.newExamAnswers != localExamAnswers {
                 ExamProgressStore.shared.replaceAll(computation.newExamAnswers)
             }
 
@@ -444,7 +451,7 @@ final class SyncService: ObservableObject {
         let examRecordRecords = try decodeMap(.examRecords, ExamRecord.self)
         let studySessionRecords = try decodeMap(.studySessions, StudySession.self)
         let quizBucketRecords = try decodeMap(.quizBuckets, QuizBucket.self)
-        let examAnswerRecords = try decodeMap(.examAnswers, [String: Int].self)
+        let examAnswerRecords = try decodeMap(.examAnswers, SyncedExamAnswer.self)
         let metaRecords = try decodeMap(.meta, String.self)
 
         func hasEntries<T: Codable & Equatable>(_ records: [SyncRecord<SyncedMap<T>>]) -> Bool {
@@ -487,7 +494,20 @@ final class SyncService: ObservableObject {
             clock: clock
         )
         let quizBuckets = try SyncMergeEngine.mergeCollection(domain: .quizBuckets, localItems: state.quizBuckets ?? [:], known: knownMeta.known(for: .quizBuckets), records: quizBucketRecords, clock: clock)
-        let examAnswers = try SyncMergeEngine.mergeCollection(domain: .examAnswers, localItems: localExamAnswers, known: knownMeta.known(for: .examAnswers), records: examAnswerRecords, clock: clock)
+        var localExamAnswerItems: [String: SyncedExamAnswer] = [:]
+        for (examID, questionMap) in localExamAnswers {
+            for (questionID, option) in questionMap {
+                let item = SyncedExamAnswer(examID: examID, questionID: questionID, option: option)
+                localExamAnswerItems[item.key] = item
+            }
+        }
+        let examAnswers = try SyncMergeEngine.mergeCollection(
+            domain: .examAnswers,
+            localItems: localExamAnswerItems,
+            known: knownMeta.known(for: .examAnswers),
+            records: examAnswerRecords,
+            clock: clock
+        )
         var localMetaItems: [String: String] = [:]
         if let v = state.lastLevelRaw { localMetaItems["lastLevelRaw"] = v }
         if let v = state.grammarLastKeyRaw { localMetaItems["grammarLastKeyRaw"] = v }
@@ -509,7 +529,10 @@ final class SyncService: ObservableObject {
         newState.quizBuckets = quizBuckets.items.isEmpty ? nil : quizBuckets.items
         newState.lastLevelRaw = meta.items["lastLevelRaw"]
         newState.grammarLastKeyRaw = meta.items["grammarLastKeyRaw"]
-        let newExamAnswers = examAnswers.items
+        var newExamAnswers: [String: [String: Int]] = [:]
+        for item in examAnswers.items.values {
+            newExamAnswers[item.examID, default: [:]][item.questionID] = item.option
+        }
 
         let anyLocalEdits = pref.localEdits || words.localEdits || grammar.localEdits || wordPlans.localEdits
             || grammarPlans.localEdits || study.localEdits

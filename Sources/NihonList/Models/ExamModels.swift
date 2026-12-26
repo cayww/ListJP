@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import os
 
 // MARK: - 内置索引
 
@@ -728,12 +729,19 @@ func examAttributedText(_ raw: String, singleLine: Bool = false) -> AttributedSt
 // MARK: - 答题记录（仅保存在本机）
 
 /// 每套试卷的作答记录：`examId → questionId → 选项下标`，保存在 SQLite 的 `exam_answers` 表。
+private let examProgressLogger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "NihonList",
+    category: "ExamProgress"
+)
+
 @MainActor
 final class ExamProgressStore: ObservableObject {
     static let shared = ExamProgressStore()
 
     @Published private(set) var answers: [String: [String: Int]] = [:]
     private let database: SQLiteDatabase
+    private let persistenceQueue = DispatchQueue(label: "com.cay.nihonlist.examprogress", qos: .utility)
+    private var initialLoadTask: Task<Void, Never>?
 
     private init() {
         let fm = FileManager.default
@@ -742,7 +750,19 @@ final class ExamProgressStore: ObservableObject {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let database = SQLiteDatabase(url: dir.appendingPathComponent("state.sqlite"))
         self.database = database
-        answers = database.loadExamAnswers()
+
+        let loadTask = Task.detached(priority: .utility) { [weak self] in
+            let loaded = database.loadExamAnswers()
+            await MainActor.run { [weak self] in
+                self?.answers = loaded
+            }
+        }
+        initialLoadTask = loadTask
+    }
+
+    /// 等待启动时的后台读取完成，避免 UI 在作答尚未加载时开始操作。
+    func waitForInitialLoad() async {
+        await initialLoadTask?.value
     }
 
     func answer(examID: String, questionID: String) -> Int? {
@@ -757,34 +777,46 @@ final class ExamProgressStore: ObservableObject {
         answers.values.reduce(0) { $0 + $1.count }
     }
 
-    /// 每题只记录首次选择，已答过的题不再改动。
+    /// 写入单题作答；内存立即更新，SQLite 在后台串行队列增量落库。
     func setAnswer(examID: String, questionID: String, option: Int) {
-        if answers[examID]?[questionID] != option {
-            answers[examID, default: [:]][questionID] = option
-            save()
+        guard answers[examID]?[questionID] != option else { return }
+        answers[examID, default: [:]][questionID] = option
+        enqueuePersistence("保存单题作答") { db in
+            db.saveExamAnswer(examID: examID, questionID: questionID, option: option)
         }
     }
 
     func reset(examID: String) {
         guard answers[examID] != nil else { return }
         answers[examID] = nil
-        save()
+        enqueuePersistence("清空试卷作答") { db in
+            db.deleteExamAnswers(examID: examID)
+        }
     }
 
     func resetAll() {
         answers = [:]
-        save()
+        enqueuePersistence("清空全部练习作答") { db in
+            db.deleteAllExamAnswers()
+        }
     }
 
     /// 用备份或同步结果整体替换练习作答。
     func replaceAll(_ newAnswers: [String: [String: Int]]) {
         guard answers != newAnswers else { return }
         answers = newAnswers
-        save()
+        enqueuePersistence("替换全部练习作答") { db in
+            db.saveExamAnswers(newAnswers)
+        }
     }
 
-    private func save() {
-        _ = database.saveExamAnswers(answers)
+    private func enqueuePersistence(_ action: String, _ work: @escaping (SQLiteDatabase) -> Bool) {
+        let database = database
+        persistenceQueue.async {
+            if !work(database) {
+                examProgressLogger.error("\(action, privacy: .public)失败")
+            }
+        }
     }
 }
 

@@ -172,6 +172,14 @@ struct ReminderSettingsSection: View {
         } message: {
             Text("请在系统设置中允许 NihonList 发送通知，再开启每日提醒或桌面角标。")
         }
+        .onAppear {
+            guard store.settings.appBadgeEnabledValue else { return }
+            store.syncAppBadge(requestPermission: true) { granted in
+                guard !granted else { return }
+                store.setAppBadgeEnabled(false)
+                showDenied = true
+            }
+        }
     }
 
     private var reminderDate: Date {

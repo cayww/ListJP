@@ -156,6 +156,15 @@ struct SyncedEntry<Value: Codable & Equatable>: Codable, Equatable {
     }
 }
 
+/// 练习作答同步条目：按「试卷 + 题目」逐题合并，避免同卷不同题的跨设备作答互相覆盖。
+struct SyncedExamAnswer: Codable, Equatable {
+    let examID: String
+    let questionID: String
+    let option: Int
+
+    var key: String { "\(examID)\u{1F}\(questionID)" }
+}
+
 /// 一台设备对一个集合域的视图：每个条目自带最后一次编辑的版本。
 struct SyncedMap<Value: Codable & Equatable>: Codable, Equatable {
     var entries: [String: SyncedEntry<Value>] = [:]

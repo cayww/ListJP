@@ -71,7 +71,7 @@ struct DataSettingsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("所有词库的学习计划、打卡记录、生词本、手动添加的单词与设置都会被清空，且无法恢复。")
+            Text("所有词库的学习计划、打卡记录、考试记录、练习作答、学习统计、生词本、手动添加的单词与设置都会被清空，且无法恢复。")
         }
         .fileExporter(
             isPresented: $showExporter,

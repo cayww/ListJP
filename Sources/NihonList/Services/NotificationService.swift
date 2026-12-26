@@ -35,7 +35,7 @@ final class NotificationService {
         }
     }
 
-    /// 更新桌面图标角标。首次在桌面角标设置页开启时再请求角标权限，避免启动即弹窗。
+    /// 更新桌面图标角标。仅在用户手动开启桌面角标时请求权限，避免启动即弹窗。
     func updateBadge(
         count: Int,
         enabled: Bool,
@@ -46,24 +46,27 @@ final class NotificationService {
         let finish: (Bool) -> Void = { granted in
             DispatchQueue.main.async { completion?(granted) }
         }
-        guard enabled, count > 0 else {
+        guard enabled else {
             center.setBadgeCount(0) { _ in finish(true) }
             return
         }
         center.getNotificationSettings { settings in
+            let applyBadge: () -> Void = {
+                center.setBadgeCount(max(0, count)) { error in finish(error == nil) }
+            }
             switch settings.authorizationStatus {
             case .authorized, .provisional, .ephemeral:
-                center.setBadgeCount(count) { error in finish(error == nil) }
+                applyBadge()
             case .notDetermined where requestAuthorization:
                 center.requestAuthorization(options: [.badge]) { granted, _ in
                     guard granted else {
                         finish(false)
                         return
                     }
-                    center.setBadgeCount(count) { error in finish(error == nil) }
+                    applyBadge()
                 }
             case .notDetermined:
-                finish(true)
+                finish(false)
             default:
                 finish(false)
             }

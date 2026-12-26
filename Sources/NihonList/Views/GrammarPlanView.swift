@@ -102,7 +102,6 @@ struct GrammarPlanStudyView: View {
     }
 
     private var nextDayNotice: some View {
-        let day = store.grammarViewDay
         return HStack(spacing: 8) {
             Image(systemName: "info.circle")
                 .font(.system(size: 14, weight: .medium))

@@ -511,6 +511,59 @@ final class SQLiteDatabase: @unchecked Sendable {
         }
     }
 
+    /// 单题作答增量写入，避免每次点选都重写整张表。
+    @discardableResult
+    func saveExamAnswer(examID: String, questionID: String, option: Int) -> Bool {
+        queue.sync {
+            guard db != nil else { return false }
+            do {
+                try run("INSERT OR REPLACE INTO exam_answers (exam_id, question_id, option_index) VALUES (?, ?, ?)") { stmt in
+                    bindText(stmt, 1, examID)
+                    bindText(stmt, 2, questionID)
+                    bindInt(stmt, 3, option)
+                    try step(stmt)
+                }
+                return true
+            } catch {
+                sqliteLogger.error("saveExamAnswer 失败：\(error.localizedDescription, privacy: .public)")
+                return false
+            }
+        }
+    }
+
+    /// 删除某套试卷的全部练习作答。
+    @discardableResult
+    func deleteExamAnswers(examID: String) -> Bool {
+        queue.sync {
+            guard db != nil else { return false }
+            do {
+                try run("DELETE FROM exam_answers WHERE exam_id = ?") { stmt in
+                    bindText(stmt, 1, examID)
+                    try step(stmt)
+                }
+                return true
+            } catch {
+                sqliteLogger.error("deleteExamAnswers 失败：\(error.localizedDescription, privacy: .public)")
+                return false
+            }
+        }
+    }
+
+    /// 清空全部练习作答。
+    @discardableResult
+    func deleteAllExamAnswers() -> Bool {
+        queue.sync {
+            guard db != nil else { return false }
+            do {
+                try execChecked("DELETE FROM exam_answers;")
+                return true
+            } catch {
+                sqliteLogger.error("deleteAllExamAnswers 失败：\(error.localizedDescription, privacy: .public)")
+                return false
+            }
+        }
+    }
+
     /// 全量替换练习 / 模考作答（单事务）。
     @discardableResult
     func saveExamAnswers(_ answers: [String: [String: Int]]) -> Bool {
