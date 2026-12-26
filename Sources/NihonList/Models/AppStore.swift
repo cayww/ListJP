@@ -110,8 +110,12 @@ final class AppStore: ObservableObject {
         let database = self.database
         let autoBackupEnabled = snapshot.settings.autoBackupEnabled
         let examAnswers = ExamProgressStore.shared.answers
+        // 自动备份关闭时保留该标记，否则本次真题作答变化会被普通保存静默吞掉，
+        // 之后重新打开自动备份也不会立即刷新当日备份。
         let forceBackup = examAnswersBackupPending
-        examAnswersBackupPending = false
+        if autoBackupEnabled {
+            examAnswersBackupPending = false
+        }
         saveQueue.async {
             database.saveState(snapshot)
             let archive = BackupArchive(state: snapshot, examAnswers: examAnswers)
