@@ -779,9 +779,19 @@ final class ExamProgressStore: ObservableObject {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let database = SQLiteDatabase(url: dir.appendingPathComponent("state.sqlite"))
         self.database = database
+        let legacyURL = dir.appendingPathComponent("exam-answers.json")
 
         let loadTask = Task.detached(priority: .utility) { [weak self] in
-            let loaded = database.loadExamAnswers()
+            var loaded = database.loadExamAnswers()
+            // 旧版本把练习作答存在 JSON 文件里；升级后若数据库为空则迁移一次，避免丢失历史作答。
+            if loaded.isEmpty,
+               let data = try? Data(contentsOf: legacyURL),
+               let legacy = try? JSONDecoder().decode([String: [String: Int]].self, from: data),
+               !legacy.isEmpty,
+               database.saveExamAnswers(legacy) {
+                loaded = legacy
+                try? FileManager.default.removeItem(at: legacyURL)
+            }
             await MainActor.run { [weak self] in
                 self?.answers = loaded
             }

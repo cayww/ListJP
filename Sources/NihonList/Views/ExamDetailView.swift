@@ -1587,8 +1587,12 @@ private struct ExamQuestionCard: View {
     @State private var aiError: String?
     @State private var aiLoading = false
     @State private var aiExpanded = false
-    @State private var showNote = false
-    @State private var showAISettings = false
+    @State private var activeSheet: QuestionSheet?
+
+    private enum QuestionSheet: String, Identifiable {
+        case note, aiSettings
+        var id: String { rawValue }
+    }
 
     private var examID: String { exam.examID ?? exam.key }
     private var aiCacheID: String { "\(examID):\(question.id)" }
@@ -1616,7 +1620,7 @@ private struct ExamQuestionCard: View {
                 HStack(spacing: 14) {
                     Spacer(minLength: 0)
                     Button {
-                        showNote = true
+                        activeSheet = .note
                     } label: {
                         let hasNote = store.hasNote(for: entryID)
                         Label(hasNote ? "已写笔记" : "笔记", systemImage: hasNote ? "note.text.badge.plus" : "note.text")
@@ -1726,28 +1730,30 @@ private struct ExamQuestionCard: View {
         .onChange(of: selected) { _, _ in
             analysisExpanded = false
         }
-        .sheet(isPresented: $showNote) {
-            NoteEditorView(
-                noteKey: entryID,
-                title: "第 \(question.number) 题 · \(exam.title)",
-                subtitle: [question.category.title, stem]
-                    .filter { !$0.isEmpty }
-                    .joined(separator: " · "),
-                initialText: store.note(for: entryID),
-                initialInkData: store.noteInk(for: entryID),
-                selectedOverride: selected
-            )
-        }
-        .sheet(isPresented: $showAISettings) {
-            NavigationStack {
-                AISettingsView()
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("完成") { showAISettings = false }
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .note:
+                NoteEditorView(
+                    noteKey: entryID,
+                    title: "第 \(question.number) 题 · \(exam.title)",
+                    subtitle: [question.category.title, stem]
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " · "),
+                    initialText: store.note(for: entryID),
+                    initialInkData: store.noteInk(for: entryID),
+                    selectedOverride: selected
+                )
+            case .aiSettings:
+                NavigationStack {
+                    AISettingsView()
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("完成") { activeSheet = nil }
+                            }
                         }
-                    }
+                }
+                .presentationDragIndicator(.visible)
             }
-            .presentationDragIndicator(.visible)
         }
     }
 
@@ -1783,7 +1789,7 @@ private struct ExamQuestionCard: View {
         VStack(alignment: .leading, spacing: 8) {
             if !AIService.isConfigured(store.settings) {
                 Button {
-                    showAISettings = true
+                    activeSheet = .aiSettings
                 } label: {
                     Label("配置 AI 解析", systemImage: "key")
                         .font(.system(size: 14))

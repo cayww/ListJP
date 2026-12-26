@@ -368,10 +368,14 @@ final class SyncService: ObservableObject {
                 ExamProgressStore.shared.replaceAll(computation.newExamAnswers)
             }
 
-            let knownToSave = computation.known
-            try await Task.detached(priority: .utility) {
-                try SyncFileStore.saveKnownMeta(knownToSave)
-            }.value
+            // 本机在合并期间又有改动时，本次合并结果没有应用到本机；known 也必须保持旧值，
+            // 否则下一轮会把「尚未合并进来的远端条目」误判成本机删除并发布墓碑。
+            if !stateChangedDuringSync, !examAnswersChangedDuringSync {
+                let knownToSave = computation.known
+                try await Task.detached(priority: .utility) {
+                    try SyncFileStore.saveKnownMeta(knownToSave)
+                }.value
+            }
             guard gen == connectionGeneration, enabled, connected else {
                 finishSyncAttempt()
                 return
