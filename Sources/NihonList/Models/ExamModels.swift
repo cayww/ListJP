@@ -822,6 +822,10 @@ private let examProgressLogger = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "NihonList",
     category: "ExamProgress"
 )
+private let examSessionLogger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "NihonList",
+    category: "ExamSession"
+)
 
 @MainActor
 final class ExamProgressStore: ObservableObject {
@@ -915,6 +919,78 @@ final class ExamProgressStore: ObservableObject {
             if !work(database) {
                 examProgressLogger.error("\(action, privacy: .public)失败")
             }
+        }
+    }
+}
+
+// MARK: - 考试暂停会话
+
+/// 考试模式暂停后的会话快照：仅用于恢复考试，不影响练习模式的作答记录。
+struct ExamSessionSnapshot: Codable, Equatable {
+    var answers: [String: Int] = [:]
+    var remainingSeconds: Int
+    var currentQuestionID: String? = nil
+    var scrollRowID: String? = nil
+    var expandedCategories: [String] = []
+}
+
+/// 独立保存考试模式暂停中的会话，键为试卷 ID；退出应用、返回其他界面后再次进入考试时恢复。
+@MainActor
+final class ExamSessionStore: ObservableObject {
+    static let shared = ExamSessionStore()
+
+    @Published private(set) var sessions: [String: ExamSessionSnapshot] = [:]
+    private let fileURL: URL
+
+    private init() {
+        let fm = FileManager.default
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
+        let dir = support.appendingPathComponent("NihonList", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fileURL = dir.appendingPathComponent("exam-sessions.json")
+        self.fileURL = fileURL
+        if let data = try? Data(contentsOf: fileURL) {
+            do {
+                sessions = try JSONDecoder().decode([String: ExamSessionSnapshot].self, from: data)
+            } catch {
+                examSessionLogger.error("读取考试会话失败：\(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    func session(for examID: String) -> ExamSessionSnapshot? {
+        sessions[examID]
+    }
+
+    func save(examID: String, snapshot: ExamSessionSnapshot) {
+        guard !examID.isEmpty, sessions[examID] != snapshot else { return }
+        sessions[examID] = snapshot
+        persist()
+    }
+
+    func remove(examID: String) {
+        guard !examID.isEmpty, sessions.removeValue(forKey: examID) != nil else { return }
+        persist()
+    }
+
+    func replaceAll(_ newSessions: [String: ExamSessionSnapshot]) {
+        guard sessions != newSessions else { return }
+        sessions = newSessions
+        persist()
+    }
+
+    func removeAll() {
+        guard !sessions.isEmpty else { return }
+        sessions = [:]
+        persist()
+    }
+
+    private func persist() {
+        do {
+            let data = try JSONEncoder().encode(sessions)
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            examSessionLogger.error("保存考试会话失败：\(error.localizedDescription, privacy: .public)")
         }
     }
 }

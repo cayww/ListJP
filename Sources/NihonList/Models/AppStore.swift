@@ -27,13 +27,20 @@ final class AppStore: ObservableObject {
     private let saveQueue = DispatchQueue(label: "com.cay.nihonlist.persistence", qos: .utility)
     private var saveTask: Task<Void, Never>?
     private var examAnswersObserver: AnyCancellable?
+    private var examSessionsObserver: AnyCancellable?
     private static let examAnswersBackupPendingKey = "autoBackup.examAnswersPending"
     private var examAnswersBackupPending: Bool {
         get { UserDefaults.standard.bool(forKey: Self.examAnswersBackupPendingKey) }
         set { UserDefaults.standard.set(newValue, forKey: Self.examAnswersBackupPendingKey) }
     }
+    private static let examSessionsBackupPendingKey = "autoBackup.examSessionsPending"
+    private var examSessionsBackupPending: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.examSessionsBackupPendingKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.examSessionsBackupPendingKey) }
+    }
     /// 真题作答变更序号：异步备份完成后，只有序号未变才能清除待备份标记，避免吞掉备份期间的新变更。
     private var examAnswersRevision = 0
+    private var examSessionsRevision = 0
     private var lastBadgeCount: Int?
 
     init() {
@@ -44,8 +51,9 @@ final class AppStore: ObservableObject {
         let database = SQLiteDatabase(url: dir.appendingPathComponent("state.sqlite"))
         self.database = database
         self.state = PersistedState()
-        // 提前启动练习作答的后台读取；观察器在首屏就绪前安装，避免把初始加载误当成变更。
+        // 提前启动练习作答与考试暂停会话的读取；观察器在首屏就绪前安装，避免把初始加载误当成变更。
         _ = ExamProgressStore.shared
+        _ = ExamSessionStore.shared
         startInitialLoad(database: database)
     }
 
@@ -75,6 +83,7 @@ final class AppStore: ObservableObject {
             grammarViewDay = min(max(1, g.currentDay), grammarMaxDay(g))
         }
         observeExamAnswers()
+        observeExamSessions()
         SyncService.shared.attach(
             provideState: { [weak self] in self?.state ?? PersistedState() },
             applyState: { [weak self] newState in self?.applySyncedState(newState) }
@@ -99,6 +108,21 @@ final class AppStore: ObservableObject {
             }
     }
 
+    /// 考试暂停会话变化后走统一保存链路，让自动备份及时包含最新的暂停进度。
+    private func observeExamSessions() {
+        guard examSessionsObserver == nil else { return }
+        examSessionsObserver = ExamSessionStore.shared.$sessions
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.examSessionsBackupPending = true
+                    self.examSessionsRevision += 1
+                    self.scheduleSave()
+                }
+            }
+    }
+
     // MARK: Persistence
 
     private func scheduleSave() {
@@ -117,19 +141,28 @@ final class AppStore: ObservableObject {
         let database = self.database
         let autoBackupEnabled = snapshot.settings.autoBackupEnabled
         let examAnswers = ExamProgressStore.shared.answers
-        // 自动备份关闭时保留该标记，否则本次真题作答变化会被普通保存静默吞掉，
+        let examSessions = ExamSessionStore.shared.sessions
+        // 自动备份关闭时保留该标记，否则本次真题作答 / 考试会话变化会被普通保存静默吞掉，
         // 之后重新打开自动备份也不会立即刷新当日备份。
-        let forceBackup = examAnswersBackupPending
-        let revision = examAnswersRevision
+        let forceExamAnswers = examAnswersBackupPending
+        let forceExamSessions = examSessionsBackupPending
+        let forceBackup = forceExamAnswers || forceExamSessions
+        let answersRevision = examAnswersRevision
+        let sessionsRevision = examSessionsRevision
         saveQueue.async {
             database.saveState(snapshot)
-            let archive = BackupArchive(state: snapshot, examAnswers: examAnswers)
+            let archive = BackupArchive(state: snapshot, examAnswers: examAnswers, examSessions: examSessions)
             if let data = try? JSONEncoder().encode(archive) {
                 AutoBackup.shared.backupIfNeeded(data: data, enabled: autoBackupEnabled, force: forceBackup)
                 if forceBackup, autoBackupEnabled {
                     DispatchQueue.main.async { [weak self] in
-                        guard let self, self.examAnswersRevision == revision else { return }
-                        self.examAnswersBackupPending = false
+                        guard let self else { return }
+                        if forceExamAnswers, self.examAnswersRevision == answersRevision {
+                            self.examAnswersBackupPending = false
+                        }
+                        if forceExamSessions, self.examSessionsRevision == sessionsRevision {
+                            self.examSessionsBackupPending = false
+                        }
                     }
                 }
             }
@@ -526,12 +559,16 @@ final class AppStore: ObservableObject {
 
     // MARK: Backup (export / import)
 
-    /// 导出全部学习数据（包括 SQLite 中的练习作答）为 JSON。
+    /// 导出全部学习数据（包括 SQLite 中的练习作答与考试会话）为 JSON。
     func exportBackup() -> Data? {
         saveNow()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let archive = BackupArchive(state: state, examAnswers: ExamProgressStore.shared.answers)
+        let archive = BackupArchive(
+            state: state,
+            examAnswers: ExamProgressStore.shared.answers,
+            examSessions: ExamSessionStore.shared.sessions
+        )
         return try? encoder.encode(archive)
     }
 
@@ -548,6 +585,7 @@ final class AppStore: ObservableObject {
         }
         state = decoded.state
         ExamProgressStore.shared.replaceAll(decoded.examAnswers)
+        ExamSessionStore.shared.replaceAll(decoded.examSessions ?? [:])
         applyLibrarySettings()
         if let p = plan {
             viewDay = min(max(1, p.currentDay), maxDay(p))
@@ -1160,6 +1198,7 @@ final class AppStore: ObservableObject {
         grammarViewDay = 1
         grammarSelectedTaskID = nil
         ExamProgressStore.shared.resetAll()
+        ExamSessionStore.shared.removeAll()
         UserDefaults.standard.removeObject(forKey: Self.setupSkippedKey)
         saveNow()
     }

@@ -71,7 +71,7 @@ struct DataSettingsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("所有词库的学习计划、打卡记录、考试记录、练习作答、学习统计、生词本、手动添加的单词与设置都会被清空，且无法恢复。")
+            Text("所有词库的学习计划、打卡记录、考试记录与暂停中的考试进度、练习作答、学习统计、生词本、手动添加的单词与设置都会被清空，且无法恢复。")
         }
         .fileExporter(
             isPresented: $showExporter,
@@ -121,7 +121,7 @@ struct DataSettingsView: View {
             }
             Button("取消", role: .cancel) { pendingImportData = nil }
         } message: {
-            Text("当前的全部学习数据、练习作答与设置将被备份文件中的内容替换。")
+            Text("当前的全部学习数据、练习作答、暂停中的考试进度与设置将被备份文件中的内容替换。")
         }
         .alert("数据备份", isPresented: Binding(
             get: { importMessage != nil },

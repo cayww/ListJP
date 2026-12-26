@@ -5,7 +5,7 @@ import SwiftUI
 struct ExamDetailView: View {
     let exam: ExamIndexEntry
     let mode: ExamMode
-    /// 是否为当前展示的试卷：常驻层中离开本页时清空考试作答状态，再次进入重新开始。
+    /// 是否为当前展示的试卷：常驻层中离开本页时清空页面内考试状态，再次进入时恢复上次暂停的考试进度。
     let isActive: Bool
     /// 供外层返回按钮判断考试是否正在进行（进行中需先暂停才能退出）。
     @Binding var examRunning: Bool
@@ -30,6 +30,10 @@ struct ExamDetailView: View {
     @State private var examPaused = false
     @State private var examTimeUp = false
     @State private var examWasPlaying = false
+    /// 倒计时子视图把当前剩余秒数回传到引用盒，父视图只在暂停 / 离开时读取，避免每秒重算整页。
+    @State private var examTimer = ExamTimerReference()
+    /// 重建倒计时时使用的初始剩余秒数：新考试为整卷时长，恢复暂停会话为上次保存的剩余时间。
+    @State private var examInitialRemaining = 0
     /// 交卷后的成绩与评卷筛选；非 nil 时页面进入评卷模式。
     @State private var examResult: ExamRecord?
     @State private var reviewFilter: ExamReviewFilter = .all
@@ -95,12 +99,16 @@ struct ExamDetailView: View {
         .navigationTitle(exam.title)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            restoreExamSessionIfNeeded()
             loader.load(exam: exam)
             if isActive { examRunning = isExamRunning }
         }
         .onDisappear {
             // 仅停止音频；作答与评卷状态由 isActive 变为 false 时重置，避免进入 AI 设置等子页面回来丢失。
-            if isActive { examRunning = false }
+            if isActive {
+                saveExamSession()
+                examRunning = false
+            }
             cancelScrollTasks()
             practicePlayer.stop()
             examPlayer.stop()
@@ -108,19 +116,28 @@ struct ExamDetailView: View {
         }
         .onChange(of: isActive) { _, active in
             if !active {
-                // 离开本页即清空考试作答并彻底停止音频，避免锁屏 / 控制中心残留播放组件。
+                // 离开本页前保存暂停中的考试进度，再清空页面状态并彻底停止音频，避免锁屏 / 控制中心残留播放组件。
+                if isExam, examStarted, !examTimeUp, reviewRecord == nil {
+                    examPaused = true
+                    saveExamSession()
+                }
                 cancelScrollTasks()
                 resetExamState()
                 practicePlayer.stop()
                 examPlayer.stop()
                 clipPlayer.stop()
             } else {
+                restoreExamSessionIfNeeded()
                 examRunning = isExamRunning
             }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive, isExamRunning {
                 examPaused = true
+                saveExamSession()
+                // 让自动备份在进入后台前立即带上刚保存的暂停会话，不等待 250ms 防抖。
+                let appStore = store
+                DispatchQueue.main.async { appStore.saveNow() }
             }
         }
         .onChange(of: isExamRunning) { _, running in
@@ -157,12 +174,13 @@ struct ExamDetailView: View {
                             .padding(.bottom, 8)
                     } else if examStarted {
                         ExamCountdownView(
-                            initialRemaining: Int(examDurationSeconds),
+                            initialRemaining: examInitialRemaining,
                             unanswered: max(0, (loader.paper?.totalQuestions ?? 0) - examAnswers.count),
                             onExpire: { finishExam(remaining: 0) },
                             onSubmit: { remaining in finishExam(remaining: remaining) },
                             onRestart: { startExam() },
-                            isPaused: audioPauseBinding
+                            isPaused: audioPauseBinding,
+                            timer: examTimer
                         )
                         .id(examRunID)
                         .padding(.horizontal, 16)
@@ -707,6 +725,8 @@ struct ExamDetailView: View {
 
     private func startExam() {
         examAnswers = [:]
+        examInitialRemaining = max(1, Int(examDurationSeconds))
+        examTimer.remaining = examInitialRemaining
         examRunID = UUID()
         examTimeUp = false
         examPaused = false
@@ -718,9 +738,10 @@ struct ExamDetailView: View {
         examStarted = true
         examPlayer.stop()
         loadedRowLimit = max(loadedRowLimit, 120)
+        saveExamSession()
     }
 
-    /// 清空考试作答状态（仅本页有效，离开即重置）。
+    /// 清空页面内存中的考试作答状态（离开本页时调用；磁盘上的暂停会话由 ExamSessionStore 保留）。
     private func resetExamState() {
         examAnswers = [:]
         examStarted = false
@@ -734,14 +755,67 @@ struct ExamDetailView: View {
         expandedCategories = []
         currentQuestionID = nil
         showQuestionMap = false
+        examTimer.remaining = 0
         cancelScrollTasks()
         scrollState.scrolledRowID = nil
         scrollState.scrollHoldToken = UUID()
     }
 
+    /// 保存当前考试为暂停会话；交卷 / 时间到 / 离开后重新开始会清理或覆盖它。
+    private func saveExamSession() {
+        guard isExam, reviewRecord == nil, examStarted, !examTimeUp else { return }
+        let duration = max(0, Int(examDurationSeconds))
+        let remaining = min(duration, max(0, examTimer.remaining))
+        guard remaining > 0 else {
+            ExamSessionStore.shared.remove(examID: examID)
+            return
+        }
+        let snapshot = ExamSessionSnapshot(
+            answers: examAnswers,
+            remainingSeconds: remaining,
+            currentQuestionID: currentQuestionID,
+            scrollRowID: scrollState.scrolledRowID,
+            expandedCategories: expandedCategories.map(\.rawValue).sorted()
+        )
+        ExamSessionStore.shared.save(examID: examID, snapshot: snapshot)
+    }
+
+    /// 重新进入考试时恢复上次暂停的会话：答案、剩余时间、当前题、滚动位置与展开板块。
+    private func restoreExamSessionIfNeeded() {
+        guard isActive, isExam, reviewRecord == nil, !examStarted else { return }
+        guard let saved = ExamSessionStore.shared.session(for: examID) else { return }
+        let duration = max(1, Int(examDurationSeconds))
+        let remaining = min(duration, saved.remainingSeconds)
+        guard remaining > 0 else {
+            ExamSessionStore.shared.remove(examID: examID)
+            return
+        }
+        examAnswers = saved.answers
+        examInitialRemaining = remaining
+        examTimer.remaining = remaining
+        examRunID = UUID()
+        examStarted = true
+        examPaused = true
+        examTimeUp = false
+        examWasPlaying = false
+        examResult = nil
+        reviewFilter = .all
+        expandedCategories = Set(saved.expandedCategories.compactMap { ExamCategory(rawValue: $0) })
+        expandedTextKeys = []
+        expandedAnalysisKeys = []
+        currentQuestionID = saved.currentQuestionID
+        scrollState.scrolledRowID = saved.scrollRowID
+        scrollState.scrollHoldToken = UUID()
+        scrollState.ignoreScrollTracking = false
+        loadedRowLimit = max(loadedRowLimit, 300)
+        examPlayer.stop()
+    }
+
     /// 交卷或时间到：锁定答案、记录成绩并立即进入评卷模式。
     private func finishExam(remaining: Int) {
         guard !examTimeUp else { return }
+        ExamSessionStore.shared.remove(examID: examID)
+        examTimer.remaining = 0
         examTimeUp = true
         examPaused = false
         examWasPlaying = false
@@ -825,6 +899,10 @@ struct ExamDetailView: View {
                         examWasPlaying = true
                         examPlayer.pause()
                     }
+                    saveExamSession()
+                    // 立即刷新自动备份，避免暂停后马上退出应用时备份还没跟上。
+                    let appStore = store
+                    DispatchQueue.main.async { appStore.saveNow() }
                 } else if examWasPlaying {
                     examPlayer.play()
                     examWasPlaying = false
@@ -1047,6 +1125,7 @@ struct ExamDetailView: View {
         if isExam {
             guard examStarted, !examTimeUp, !examPaused else { return }
             examAnswers[question.id] = index
+            saveExamSession()
             return
         }
         let correct = Int(question.block.rightAnswer ?? "") ?? -1
@@ -1984,6 +2063,11 @@ private enum ExamQuestionMapStatus {
 
 // MARK: - 评卷筛选
 
+/// 倒计时子视图把当前剩余秒数回传给父视图的轻量引用；不参与 SwiftUI 观察，避免每秒重算整页。
+private final class ExamTimerReference {
+    var remaining: Int = 0
+}
+
 /// 真题滚动状态：由 ExamPaperScrollView 单独观察；父视图不订阅，滚动时不会带动整页重算。
 @MainActor
 private final class ExamScrollState: ObservableObject {
@@ -2147,16 +2231,18 @@ private struct ExamCountdownView: View {
     let onSubmit: (Int) -> Void
     let onRestart: () -> Void
     @Binding var isPaused: Bool
+    let timer: ExamTimerReference
     @State private var remaining: Int
     @State private var showSubmitConfirm = false
     @State private var showRestartConfirm = false
 
-    init(initialRemaining: Int, unanswered: Int, onExpire: @escaping () -> Void, onSubmit: @escaping (Int) -> Void, onRestart: @escaping () -> Void, isPaused: Binding<Bool>) {
+    init(initialRemaining: Int, unanswered: Int, onExpire: @escaping () -> Void, onSubmit: @escaping (Int) -> Void, onRestart: @escaping () -> Void, isPaused: Binding<Bool>, timer: ExamTimerReference) {
         self.unanswered = unanswered
         self.onExpire = onExpire
         self.onSubmit = onSubmit
         self.onRestart = onRestart
         self._isPaused = isPaused
+        self.timer = timer
         self._remaining = State(initialValue: initialRemaining)
     }
 
@@ -2229,9 +2315,13 @@ private struct ExamCountdownView: View {
         } message: {
             Text("将清空已作答题目并重新开始计时。")
         }
+        .onAppear {
+            timer.remaining = remaining
+        }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             guard !expired, !isPaused, remaining > 0 else { return }
             remaining -= 1
+            timer.remaining = remaining
             if remaining == 0 {
                 onExpire()
             }
