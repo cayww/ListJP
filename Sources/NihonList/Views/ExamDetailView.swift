@@ -39,14 +39,9 @@ struct ExamDetailView: View {
     /// 当前定位的题目，用于题号导航与答题卡跳转。
     @State private var currentQuestionID: String?
     @State private var showQuestionMap = false
-    /// 滚动完成后顶部所在的列表行，用于同步当前题号（不在行 onAppear 时更新，避免误判）。
-    @State private var scrolledRowID: String?
-    /// 程序跳转期间暂停按滚动位置回写题号，避免底部题目无法置顶时被上方行覆盖。
-    @State private var ignoreScrollTracking = false
-    @State private var scrollHoldToken = UUID()
-    @State private var scrollHoldTask: Task<Void, Never>?
-    @State private var scrollJumpTask: Task<Void, Never>?
-    /// 行模型缓存：滚动时 scrolledRowID 变化只复用已构建好的行，不再每次重算 buildRows。
+    /// 滚动位置独立放在可观察对象里：父视图不订阅它，滚动时不会带动整页 body 重算。
+    @State private var scrollState = ExamScrollState()
+    /// 行模型缓存：只有在筛选、展开或作答变化时才重建行。
     @State private var rowCache = ExamRowCache()
     private var audioCache: ExamAudioCache { ExamAudioCache.shared }
     // 片段缓存只在叶子视图（ExamClipPlayerView）里观察，父视图只传引用，
@@ -220,20 +215,20 @@ struct ExamDetailView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 28)
                 }
-                .scrollPosition(id: $scrolledRowID, anchor: .top)
+                .scrollPosition(id: scrollPositionBinding, anchor: .top)
+                .background(
+                    ExamScrollTracker(
+                        scrollState: scrollState,
+                        paper: paper,
+                        navigable: navigable,
+                        navigableIDs: navigableIDs,
+                        currentQuestionID: $currentQuestionID
+                    )
+                )
                 .onAppear {
                     if currentQuestionID == nil, let first = navigable.first {
                         currentQuestionID = first.id
                     }
-                }
-                .onChange(of: scrolledRowID) { _, rowID in
-                    guard !ignoreScrollTracking, let rowID else { return }
-                    syncCurrentQuestion(
-                        forRowID: rowID,
-                        in: paper,
-                        navigable: navigable,
-                        navigableIDs: navigableIDs
-                    )
                 }
             }
             .sheet(isPresented: $showQuestionMap) {
@@ -266,20 +261,28 @@ struct ExamDetailView: View {
         )
     }
 
+    private var scrollPositionBinding: Binding<String?> {
+        Binding(
+            get: { scrollState.scrolledRowID },
+            set: { scrollState.scrolledRowID = $0 }
+        )
+    }
+
     @discardableResult
     private func holdScrollTracking(for seconds: TimeInterval = 0.6) -> UUID {
-        ignoreScrollTracking = true
+        let state = scrollState
+        state.ignoreScrollTracking = true
         let token = UUID()
-        scrollHoldToken = token
-        scrollHoldTask?.cancel()
-        scrollHoldTask = Task { @MainActor in
+        state.scrollHoldToken = token
+        state.scrollHoldTask?.cancel()
+        state.scrollHoldTask = Task { @MainActor in
             do {
                 try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
             } catch {
                 return
             }
-            guard !Task.isCancelled, scrollHoldToken == token else { return }
-            ignoreScrollTracking = false
+            guard !Task.isCancelled, state.scrollHoldToken == token else { return }
+            state.ignoreScrollTracking = false
         }
         return token
     }
@@ -293,15 +296,16 @@ struct ExamDetailView: View {
         // `.scrollPosition(id:)` 的绑定是滚动位置的状态源：只调用 proxy.scrollTo
         // 会让下一次视图更新把列表恢复到旧绑定行（通常是最顶部）。
         // 跳转时先同步绑定，再延时用 proxy 兜底（例如同一听力组内再跳题）。
+        let state = scrollState
         setScrollPosition(to: rowID)
-        scrollJumpTask?.cancel()
-        scrollJumpTask = Task { @MainActor in
+        state.scrollJumpTask?.cancel()
+        state.scrollJumpTask = Task { @MainActor in
             do {
                 try await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
             } catch {
                 return
             }
-            guard !Task.isCancelled, scrollHoldToken == token else { return }
+            guard !Task.isCancelled, state.scrollHoldToken == token else { return }
             setScrollPosition(to: rowID)
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -312,55 +316,20 @@ struct ExamDetailView: View {
     }
 
     private func cancelScrollTasks() {
-        scrollHoldTask?.cancel()
-        scrollHoldTask = nil
-        scrollJumpTask?.cancel()
-        scrollJumpTask = nil
-        ignoreScrollTracking = false
+        let state = scrollState
+        state.scrollHoldTask?.cancel()
+        state.scrollHoldTask = nil
+        state.scrollJumpTask?.cancel()
+        state.scrollJumpTask = nil
+        state.ignoreScrollTracking = false
     }
 
     private func setScrollPosition(to rowID: String) {
-        guard scrolledRowID != rowID else { return }
+        guard scrollState.scrolledRowID != rowID else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            scrolledRowID = rowID
-        }
-    }
-
-    /// 把滚动顶部所在行映射到当前可导航题目中的首题。
-    /// `exam-top` 取筛选后的首题；听力组 / 阅读材料只在其包含的题目里找，避免评卷筛选下命中被过滤掉的题。
-    private func questionID(
-        forRowID rowID: String,
-        in paper: ExamPaper,
-        navigable: [ExamQuestion],
-        navigableIDs: Set<String>
-    ) -> String? {
-        if rowID == "exam-top" {
-            return navigable.first?.id
-        }
-        guard let candidateIDs = paper.questionIDsByRowID[rowID] else { return nil }
-        return candidateIDs.first { navigableIDs.contains($0) }
-    }
-
-    private func syncCurrentQuestion(
-        forRowID rowID: String,
-        in paper: ExamPaper,
-        navigable: [ExamQuestion],
-        navigableIDs: Set<String>
-    ) {
-        guard let targetID = questionID(
-            forRowID: rowID,
-            in: paper,
-            navigable: navigable,
-            navigableIDs: navigableIDs
-        ) else { return }
-        if let currentQuestionID,
-           paper.locationByQuestionID[currentQuestionID]?.rowID == rowID {
-            return
-        }
-        if currentQuestionID != targetID {
-            currentQuestionID = targetID
+            scrollState.scrolledRowID = rowID
         }
     }
 
@@ -785,9 +754,9 @@ struct ExamDetailView: View {
         expandedCategories = []
         currentQuestionID = nil
         showQuestionMap = false
-        scrolledRowID = nil
-        ignoreScrollTracking = false
-        scrollHoldToken = UUID()
+        cancelScrollTasks()
+        scrollState.scrolledRowID = nil
+        scrollState.scrollHoldToken = UUID()
     }
 
     /// 交卷或时间到：锁定答案、记录成绩并立即进入评卷模式。
@@ -2030,6 +1999,60 @@ private enum ExamQuestionMapStatus {
 }
 
 // MARK: - 评卷筛选
+
+/// 真题滚动状态：作为单独的 ObservableObject 只由 XCScrollTracker 观察，避免滚动位置回写触发整页重算。
+private final class ExamScrollState: ObservableObject {
+    @Published var scrolledRowID: String?
+    /// 程序跳转期间暂停按滚动位置回写题号，避免底部题目无法置顶时被上方行覆盖。
+    var ignoreScrollTracking = false
+    var scrollHoldToken = UUID()
+    var scrollHoldTask: Task<Void, Never>?
+    var scrollJumpTask: Task<Void, Never>?
+
+    deinit {
+        scrollHoldTask?.cancel()
+        scrollJumpTask?.cancel()
+    }
+}
+
+/// 仅观察滚动位置并在跨题时更新当前题号，把逐行滚动刷新限制在这个零尺寸子视图里。
+private struct ExamScrollTracker: View {
+    @ObservedObject var scrollState: ExamScrollState
+    let paper: ExamPaper
+    let navigable: [ExamQuestion]
+    let navigableIDs: Set<String>
+    @Binding var currentQuestionID: String?
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: scrollState.scrolledRowID) { _, rowID in
+                guard !scrollState.ignoreScrollTracking, let rowID else { return }
+                syncCurrentQuestion(forRowID: rowID)
+            }
+    }
+
+    /// 把滚动顶部所在行映射到当前可导航题目中的首题。
+    /// `exam-top` 取筛选后的首题；听力组 / 阅读材料只在其包含的题目里找，避免评卷筛选下命中被过滤掉的题。
+    private func syncCurrentQuestion(forRowID rowID: String) {
+        let targetID: String?
+        if rowID == "exam-top" {
+            targetID = navigable.first?.id
+        } else if let candidateIDs = paper.questionIDsByRowID[rowID] {
+            targetID = candidateIDs.first { navigableIDs.contains($0) }
+        } else {
+            targetID = nil
+        }
+        guard let targetID else { return }
+        if let currentQuestionID,
+           paper.locationByQuestionID[currentQuestionID]?.rowID == rowID {
+            return
+        }
+        if currentQuestionID != targetID {
+            currentQuestionID = targetID
+        }
+    }
+}
 
 /// 试卷行模型缓存：body 每次因滚动行号 / 展开状态等重新求值时，只在影响行内容的状态变化时重建。
 private final class ExamRowCache {
