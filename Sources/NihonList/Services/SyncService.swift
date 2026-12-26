@@ -36,6 +36,7 @@ final class SyncService: ObservableObject {
     private var debounceTask: Task<Void, Never>?
     private var periodicTask: Task<Void, Never>?
     private var uploadCheckTask: Task<Void, Never>?
+    private var uploadCheckToken: UUID?
     private var uploadBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var pendingSync = false
     private var lastOutcomeBase: String?
@@ -210,6 +211,7 @@ final class SyncService: ObservableObject {
         debounceTask?.cancel(); debounceTask = nil
         periodicTask?.cancel(); periodicTask = nil
         uploadCheckTask?.cancel(); uploadCheckTask = nil
+        uploadCheckToken = nil
         endUploadBackgroundTask()
         isWaitingForUpload = false
         if accessingSecurityScope, let folderURL {
@@ -317,7 +319,7 @@ final class SyncService: ObservableObject {
             let deviceID = self.deviceID
             let raw = try await Task.detached(priority: .utility) {
                 (
-                    try SyncFileStore.readAllDomainFiles(in: folder, excludingDeviceID: deviceID),
+                    try await SyncFileStore.readAllDomainFiles(in: folder, excludingDeviceID: deviceID),
                     SyncFileStore.loadKnownMeta()
                 )
             }.value
@@ -368,7 +370,8 @@ final class SyncService: ObservableObject {
             // 写入本地文件不等于已传上 iCloud：文件 App 中仍可能显示上传中，等待并跟踪上传完成。
             let uploadTimeout: TimeInterval = computation.writes.isEmpty ? 0 : 5
             let uploadsPending = await Task.detached(priority: .utility) {
-                !SyncFileStore.waitForUploads(in: folder, deviceID: deviceID, timeout: uploadTimeout)
+                let uploaded = await SyncFileStore.waitForUploads(in: folder, deviceID: deviceID, timeout: uploadTimeout)
+                return !uploaded
             }.value
             guard gen == connectionGeneration, enabled, connected else {
                 finishSyncAttempt()
@@ -445,28 +448,33 @@ final class SyncService: ObservableObject {
     /// 领域文件仍在上传时持续检查；离开 App 时申请一段后台时间让上传完成。
     private func scheduleUploadRetry() {
         guard uploadCheckTask == nil else { return }
+        let token = UUID()
+        uploadCheckToken = token
         beginUploadBackgroundTask()
         uploadCheckTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, self.uploadCheckToken == token else { return }
                 guard self.enabled, self.connected, let folder = self.folderURL else { break }
                 let deviceID = self.deviceID
                 let uploaded = await Task.detached(priority: .utility) {
-                    SyncFileStore.waitForUploads(in: folder, deviceID: deviceID, timeout: 0)
+                    await SyncFileStore.waitForUploads(in: folder, deviceID: deviceID, timeout: 0)
                 }.value
+                guard !Task.isCancelled, self.uploadCheckToken == token else { return }
                 if uploaded {
                     self.isWaitingForUpload = false
                     self.applyOutcome()
                     break
                 }
             }
-            self?.finishUploadCheck()
+            self?.finishUploadCheck(token: token)
         }
     }
 
-    private func finishUploadCheck() {
+    private func finishUploadCheck(token: UUID) {
+        guard uploadCheckToken == token else { return }
         uploadCheckTask = nil
+        uploadCheckToken = nil
         endUploadBackgroundTask()
     }
 
@@ -474,7 +482,11 @@ final class SyncService: ObservableObject {
         guard uploadBackgroundTask == .invalid else { return }
         uploadBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "NihonListSync") { [weak self] in
             Task { @MainActor in
-                self?.endUploadBackgroundTask()
+                guard let self else { return }
+                self.uploadCheckTask?.cancel()
+                self.uploadCheckTask = nil
+                self.uploadCheckToken = nil
+                self.endUploadBackgroundTask()
             }
         }
     }

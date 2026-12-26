@@ -32,6 +32,8 @@ final class AppStore: ObservableObject {
         get { UserDefaults.standard.bool(forKey: Self.examAnswersBackupPendingKey) }
         set { UserDefaults.standard.set(newValue, forKey: Self.examAnswersBackupPendingKey) }
     }
+    /// 真题作答变更序号：异步备份完成后，只有序号未变才能清除待备份标记，避免吞掉备份期间的新变更。
+    private var examAnswersRevision = 0
     private var lastBadgeCount: Int?
 
     init() {
@@ -91,6 +93,7 @@ final class AppStore: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.examAnswersBackupPending = true
+                    self.examAnswersRevision += 1
                     self.scheduleSave()
                 }
             }
@@ -117,14 +120,18 @@ final class AppStore: ObservableObject {
         // 自动备份关闭时保留该标记，否则本次真题作答变化会被普通保存静默吞掉，
         // 之后重新打开自动备份也不会立即刷新当日备份。
         let forceBackup = examAnswersBackupPending
-        if autoBackupEnabled {
-            examAnswersBackupPending = false
-        }
+        let revision = examAnswersRevision
         saveQueue.async {
             database.saveState(snapshot)
             let archive = BackupArchive(state: snapshot, examAnswers: examAnswers)
             if let data = try? JSONEncoder().encode(archive) {
                 AutoBackup.shared.backupIfNeeded(data: data, enabled: autoBackupEnabled, force: forceBackup)
+                if forceBackup, autoBackupEnabled {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.examAnswersRevision == revision else { return }
+                        self.examAnswersBackupPending = false
+                    }
+                }
             }
             if notifySync {
                 DispatchQueue.main.async {

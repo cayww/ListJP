@@ -405,13 +405,14 @@ enum SyncFileStore {
         return requested
     }
 
-    static func ensureDownloaded(_ url: URL) {
+    static func ensureDownloaded(_ url: URL) async {
         startDownloadIfNeeded(url)
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             if isItemReady(url) { return }
             guard isItemPending(url) else { return }
-            Thread.sleep(forTimeInterval: 0.25)
+            guard !Task.isCancelled else { return }
+            try? await Task.sleep(for: .milliseconds(250))
         }
     }
 
@@ -429,17 +430,19 @@ enum SyncFileStore {
     ]
 
     /// 本机目录下是否还有领域文件尚未完成 iCloud 上传。
+    /// 元数据缺失或目录暂时无法读取时按「仍待上传」处理，未知状态不能当作已完成。
     static func hasPendingUploads(in folder: URL, deviceID: UUID) -> Bool {
         let dir = deviceDirectory(in: folder, deviceID: deviceID)
+        guard FileManager.default.fileExists(atPath: dir.path) else { return false }
         guard let urls = try? FileManager.default.contentsOfDirectory(
             at: dir,
             includingPropertiesForKeys: Array(uploadResourceKeys),
             options: [.skipsHiddenFiles]
-        ) else { return false }
+        ) else { return true }
         for url in urls {
-            guard let values = try? url.resourceValues(forKeys: uploadResourceKeys),
-                  values.isUbiquitousItem == true else { continue }
-            if values.ubiquitousItemIsUploaded == false || values.ubiquitousItemIsUploading == true {
+            guard let values = try? url.resourceValues(forKeys: uploadResourceKeys) else { return true }
+            guard values.isUbiquitousItem != false else { continue }
+            if values.ubiquitousItemIsUploaded != true || values.ubiquitousItemIsUploading == true {
                 return true
             }
         }
@@ -447,19 +450,19 @@ enum SyncFileStore {
     }
 
     /// 等待本机领域文件上传完成；timeout 为 0 时只检查一次。
-    static func waitForUploads(in folder: URL, deviceID: UUID, timeout: TimeInterval) -> Bool {
+    static func waitForUploads(in folder: URL, deviceID: UUID, timeout: TimeInterval) async -> Bool {
         let deadline = Date().addingTimeInterval(max(timeout, 0))
         while true {
             if !hasPendingUploads(in: folder, deviceID: deviceID) { return true }
-            if Date() >= deadline { return false }
-            Thread.sleep(forTimeInterval: 0.35)
+            if Date() >= deadline || Task.isCancelled { return false }
+            try? await Task.sleep(for: .milliseconds(350))
         }
     }
 
-    static func readCoordinatedData(at url: URL) throws -> Data? {
+    static func readCoordinatedData(at url: URL) async throws -> Data? {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) || fm.fileExists(atPath: placeholderURL(for: url).path) else { return nil }
-        ensureDownloaded(url)
+        await ensureDownloaded(url)
         // 仍在从 iCloud 下载的文件留给下一轮同步，不阻塞其他领域合并。
         guard isItemReady(url) else { return nil }
         var coordError: NSError?
@@ -476,7 +479,7 @@ enum SyncFileStore {
         return data
     }
 
-    static func readAllDomainFiles(in folder: URL, excludingDeviceID: UUID? = nil) throws -> (
+    static func readAllDomainFiles(in folder: URL, excludingDeviceID: UUID? = nil) async throws -> (
         files: [SyncDomain: [Data]],
         hasPendingDownloads: Bool
     ) {
@@ -493,7 +496,8 @@ enum SyncFileStore {
             startDownloadIfNeeded(devices)
             let deadline = Date().addingTimeInterval(15)
             while !fm.fileExists(atPath: devices.path), Date() < deadline {
-                Thread.sleep(forTimeInterval: 0.25)
+                guard !Task.isCancelled else { return (files: [:], hasPendingDownloads: true) }
+                try? await Task.sleep(for: .milliseconds(250))
             }
             if !fm.fileExists(atPath: devices.path) {
                 return (files: [:], hasPendingDownloads: true)
@@ -504,10 +508,10 @@ enum SyncFileStore {
             return (files: [:], hasPendingDownloads: false)
         }
 
-        // 先让 iCloud 刷新目录与文件版本；等待片刻让状态从 `.current` 切换为待下载/下载中。
-        if requestCloudRefresh(in: devices, excludingDeviceID: excludingDeviceID) {
-            Thread.sleep(forTimeInterval: 0.4)
-        }
+        // 主动刷新后保留一段观察窗口，持续等目录出现新条目；不能只睡一次固定时长，
+        // 否则慢网络下目录尚未展开就提前读取旧文件并标记「已同步」。
+        let refreshRequested = requestCloudRefresh(in: devices, excludingDeviceID: excludingDeviceID)
+        let refreshGraceDeadline = refreshRequested ? Date().addingTimeInterval(1.5) : Date()
         startDownloadIfNeeded(devices)
         var requestedDownloads = Set<String>()
         func requestDownload(_ url: URL) {
@@ -518,6 +522,8 @@ enum SyncFileStore {
             }
         }
         var hasPendingDownloads = false
+        var quietRounds = 0
+        var lastEntrySignature: Set<String> = []
         let deadline = Date().addingTimeInterval(20)
         while true {
             let entries = (try? fm.contentsOfDirectory(
@@ -543,11 +549,20 @@ enum SyncFileStore {
                     if isItemPending(file) { pending = true }
                 }
             }
-            if !pending || Date() >= deadline {
+            let signature = Set(entries.map(\.lastPathComponent))
+            if pending {
+                quietRounds = 0
+            } else if signature != lastEntrySignature || Date() < refreshGraceDeadline {
+                quietRounds = 0
+            } else {
+                quietRounds += 1
+            }
+            lastEntrySignature = signature
+            if quietRounds >= 3 || Date() >= deadline || Task.isCancelled {
                 hasPendingDownloads = pending
                 break
             }
-            Thread.sleep(forTimeInterval: 0.25)
+            try? await Task.sleep(for: .milliseconds(250))
         }
 
         let dirs = (try? fm.contentsOfDirectory(
@@ -567,7 +582,7 @@ enum SyncFileStore {
                     if isItemPending(file) { hasPendingDownloads = true }
                     continue
                 }
-                if let data = try readCoordinatedData(at: file) {
+                if let data = try await readCoordinatedData(at: file) {
                     dataList.append(data)
                 }
             }
