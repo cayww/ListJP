@@ -476,7 +476,7 @@ struct WrongBookDetailView: View {
                     .foregroundColor(.secondary)
             }
             if let section = entry.sectionTitle, !section.isEmpty {
-                Text(section)
+                Text(examAttributedText(entry.sectionTitleMarkup ?? section))
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -524,7 +524,9 @@ struct WrongBookDetailView: View {
         card {
             DisclosureGroup(isExpanded: $showMaterial) {
                 if hasMaterial, let material = entry.material {
-                    Text(material)
+                    let attributedMaterial = entry.materialMarkup.map { examAttributedText($0) }
+                        ?? AttributedString(material)
+                    Text(attributedMaterial)
                         .font(.system(size: 15))
                         .lineSpacing(6)
                         .foregroundColor(.primary)

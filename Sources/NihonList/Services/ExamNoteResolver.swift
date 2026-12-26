@@ -17,6 +17,7 @@ struct ExamNoteContext {
     let stemMarkup: String?
     let stem: String
     let material: String?
+    let materialMarkup: String?
     let materialTranslation: String?
     let optionsMarkup: [String]
     let options: [String]
@@ -125,6 +126,7 @@ enum ExamNoteResolver {
                 stemMarkup: entry.stemMarkup,
                 stem: entry.stem ?? "",
                 material: entry.material,
+                materialMarkup: entry.materialMarkup,
                 materialTranslation: entry.materialTranslation,
                 optionsMarkup: markup,
                 options: options,
@@ -152,6 +154,7 @@ enum ExamNoteResolver {
             stemMarkup: q.block.title,
             stem: text?.lineTitle ?? "",
             material: ctx?.material,
+            materialMarkup: ctx?.materialMarkup,
             materialTranslation: ctx?.materialTranslation,
             optionsMarkup: rawOptions,
             options: plainOptions,

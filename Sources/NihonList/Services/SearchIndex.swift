@@ -37,7 +37,9 @@ struct ExamQuestionHit: Identifiable, Hashable {
     let questionNumber: Int
     let categoryTitle: String
     let stem: String
+    let stemMarkup: String?
     let options: [String]
+    let optionsMarkup: [String]?
     let analysis: String
     let correctIndex: Int?
     let searchText: String
@@ -52,7 +54,9 @@ struct ExamQuestionHit: Identifiable, Hashable {
         stem: String,
         options: [String],
         analysis: String,
-        correctIndex: Int?
+        correctIndex: Int?,
+        stemMarkup: String? = nil,
+        optionsMarkup: [String]? = nil
     ) {
         self.id = id
         self.examID = examID
@@ -61,7 +65,9 @@ struct ExamQuestionHit: Identifiable, Hashable {
         self.questionNumber = questionNumber
         self.categoryTitle = categoryTitle
         self.stem = stem
+        self.stemMarkup = stemMarkup
         self.options = options
+        self.optionsMarkup = optionsMarkup
         self.analysis = analysis
         self.correctIndex = correctIndex
         self.searchText = SearchTextNormalizer.normalize(([stem, analysis, categoryTitle] + options).joined(separator: " "))
@@ -246,7 +252,9 @@ enum SearchIndex {
             stem: stem,
             options: options,
             analysis: analysis,
-            correctIndex: Int(block.rightAnswer ?? "")
+            correctIndex: Int(block.rightAnswer ?? ""),
+            stemMarkup: block.title,
+            optionsMarkup: block.options
         ))
     }
 

@@ -635,12 +635,34 @@ private enum ExamTextRegex {
 
     static let spaces: NSRegularExpression? = try? NSRegularExpression(pattern: "[ \\t]+")
     static let newlines: NSRegularExpression? = try? NSRegularExpression(pattern: "\n+")
-    static let underlineOpen: NSRegularExpression? = try? NSRegularExpression(pattern: "<u\\s*>", options: [.caseInsensitive])
+    static let underlineOpen: NSRegularExpression? = try? NSRegularExpression(pattern: "<u(?:\\s[^>]*)?>", options: [.caseInsensitive])
     static let underlineClose: NSRegularExpression? = try? NSRegularExpression(pattern: "</u\\s*>", options: [.caseInsensitive])
+    static let numericEntity: NSRegularExpression? = try? NSRegularExpression(pattern: "&#(?:[xX]([0-9A-Fa-f]+)|([0-9]+));")
 
     static func replace(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
         let full = NSRange(location: 0, length: (text as NSString).length)
         return regex.stringByReplacingMatches(in: text, options: [], range: full, withTemplate: template)
+    }
+
+    /// 解码 `&#9315;` / `&#x25CF;` 这类数字 HTML 实体，避免界面直接露出实体源码。
+    static func decodeNumericEntities(in text: String) -> String {
+        guard let regex = Self.numericEntity else { return text }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return text }
+        var result = text
+        for match in matches.reversed() {
+            var value: UInt32?
+            if match.range(at: 1).location != NSNotFound {
+                value = UInt32(ns.substring(with: match.range(at: 1)), radix: 16)
+            } else if match.range(at: 2).location != NSNotFound {
+                value = UInt32(ns.substring(with: match.range(at: 2)))
+            }
+            guard let value, value > 0, let scalar = UnicodeScalar(value),
+                  let range = Range(match.range, in: result) else { continue }
+            result.replaceSubrange(range, with: String(scalar))
+        }
+        return result
     }
 }
 
@@ -659,6 +681,7 @@ func examPlainText(_ raw: String) -> String {
     for (key, value) in entities {
         s = s.replacingOccurrences(of: key, with: value)
     }
+    s = ExamTextRegex.decodeNumericEntities(in: s)
     s = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     let lines = s.components(separatedBy: "\n").map { line -> String in
         let normalized = line
@@ -710,7 +733,10 @@ private enum ExamUnderlineMarker {
             result += rest[..<openRange.upperBound]
             rest = rest[openRange.upperBound...]
             guard let closeRange = rest.range(of: close) else { break }
-            result += rest[..<closeRange.lowerBound].replacingOccurrences(of: "&nbsp;", with: space)
+            result += rest[..<closeRange.lowerBound]
+                .replacingOccurrences(of: "&nbsp;", with: space)
+                .replacingOccurrences(of: "&#160;", with: space)
+                .replacingOccurrences(of: "\u{00A0}", with: space)
             rest = rest[closeRange.lowerBound...]
         }
         result += rest
@@ -885,7 +911,9 @@ final class ExamProgressStore: ObservableObject {
 /// 某道题在试卷中的上下文（所属大题、阅读文章 / 听力原文、译文，以及听力题对应的逐题音频片段信息）。
 struct ExamQuestionContext {
     var sectionTitle: String
+    var sectionTitleMarkup: String
     var material: String?
+    var materialMarkup: String?
     var materialTranslation: String?
     /// 所属材料块 id：听力题用它定位逐题音频片段 `M_<materialID>.mp3`。
     var materialID: String?
@@ -913,11 +941,16 @@ extension ExamPaper {
                     let materialText = mt.map {
                         [$0.plainTitle, $0.plainSubtitle].filter { !$0.isEmpty }.joined(separator: "\n")
                     }
+                    let materialMarkup = lastMaterial.map { m in
+                        [m.block.title ?? "", m.block.subtitle ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+                    }
                     let translation = mt?.plainTranslation
                     let subtitleHTML = lastMaterial?.block.subtitle ?? ""
                     return ExamQuestionContext(
                         sectionTitle: examPlainText(section.title),
+                        sectionTitleMarkup: section.titleMarkup,
                         material: (materialText ?? "").isEmpty ? nil : materialText,
+                        materialMarkup: (materialMarkup ?? "").isEmpty ? nil : materialMarkup,
                         materialTranslation: (translation ?? "").isEmpty ? nil : translation,
                         materialID: lastMaterial?.id,
                         subtitleHTML: subtitleHTML.isEmpty ? nil : subtitleHTML
@@ -975,11 +1008,15 @@ struct WrongBookEntry: Codable, Hashable, Identifiable {
     var categoryTitle: String?
     /// 所属大题标题
     var sectionTitle: String?
+    /// 所属大题标题原文，供错题本渲染下划线
+    var sectionTitleMarkup: String? = nil
     var stem: String?
     /// 带 `<u>` 标记的题干原文，供错题本渲染下划线
     var stemMarkup: String?
     /// 阅读文章或听力原文
     var material: String?
+    /// 带 `<u>` 标记的材料原文，供错题本渲染下划线
+    var materialMarkup: String? = nil
     var materialTranslation: String?
     var options: [String]?
     /// 带 `<u>` 标记的选项原文，供错题本渲染下划线
@@ -1024,9 +1061,11 @@ struct WrongBookEntry: Codable, Hashable, Identifiable {
             questionNumber: question.number,
             categoryTitle: question.category.title,
             sectionTitle: (ctx?.sectionTitle ?? "").isEmpty ? nil : ctx?.sectionTitle,
+            sectionTitleMarkup: ctx?.sectionTitleMarkup,
             stem: text?.lineTitle,
             stemMarkup: question.block.title,
             material: ctx?.material,
+            materialMarkup: ctx?.materialMarkup,
             materialTranslation: ctx?.materialTranslation,
             options: text?.optionLines,
             optionsMarkup: question.block.options,

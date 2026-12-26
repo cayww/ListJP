@@ -407,7 +407,9 @@ struct NoteEditorView: View {
         DisclosureGroup(isExpanded: $showContextMaterial) {
             VStack(alignment: .leading, spacing: 8) {
                 if let material, !material.isEmpty {
-                    Text(material)
+                    let attributedMaterial = ctx.materialMarkup.map { examAttributedText($0) }
+                        ?? AttributedString(material)
+                    Text(attributedMaterial)
                         .font(.system(size: 14))
                         .lineSpacing(5)
                         .foregroundColor(.primary)

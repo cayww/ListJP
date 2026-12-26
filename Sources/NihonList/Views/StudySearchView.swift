@@ -1015,7 +1015,7 @@ private struct StudyExamQuestionSheet: View {
                     }
                     if !hit.stem.isEmpty {
                         card {
-                            Text(hit.stem)
+                            Text(examAttributedText(hit.stemMarkup ?? hit.stem, singleLine: true))
                                 .font(.system(size: 16))
                                 .lineSpacing(4)
                                 .foregroundColor(.primary)
@@ -1031,7 +1031,7 @@ private struct StudyExamQuestionSheet: View {
                                         .font(.system(size: 13, weight: .medium))
                                         .foregroundColor(.secondary)
                                         .frame(width: 16, alignment: .leading)
-                                    Text(hit.options[idx].isEmpty ? "—" : hit.options[idx])
+                                    Text(hit.options[idx].isEmpty ? AttributedString("—") : examAttributedText(hit.optionsMarkup?[idx] ?? hit.options[idx], singleLine: true))
                                         .font(.system(size: 15))
                                         .foregroundColor(.primary)
                                         .fixedSize(horizontal: false, vertical: true)
