@@ -136,6 +136,7 @@ struct ExamDetailView: View {
                         unanswered: max(0, (loader.paper?.totalQuestions ?? 0) - examAnswers.count),
                         onExpire: { finishExam(remaining: 0) },
                         onSubmit: { remaining in finishExam(remaining: remaining) },
+                        onRestart: { startExam() },
                         isPaused: audioPauseBinding
                     )
                     .id(examRunID)
@@ -1466,14 +1467,17 @@ private struct ExamCountdownView: View {
     let unanswered: Int
     let onExpire: () -> Void
     let onSubmit: (Int) -> Void
+    let onRestart: () -> Void
     @Binding var isPaused: Bool
     @State private var remaining: Int
     @State private var showSubmitConfirm = false
+    @State private var showRestartConfirm = false
 
-    init(initialRemaining: Int, unanswered: Int, onExpire: @escaping () -> Void, onSubmit: @escaping (Int) -> Void, isPaused: Binding<Bool>) {
+    init(initialRemaining: Int, unanswered: Int, onExpire: @escaping () -> Void, onSubmit: @escaping (Int) -> Void, onRestart: @escaping () -> Void, isPaused: Binding<Bool>) {
         self.unanswered = unanswered
         self.onExpire = onExpire
         self.onSubmit = onSubmit
+        self.onRestart = onRestart
         self._isPaused = isPaused
         self._remaining = State(initialValue: initialRemaining)
     }
@@ -1519,6 +1523,17 @@ private struct ExamCountdownView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(isPaused ? "继续考试" : "暂停考试")
             }
+            Button {
+                showRestartConfirm = true
+            } label: {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Color.softFill))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("重新开始考试")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -1528,6 +1543,12 @@ private struct ExamCountdownView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("交卷后将停表并进入评卷模式，可查看全部题目的答案与解析。")
+        }
+        .alert("重新开始考试", isPresented: $showRestartConfirm) {
+            Button("重新开始", role: .destructive) { onRestart() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清空已作答题目并重新开始计时。")
         }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             guard !expired, !isPaused, remaining > 0 else { return }
