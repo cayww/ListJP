@@ -49,14 +49,32 @@ struct HandwritingPreviewView: View {
     let data: Data
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
+    @State private var didAttemptRender = false
 
     var body: some View {
         Group {
             if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
+                // 显式按图片比例撑开高度，避免可缩放 Image 在纵向 ScrollView 里得不到高度约束。
+                Color.clear
+                    .aspectRatio(
+                        image.size.width / max(image.size.height, 1),
+                        contentMode: .fit
+                    )
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                    }
+            } else if !data.isEmpty {
+                if didAttemptRender {
+                    Text("手写内容暂时无法预览")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 64, alignment: .center)
+                } else {
+                    Color.clear.frame(minHeight: 64)
+                }
             }
         }
         .padding(12)
@@ -77,16 +95,23 @@ struct HandwritingPreviewView: View {
     }
 
     private func render() {
-        guard let drawing = try? PKDrawing(data: data), !drawing.strokes.isEmpty else {
+        didAttemptRender = true
+        guard !data.isEmpty,
+              let drawing = try? PKDrawing(data: data),
+              !drawing.strokes.isEmpty else {
             image = nil
             return
         }
-        let bounds = drawing.bounds
-        guard bounds.width > 0, bounds.height > 0 else {
+        var bounds = drawing.bounds
+        guard bounds.width.isFinite, bounds.height.isFinite else {
             image = nil
             return
         }
-        image = drawing.image(from: bounds, scale: displayScale)
+        // 单笔水平线 / 点可能让 bounds 某个维度为 0；先垫到最小尺寸再向外留白，避免整张图被跳过。
+        if bounds.width <= 0 { bounds.size.width = 1 }
+        if bounds.height <= 0 { bounds.size.height = 1 }
+        bounds = bounds.insetBy(dx: -12, dy: -12)
+        image = drawing.image(from: bounds, scale: max(displayScale, 1))
     }
 }
 

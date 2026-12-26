@@ -135,6 +135,7 @@ struct ExamDetailView: View {
         let answered = isExam ? examAnswers.count : progress.answeredCount(examID: examID)
         let rowKey = ExamRowCache.Key(
             examID: examID,
+            paperVersion: loader.paperVersion,
             filter: activeReviewFilter,
             expandedCategories: expandedCategories,
             answers: isExam ? examAnswers : (progress.answers[examID] ?? [:]),
@@ -182,52 +183,38 @@ struct ExamDetailView: View {
                         .padding(.bottom, 8)
                 }
 
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        examHeader(total: total, answered: answered)
-                            .id("exam-top")
-                        if visibleRows.isEmpty, isExam, examTimeUp {
-                            Text("没有符合条件的题目")
-                                .font(.system(size: 15))
-                                .foregroundColor(.secondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 36)
-                                .id("exam-empty")
-                        }
-                        ForEach(visibleRows) { row in
-                            rowView(row, paper: paper)
-                                .id(row.id)
-                        }
-                        if loadedRowLimit < allRows.count {
-                            HStack {
-                                Spacer()
-                                ProgressView()
-                                    .padding(.vertical, 12)
-                                Spacer()
-                            }
-                            .id("exam-more")
-                            .onAppear {
-                                loadedRowLimit += 60
-                            }
-                        }
+                ExamPaperScrollView(
+                    scrollState: scrollState,
+                    paper: paper,
+                    navigable: navigable,
+                    navigableIDs: navigableIDs,
+                    currentQuestionID: $currentQuestionID
+                ) {
+                    examHeader(total: total, answered: answered)
+                        .id("exam-top")
+                    if visibleRows.isEmpty, isExam, examTimeUp {
+                        Text("没有符合条件的题目")
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 36)
+                            .id("exam-empty")
                     }
-                    .scrollTargetLayout()
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 28)
-                }
-                .scrollPosition(id: scrollPositionBinding, anchor: .top)
-                .background(
-                    ExamScrollTracker(
-                        scrollState: scrollState,
-                        paper: paper,
-                        navigable: navigable,
-                        navigableIDs: navigableIDs,
-                        currentQuestionID: $currentQuestionID
-                    )
-                )
-                .onAppear {
-                    if currentQuestionID == nil, let first = navigable.first {
-                        currentQuestionID = first.id
+                    ForEach(visibleRows) { row in
+                        rowView(row, paper: paper)
+                            .id(row.id)
+                    }
+                    if loadedRowLimit < allRows.count {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                                .padding(.vertical, 12)
+                            Spacer()
+                        }
+                        .id("exam-more")
+                        .onAppear {
+                            loadedRowLimit += 60
+                        }
                     }
                 }
             }
@@ -258,13 +245,6 @@ struct ExamDetailView: View {
                     expandedAnalysisKeys.remove(questionID)
                 }
             }
-        )
-    }
-
-    private var scrollPositionBinding: Binding<String?> {
-        Binding(
-            get: { scrollState.scrolledRowID },
-            set: { scrollState.scrolledRowID = $0 }
         )
     }
 
@@ -2000,7 +1980,8 @@ private enum ExamQuestionMapStatus {
 
 // MARK: - 评卷筛选
 
-/// 真题滚动状态：作为单独的 ObservableObject 只由 XCScrollTracker 观察，避免滚动位置回写触发整页重算。
+/// 真题滚动状态：由 ExamPaperScrollView 单独观察；父视图不订阅，滚动时不会带动整页重算。
+@MainActor
 private final class ExamScrollState: ObservableObject {
     @Published var scrolledRowID: String?
     /// 程序跳转期间暂停按滚动位置回写题号，避免底部题目无法置顶时被上方行覆盖。
@@ -2008,28 +1989,53 @@ private final class ExamScrollState: ObservableObject {
     var scrollHoldToken = UUID()
     var scrollHoldTask: Task<Void, Never>?
     var scrollJumpTask: Task<Void, Never>?
-
-    deinit {
-        scrollHoldTask?.cancel()
-        scrollJumpTask?.cancel()
-    }
 }
 
-/// 仅观察滚动位置并在跨题时更新当前题号，把逐行滚动刷新限制在这个零尺寸子视图里。
-private struct ExamScrollTracker: View {
+/// 把 ScrollView 与滚动位置状态隔离在子视图里：
+/// 逐行滚动只刷新这个子视图，父视图的页头、题号导航与弹层状态不参与重算。
+private struct ExamPaperScrollView<Content: View>: View {
     @ObservedObject var scrollState: ExamScrollState
     let paper: ExamPaper
     let navigable: [ExamQuestion]
     let navigableIDs: Set<String>
     @Binding var currentQuestionID: String?
+    let content: Content
+
+    init(
+        scrollState: ExamScrollState,
+        paper: ExamPaper,
+        navigable: [ExamQuestion],
+        navigableIDs: Set<String>,
+        currentQuestionID: Binding<String?>,
+        @ViewBuilder content: () -> Content
+    ) {
+        _scrollState = ObservedObject(wrappedValue: scrollState)
+        self.paper = paper
+        self.navigable = navigable
+        self.navigableIDs = navigableIDs
+        _currentQuestionID = currentQuestionID
+        self.content = content()
+    }
 
     var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onChange(of: scrollState.scrolledRowID) { _, rowID in
-                guard !scrollState.ignoreScrollTracking, let rowID else { return }
-                syncCurrentQuestion(forRowID: rowID)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                content
             }
+            .scrollTargetLayout()
+            .padding(.horizontal, 16)
+            .padding(.bottom, 28)
+        }
+        .scrollPosition(id: $scrollState.scrolledRowID, anchor: .top)
+        .onAppear {
+            if currentQuestionID == nil, let first = navigable.first {
+                currentQuestionID = first.id
+            }
+        }
+        .onChange(of: scrollState.scrolledRowID) { _, rowID in
+            guard !scrollState.ignoreScrollTracking, let rowID else { return }
+            syncCurrentQuestion(forRowID: rowID)
+        }
     }
 
     /// 把滚动顶部所在行映射到当前可导航题目中的首题。
@@ -2058,6 +2064,7 @@ private struct ExamScrollTracker: View {
 private final class ExamRowCache {
     struct Key: Equatable {
         let examID: String
+        let paperVersion: Int
         let filter: ExamReviewFilter?
         let expandedCategories: Set<ExamCategory>
         let answers: [String: Int]

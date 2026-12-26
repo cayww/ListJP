@@ -19,6 +19,7 @@ struct NoteEditorView: View {
     /// 顶层只有预览 / 编辑两种状态；编辑时再选择文字或手写输入。
     @State private var isEditing: Bool
     @State private var editMode: NoteEditMode
+    @State private var previewMode: NotePreviewMode = .mixed
     @State private var showDeleteConfirm = false
     @State private var showClearInkConfirm = false
     @State private var isDeleted = false
@@ -55,8 +56,12 @@ struct NoteEditorView: View {
         _editMode = State(initialValue: hasInk && !hasText ? .ink : .text)
     }
 
+    private var hasTextContent: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var hasAnyContent: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !ink.isEmpty
+        hasTextContent || !ink.isEmpty
     }
 
     private var questionContext: ExamNoteContext? {
@@ -188,19 +193,19 @@ struct NoteEditorView: View {
         }
     }
 
-    /// 预览模式：文字渲染 Markdown，手写渲染为只读图片，两者可同时出现。
+    /// 预览模式：默认混排展示文字与手写，可用顶部开关单独查看文字或手写。
     private var notePreview: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if previewShowsText {
                     MarkdownContentView(source: text)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if !ink.isEmpty {
+                if previewShowsInk {
                     HandwritingPreviewView(data: ink.data)
                 }
-                if !hasAnyContent {
-                    Text("（暂无笔记）")
+                if let placeholder = previewPlaceholder {
+                    Text(placeholder)
                         .font(.system(size: 15))
                         .foregroundColor(.secondary)
                 }
@@ -210,8 +215,25 @@ struct NoteEditorView: View {
         }
     }
 
+    private var previewShowsText: Bool {
+        previewMode != .ink && hasTextContent
+    }
+
+    private var previewShowsInk: Bool {
+        previewMode != .text && !ink.isEmpty
+    }
+
+    private var previewPlaceholder: String? {
+        if previewShowsText || previewShowsInk { return nil }
+        switch previewMode {
+        case .mixed: return hasAnyContent ? nil : "（暂无笔记）"
+        case .text: return "（暂无文字笔记）"
+        case .ink: return "（暂无手写笔记）"
+        }
+    }
+
     private var editorHint: String {
-        guard isEditing else { return "预览 · 点「编辑」继续修改" }
+        guard isEditing else { return "预览 · 可切换混排 / 文字 / 手写" }
         return editMode == .text ? "支持 Markdown · 离开时自动保存" : "手写 · 离开时自动保存"
     }
 
@@ -239,6 +261,14 @@ struct NoteEditorView: View {
                     }
                     .pickerStyle(.segmented)
                     .frame(width: 124)
+                } else {
+                    Picker("预览内容", selection: $previewMode) {
+                        ForEach(NotePreviewMode.allCases) { item in
+                            Text(item.title).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 168)
                 }
             }
             Text(editorHint)
@@ -487,6 +517,22 @@ private enum NoteEditMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .text: return "文字"
+        case .ink: return "手写"
+        }
+    }
+}
+
+private enum NotePreviewMode: String, CaseIterable, Identifiable {
+    case mixed
+    case text
+    case ink
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .mixed: return "混排"
         case .text: return "文字"
         case .ink: return "手写"
         }

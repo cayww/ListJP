@@ -6,6 +6,8 @@ import Combine
 /// `Application Support/NihonList/exam-papers/<examId>.json`。
 final class ExamPaperLoader: ObservableObject {
     @Published private(set) var paper: ExamPaper?
+    /// 每次装入新试卷实例递增，供行模型缓存判断是否需要丢弃旧行。
+    private(set) var paperVersion = 0
     @Published private(set) var isLoading = false
     @Published private(set) var errorText: String?
     /// 下载进度 0...1；服务端未返回长度时为 0，页面会显示不确定进度条。
@@ -67,6 +69,7 @@ final class ExamPaperLoader: ObservableObject {
         let cached = Self.cachedURL(examID: examID)
         if let data = try? Data(contentsOf: cached),
            let decoded = try? JSONDecoder().decode(ExamPaper.self, from: data) {
+            paperVersion += 1
             paper = decoded
             isLoading = false
             return
@@ -126,6 +129,7 @@ final class ExamPaperLoader: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.progress = 1
+            self.paperVersion += 1
             self.paper = decoded
             self.isLoading = false
             self.errorText = nil
