@@ -321,6 +321,7 @@ final class SyncService: ObservableObject {
             // PersistedState 只在主线程读取一次快照；解码、逐条 SHA256 合并、生成待写入数据
             // 全部放到后台，避免上万条词状态合并卡住主线程。
             let local = provideState()
+            let localExamAnswers = ExamProgressStore.shared.answers
             let deviceID = self.deviceID
             let deviceName = self.deviceName
             let rawFiles = raw.0
@@ -328,6 +329,7 @@ final class SyncService: ObservableObject {
             let computation = try await Task.detached(priority: .utility) {
                 try Self.computeSync(
                     local: local,
+                    localExamAnswers: localExamAnswers,
                     rawFiles: rawFiles,
                     knownMeta: knownMeta,
                     deviceID: deviceID,
@@ -354,6 +356,9 @@ final class SyncService: ObservableObject {
 
             if computation.newState != local {
                 applyState?(computation.newState)
+            }
+            if computation.newExamAnswers != localExamAnswers {
+                ExamProgressStore.shared.replaceAll(computation.newExamAnswers)
             }
 
             let knownToSave = computation.known
@@ -395,6 +400,7 @@ final class SyncService: ObservableObject {
     /// 只使用传入的快照，不触碰主线程状态。
     private struct SyncComputation {
         let newState: PersistedState
+        let newExamAnswers: [String: [String: Int]]
         let writes: [(SyncDomain, Data)]
         let known: SyncKnownMeta
         let outcome: String
@@ -402,6 +408,7 @@ final class SyncService: ObservableObject {
 
     nonisolated private static func computeSync(
         local: PersistedState,
+        localExamAnswers: [String: [String: Int]],
         rawFiles: [SyncDomain: [Data]],
         knownMeta: SyncKnownMeta,
         deviceID: UUID,
@@ -432,6 +439,12 @@ final class SyncService: ObservableObject {
         let studyRecords = try decodeMap(.studyLog, StudyDayRecord.self)
         let aiRecords = try decodeMap(.aiExplanations, AIExplanation.self)
         let wrongBookRecords = try decodeMap(.wrongBook, WrongBookEntry.self)
+        let notesRecords = try decodeMap(.notes, UserNote.self)
+        let sentenceRecords = try decodeMap(.sentenceAnalyses, SentenceAnalysisRecord.self)
+        let examRecordRecords = try decodeMap(.examRecords, ExamRecord.self)
+        let studySessionRecords = try decodeMap(.studySessions, StudySession.self)
+        let quizBucketRecords = try decodeMap(.quizBuckets, QuizBucket.self)
+        let examAnswerRecords = try decodeMap(.examAnswers, [String: Int].self)
         let metaRecords = try decodeMap(.meta, String.self)
 
         func hasEntries<T: Codable & Equatable>(_ records: [SyncRecord<SyncedMap<T>>]) -> Bool {
@@ -439,7 +452,9 @@ final class SyncService: ObservableObject {
         }
         let hadRemoteEntries = hasEntries(prefRecords) || hasEntries(wordRecords) || hasEntries(grammarRecords)
             || hasEntries(wordPlanRecords) || hasEntries(grammarPlanRecords) || hasEntries(studyRecords)
-            || hasEntries(aiRecords) || hasEntries(wrongBookRecords) || hasEntries(metaRecords)
+            || hasEntries(aiRecords) || hasEntries(wrongBookRecords) || hasEntries(notesRecords)
+            || hasEntries(sentenceRecords) || hasEntries(examRecordRecords) || hasEntries(studySessionRecords)
+            || hasEntries(quizBucketRecords) || hasEntries(examAnswerRecords) || hasEntries(metaRecords)
 
         let pref = try SyncMergeEngine.mergePreferences(local: state.settings, known: knownMeta.preferences, records: prefRecords, clock: clock)
         let words = try SyncMergeEngine.mergeCollection(domain: .wordStates, localItems: state.wordStates, known: knownMeta.known(for: .wordStates), records: wordRecords, clock: clock)
@@ -455,6 +470,24 @@ final class SyncService: ObservableObject {
             records: wrongBookRecords,
             clock: clock
         )
+        let notes = try SyncMergeEngine.mergeCollection(domain: .notes, localItems: state.notes ?? [:], known: knownMeta.known(for: .notes), records: notesRecords, clock: clock)
+        let sentences = try SyncMergeEngine.mergeCollection(domain: .sentenceAnalyses, localItems: state.sentenceAnalyses ?? [:], known: knownMeta.known(for: .sentenceAnalyses), records: sentenceRecords, clock: clock)
+        let examRecords = try SyncMergeEngine.mergeCollection(
+            domain: .examRecords,
+            localItems: Dictionary((state.examRecords ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
+            known: knownMeta.known(for: .examRecords),
+            records: examRecordRecords,
+            clock: clock
+        )
+        let studySessions = try SyncMergeEngine.mergeCollection(
+            domain: .studySessions,
+            localItems: Dictionary((state.studySessions ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
+            known: knownMeta.known(for: .studySessions),
+            records: studySessionRecords,
+            clock: clock
+        )
+        let quizBuckets = try SyncMergeEngine.mergeCollection(domain: .quizBuckets, localItems: state.quizBuckets ?? [:], known: knownMeta.known(for: .quizBuckets), records: quizBucketRecords, clock: clock)
+        let examAnswers = try SyncMergeEngine.mergeCollection(domain: .examAnswers, localItems: localExamAnswers, known: knownMeta.known(for: .examAnswers), records: examAnswerRecords, clock: clock)
         var localMetaItems: [String: String] = [:]
         if let v = state.lastLevelRaw { localMetaItems["lastLevelRaw"] = v }
         if let v = state.grammarLastKeyRaw { localMetaItems["grammarLastKeyRaw"] = v }
@@ -469,13 +502,21 @@ final class SyncService: ObservableObject {
         newState.studyLog = study.items
         newState.aiExplanations = ai.items
         newState.wrongBook = wrongBook.items.values.sorted { $0.addedAt > $1.addedAt }
+        newState.notes = notes.items.isEmpty ? nil : notes.items
+        newState.sentenceAnalyses = sentences.items.isEmpty ? nil : sentences.items
+        newState.examRecords = examRecords.items.isEmpty ? nil : examRecords.items.values.sorted { $0.finishedAt > $1.finishedAt }
+        newState.studySessions = studySessions.items.isEmpty ? nil : studySessions.items.values.sorted { $0.startedAt < $1.startedAt }
+        newState.quizBuckets = quizBuckets.items.isEmpty ? nil : quizBuckets.items
         newState.lastLevelRaw = meta.items["lastLevelRaw"]
         newState.grammarLastKeyRaw = meta.items["grammarLastKeyRaw"]
+        let newExamAnswers = examAnswers.items
 
         let anyLocalEdits = pref.localEdits || words.localEdits || grammar.localEdits || wordPlans.localEdits
             || grammarPlans.localEdits || study.localEdits
-            || ai.localEdits || wrongBook.localEdits || meta.localEdits
-        let anyApplied = newState != local
+            || ai.localEdits || wrongBook.localEdits || notes.localEdits || sentences.localEdits
+            || examRecords.localEdits || studySessions.localEdits || quizBuckets.localEdits
+            || examAnswers.localEdits || meta.localEdits
+        let anyApplied = newState != local || newExamAnswers != localExamAnswers
 
         var writes: [(SyncDomain, Data)] = []
         func appendWrite<T: Codable>(_ domain: SyncDomain, _ payload: SyncedMap<T>, _ needsPublish: Bool) throws {
@@ -491,6 +532,12 @@ final class SyncService: ObservableObject {
         try appendWrite(.studyLog, study.payload, study.needsPublish)
         try appendWrite(.aiExplanations, ai.payload, ai.needsPublish)
         try appendWrite(.wrongBook, wrongBook.payload, wrongBook.needsPublish)
+        try appendWrite(.notes, notes.payload, notes.needsPublish)
+        try appendWrite(.sentenceAnalyses, sentences.payload, sentences.needsPublish)
+        try appendWrite(.examRecords, examRecords.payload, examRecords.needsPublish)
+        try appendWrite(.studySessions, studySessions.payload, studySessions.needsPublish)
+        try appendWrite(.quizBuckets, quizBuckets.payload, quizBuckets.needsPublish)
+        try appendWrite(.examAnswers, examAnswers.payload, examAnswers.needsPublish)
         try appendWrite(.meta, meta.payload, meta.needsPublish)
 
         var newKnown = knownMeta
@@ -502,6 +549,12 @@ final class SyncService: ObservableObject {
         newKnown.setKnown(study.known, for: .studyLog)
         newKnown.setKnown(ai.known, for: .aiExplanations)
         newKnown.setKnown(wrongBook.known, for: .wrongBook)
+        newKnown.setKnown(notes.known, for: .notes)
+        newKnown.setKnown(sentences.known, for: .sentenceAnalyses)
+        newKnown.setKnown(examRecords.known, for: .examRecords)
+        newKnown.setKnown(studySessions.known, for: .studySessions)
+        newKnown.setKnown(quizBuckets.known, for: .quizBuckets)
+        newKnown.setKnown(examAnswers.known, for: .examAnswers)
         newKnown.setKnown(meta.known, for: .meta)
 
         let isFirstSync = knownMeta.isEmpty
@@ -515,7 +568,7 @@ final class SyncService: ObservableObject {
         } else {
             outcome = "已同步"
         }
-        return SyncComputation(newState: newState, writes: writes, known: newKnown, outcome: outcome)
+        return SyncComputation(newState: newState, newExamAnswers: newExamAnswers, writes: writes, known: newKnown, outcome: outcome)
     }
 
     private func handleSyncError(_ error: Error) {

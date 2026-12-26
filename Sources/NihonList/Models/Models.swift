@@ -544,6 +544,12 @@ struct PersistedState: Codable, Equatable {
     var sentenceAnalyses: [String: SentenceAnalysisRecord]? = nil
 }
 
+/// 备份文件内容：主状态与独立保存在 SQLite `exam_answers` 表的真题练习作答。
+struct BackupArchive: Codable {
+    var state: PersistedState
+    var examAnswers: [String: [String: Int]] = [:]
+}
+
 // MARK: - Learning tasks
 
 enum TaskKind: String, Codable {

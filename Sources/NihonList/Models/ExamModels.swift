@@ -776,6 +776,13 @@ final class ExamProgressStore: ObservableObject {
         save()
     }
 
+    /// 用备份或同步结果整体替换练习作答。
+    func replaceAll(_ newAnswers: [String: [String: Int]]) {
+        guard answers != newAnswers else { return }
+        answers = newAnswers
+        save()
+    }
+
     private func save() {
         _ = database.saveExamAnswers(answers)
     }

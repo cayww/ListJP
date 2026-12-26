@@ -26,6 +26,7 @@ final class AppStore: ObservableObject {
     /// 所有落库 / 自动备份写入串行执行，避免主线程被整库重写阻塞，也避免备份并发写同一文件。
     private let saveQueue = DispatchQueue(label: "com.cay.nihonlist.persistence", qos: .utility)
     private var saveTask: Task<Void, Never>?
+    private var examAnswersObserver: AnyCancellable?
     private var lastBadgeCount: Int?
 
     init() {
@@ -36,6 +37,14 @@ final class AppStore: ObservableObject {
         let database = SQLiteDatabase(url: dir.appendingPathComponent("state.sqlite"))
         self.database = database
         self.state = PersistedState()
+        // 真题练习作答变化后也走统一保存链路：写入 SQLite、自动备份并触发同步。
+        examAnswersObserver = ExamProgressStore.shared.$answers
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.scheduleSave()
+                }
+            }
         startInitialLoad(database: database)
     }
 
@@ -91,9 +100,11 @@ final class AppStore: ObservableObject {
     private func enqueueSave(_ snapshot: PersistedState, notifySync: Bool) {
         let database = self.database
         let autoBackupEnabled = snapshot.settings.autoBackupEnabled
+        let examAnswers = ExamProgressStore.shared.answers
         saveQueue.async {
             database.saveState(snapshot)
-            if let data = try? JSONEncoder().encode(snapshot) {
+            let archive = BackupArchive(state: snapshot, examAnswers: examAnswers)
+            if let data = try? JSONEncoder().encode(archive) {
                 AutoBackup.shared.backupIfNeeded(data: data, enabled: autoBackupEnabled)
             }
             if notifySync {
@@ -489,20 +500,22 @@ final class AppStore: ObservableObject {
 
     // MARK: Backup (export / import)
 
-    /// 导出全部学习数据（计划、打卡、不会程度、生词本、已掌握记录、设置）为 JSON。
+    /// 导出全部学习数据（包括 SQLite 中的练习作答）为 JSON。
     func exportBackup() -> Data? {
         saveNow()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try? encoder.encode(state)
+        let archive = BackupArchive(state: state, examAnswers: ExamProgressStore.shared.answers)
+        return try? encoder.encode(archive)
     }
 
     /// 从备份 JSON 恢复全部数据。成功返回 true；文件格式不对返回 false 且不改动现有数据。
     func importBackup(from data: Data) -> Bool {
-        guard let decoded = try? JSONDecoder().decode(PersistedState.self, from: data) else {
+        guard let decoded = try? JSONDecoder().decode(BackupArchive.self, from: data) else {
             return false
         }
-        state = decoded
+        state = decoded.state
+        ExamProgressStore.shared.replaceAll(decoded.examAnswers)
         applyLibrarySettings()
         if let p = plan {
             viewDay = min(max(1, p.currentDay), maxDay(p))

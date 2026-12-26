@@ -121,7 +121,7 @@ struct DataSettingsView: View {
             }
             Button("取消", role: .cancel) { pendingImportData = nil }
         } message: {
-            Text("当前的所有学习进度、生词本与设置将被备份文件中的内容替换。")
+            Text("当前的全部学习数据、练习作答与设置将被备份文件中的内容替换。")
         }
         .alert("数据备份", isPresented: Binding(
             get: { importMessage != nil },

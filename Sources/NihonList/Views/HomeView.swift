@@ -111,14 +111,6 @@ struct HomeView: View {
     private static let wideHeroHeight: CGFloat = 278
     private static let wideMonthHeight: CGFloat = 328
 
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "M月d日 EEE"
-        return f
-    }()
-
     private static let monthFormatter: DateFormatter = {
         let f = DateFormatter()
         f.calendar = Calendar(identifier: .gregorian)
@@ -208,10 +200,11 @@ struct HomeView: View {
                     .font(.system(size: 34, weight: .bold))
                     .foregroundColor(.primary)
                 Spacer(minLength: 8)
-                Text(Self.dateFormatter.string(from: Date()))
-                    .font(.system(size: 13))
+                Text(jlptCountdownText)
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundColor(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 settingsButton
             }
             if planLinkText != nil || grammarPlanLinkText != nil {
@@ -238,6 +231,26 @@ struct HomeView: View {
     }
 
     private var dayTitle: String { "当前计划" }
+
+    /// 距离下一次 JLPT（每年 7 月、12 月第一个周日）还有多少天。
+    private var jlptCountdownText: String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let today = calendar.startOfDay(for: Date())
+        let currentYear = calendar.component(.year, from: today)
+        let examDates: [Date] = [currentYear, currentYear + 1].flatMap { year in
+            [7, 12].compactMap { month -> Date? in
+                guard let first = calendar.date(from: DateComponents(year: year, month: month, day: 1)) else { return nil }
+                let weekday = calendar.component(.weekday, from: first)
+                let offset = (1 - weekday + 7) % 7
+                return calendar.date(byAdding: .day, value: offset, to: first)
+            }
+        }
+        guard let next = examDates.filter({ $0 >= today }).min() else { return "JLPT 倒计时" }
+        let days = calendar.dateComponents([.day], from: today, to: next).day ?? 0
+        if days == 0 { return "今日 JLPT 考试" }
+        return "距 JLPT \(days) 天"
+    }
 
     private var planLinkText: String? {
         guard let p = store.plan else { return nil }
