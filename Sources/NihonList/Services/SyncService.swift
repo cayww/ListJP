@@ -11,6 +11,7 @@ final class SyncService: ObservableObject {
     @Published private(set) var connected = false
     @Published private(set) var folderName: String = ""
     @Published private(set) var isSyncing = false
+    @Published private(set) var isWaitingForUpload = false
     @Published private(set) var lastSyncedAt: Date?
     @Published private(set) var lastOutcome: String?
     @Published private(set) var errorMessage: String?
@@ -34,7 +35,11 @@ final class SyncService: ObservableObject {
     private var applyState: ((PersistedState) -> Void)?
     private var debounceTask: Task<Void, Never>?
     private var periodicTask: Task<Void, Never>?
+    private var uploadCheckTask: Task<Void, Never>?
+    private var uploadBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var pendingSync = false
+    private var lastOutcomeBase: String?
+    private var lastHadPendingDownloads = false
     private lazy var deviceID: UUID = KeychainStore.syncDeviceID()
 
     private var deviceName: String {
@@ -204,6 +209,9 @@ final class SyncService: ObservableObject {
         connectionGeneration += 1
         debounceTask?.cancel(); debounceTask = nil
         periodicTask?.cancel(); periodicTask = nil
+        uploadCheckTask?.cancel(); uploadCheckTask = nil
+        endUploadBackgroundTask()
+        isWaitingForUpload = false
         if accessingSecurityScope, let folderURL {
             folderURL.stopAccessingSecurityScopedResource()
         }
@@ -301,12 +309,15 @@ final class SyncService: ObservableObject {
             return
         }
         isSyncing = true
+        // 用户可能同步中途切走 App：先申请后台时间完成写入与 iCloud 上传。
+        beginUploadBackgroundTask()
         let gen = connectionGeneration
 
         do {
+            let deviceID = self.deviceID
             let raw = try await Task.detached(priority: .utility) {
                 (
-                    try SyncFileStore.readAllDomainFiles(in: folder),
+                    try SyncFileStore.readAllDomainFiles(in: folder, excludingDeviceID: deviceID),
                     SyncFileStore.loadKnownMeta()
                 )
             }.value
@@ -322,7 +333,6 @@ final class SyncService: ObservableObject {
             // 全部放到后台，避免上万条词状态合并卡住主线程。
             let local = provideState()
             let localExamAnswers = ExamProgressStore.shared.answers
-            let deviceID = self.deviceID
             let deviceName = self.deviceName
             let rawFiles = raw.0.files
             let hasPendingDownloads = raw.0.hasPendingDownloads
@@ -355,6 +365,16 @@ final class SyncService: ObservableObject {
                 }
             }
 
+            // 写入本地文件不等于已传上 iCloud：文件 App 中仍可能显示上传中，等待并跟踪上传完成。
+            let uploadTimeout: TimeInterval = computation.writes.isEmpty ? 0 : 5
+            let uploadsPending = await Task.detached(priority: .utility) {
+                !SyncFileStore.waitForUploads(in: folder, deviceID: deviceID, timeout: uploadTimeout)
+            }.value
+            guard gen == connectionGeneration, enabled, connected else {
+                finishSyncAttempt()
+                return
+            }
+
             // 后台合并期间用户可能继续编辑：有更新时保留本机更改，立即补跑一轮同步再合并。
             let currentState = provideState()
             let stateChangedDuringSync = currentState != local
@@ -385,14 +405,16 @@ final class SyncService: ObservableObject {
             errorMessage = nil
             let now = Date()
             lastSyncedAt = now
-            let outcome = hasPendingDownloads
-                ? "\(computation.outcome) · 其他设备文件仍在下载"
-                : computation.outcome
-            lastOutcome = outcome
             defaults.set(now, forKey: Keys.lastSyncedAt)
-            defaults.set(outcome, forKey: Keys.lastOutcome)
+            lastOutcomeBase = computation.outcome
+            lastHadPendingDownloads = hasPendingDownloads
+            isWaitingForUpload = uploadsPending
+            applyOutcome()
             if hasPendingDownloads {
                 schedulePendingDownloadRetry()
+            }
+            if uploadsPending {
+                scheduleUploadRetry()
             }
         } catch {
             guard gen == connectionGeneration else {
@@ -403,6 +425,64 @@ final class SyncService: ObservableObject {
         }
 
         finishSyncAttempt()
+    }
+
+    private func applyOutcome() {
+        let base = lastOutcomeBase ?? "已同步"
+        var outcome: String
+        if isWaitingForUpload {
+            outcome = base == "已同步" ? "等待 iCloud 上传" : "已保存到同步文件夹 · 等待 iCloud 上传"
+        } else {
+            outcome = base
+        }
+        if lastHadPendingDownloads {
+            outcome += outcome.isEmpty ? "其他设备文件仍在下载" : " · 其他设备文件仍在下载"
+        }
+        lastOutcome = outcome
+        defaults.set(outcome, forKey: Keys.lastOutcome)
+    }
+
+    /// 领域文件仍在上传时持续检查；离开 App 时申请一段后台时间让上传完成。
+    private func scheduleUploadRetry() {
+        guard uploadCheckTask == nil else { return }
+        beginUploadBackgroundTask()
+        uploadCheckTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                guard self.enabled, self.connected, let folder = self.folderURL else { break }
+                let deviceID = self.deviceID
+                let uploaded = await Task.detached(priority: .utility) {
+                    SyncFileStore.waitForUploads(in: folder, deviceID: deviceID, timeout: 0)
+                }.value
+                if uploaded {
+                    self.isWaitingForUpload = false
+                    self.applyOutcome()
+                    break
+                }
+            }
+            self?.finishUploadCheck()
+        }
+    }
+
+    private func finishUploadCheck() {
+        uploadCheckTask = nil
+        endUploadBackgroundTask()
+    }
+
+    private func beginUploadBackgroundTask() {
+        guard uploadBackgroundTask == .invalid else { return }
+        uploadBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "NihonListSync") { [weak self] in
+            Task { @MainActor in
+                self?.endUploadBackgroundTask()
+            }
+        }
+    }
+
+    private func endUploadBackgroundTask() {
+        guard uploadBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(uploadBackgroundTask)
+        uploadBackgroundTask = .invalid
     }
 
     /// 其他设备仍有文件未从 iCloud 下载完成时，稍后自动补跑一轮，避免停留在旧的「已同步」状态。
@@ -418,6 +498,9 @@ final class SyncService: ObservableObject {
     /// 一次同步尝试结束：释放 isSyncing；期间累积的改动请求立即补跑一次，不再等下一个防抖/轮询周期。
     private func finishSyncAttempt() {
         isSyncing = false
+        if uploadCheckTask == nil {
+            endUploadBackgroundTask()
+        }
         if pendingSync {
             pendingSync = false
             Task { await self.performSync() }

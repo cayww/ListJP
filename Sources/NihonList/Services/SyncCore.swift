@@ -315,22 +315,29 @@ enum SyncFileStore {
         return entry.deletingLastPathComponent().appendingPathComponent(base)
     }
 
+    private static let cloudResourceKeys: Set<URLResourceKey> = [
+        .isUbiquitousItemKey,
+        .ubiquitousItemDownloadingStatusKey,
+        .ubiquitousItemIsDownloadingKey,
+    ]
+
     private static func isItemReady(_ url: URL) -> Bool {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return false }
-        guard let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+        guard let values = try? url.resourceValues(forKeys: cloudResourceKeys),
               values.isUbiquitousItem == true else { return true }
         // 系统未提供下载状态时按本地文件可用处理，避免 nil 把可读文件判成未下载。
         guard let status = values.ubiquitousItemDownloadingStatus else { return true }
-        return status == .current
+        return status == .current && values.ubiquitousItemIsDownloading != true
     }
 
     private static func isItemPending(_ url: URL) -> Bool {
         let fm = FileManager.default
         if fm.fileExists(atPath: placeholderURL(for: url).path) { return true }
         guard fm.fileExists(atPath: url.path) else { return false }
-        guard let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+        guard let values = try? url.resourceValues(forKeys: cloudResourceKeys),
               values.isUbiquitousItem == true else { return false }
+        if values.ubiquitousItemIsDownloading == true { return true }
         guard let status = values.ubiquitousItemDownloadingStatus else { return false }
         return status != .current
     }
@@ -342,11 +349,13 @@ enum SyncFileStore {
         let hasPlaceholder = fm.fileExists(atPath: placeholder.path)
         var needsDownload = hasPlaceholder
         if !needsDownload, fm.fileExists(atPath: url.path),
-           let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
-           values.isUbiquitousItem == true,
-           let status = values.ubiquitousItemDownloadingStatus,
-           status != .current {
-            needsDownload = true
+           let values = try? url.resourceValues(forKeys: cloudResourceKeys),
+           values.isUbiquitousItem == true {
+           let isDownloading = values.ubiquitousItemIsDownloading == true
+           let status = values.ubiquitousItemDownloadingStatus
+           if isDownloading || (status != nil && status != .current) {
+               needsDownload = true
+           }
         }
         guard needsDownload else { return false }
         try? fm.startDownloadingUbiquitousItem(at: url)
@@ -354,6 +363,46 @@ enum SyncFileStore {
             try? fm.startDownloadingUbiquitousItem(at: placeholder)
         }
         return true
+    }
+
+    /// 主动让 iCloud 检查 Devices、各设备目录与领域文件是否有云端新版本。
+    /// 只检查本地已存在文件的状态不够：另一设备修改（尤其 notes.json 仅新增手写墨迹）后，
+    /// 本机可能仍显示 `.current` 且保留旧内容，需要显式请求下载最新版。
+    private static func requestCloudRefresh(in devices: URL, excludingDeviceID: UUID?) -> Bool {
+        let fm = FileManager.default
+        var requested = false
+        func request(_ url: URL) {
+            let placeholder = placeholderURL(for: url)
+            guard fm.fileExists(atPath: url.path) || fm.fileExists(atPath: placeholder.path) else { return }
+            try? fm.startDownloadingUbiquitousItem(at: url)
+            if fm.fileExists(atPath: placeholder.path) {
+                try? fm.startDownloadingUbiquitousItem(at: placeholder)
+            }
+            requested = true
+        }
+        request(devices)
+        let entries = (try? fm.contentsOfDirectory(
+            at: devices,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: []
+        )) ?? []
+        for entry in entries {
+            if entry.lastPathComponent == ".DS_Store" { continue }
+            if let logical = logicalURL(forICloudPlaceholder: entry) {
+                request(logical)
+                continue
+            }
+            guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
+            if let excludingDeviceID,
+               entry.lastPathComponent.caseInsensitiveCompare(excludingDeviceID.uuidString) == .orderedSame {
+                continue
+            }
+            request(entry)
+            for domain in SyncDomain.allCases {
+                request(entry.appendingPathComponent(domain.fileName))
+            }
+        }
+        return requested
     }
 
     static func ensureDownloaded(_ url: URL) {
@@ -371,6 +420,40 @@ enum SyncFileStore {
             version.isResolved = true
         }
         try? NSFileVersion.removeOtherVersionsOfItem(at: url)
+    }
+
+    private static let uploadResourceKeys: Set<URLResourceKey> = [
+        .isUbiquitousItemKey,
+        .ubiquitousItemIsUploadedKey,
+        .ubiquitousItemIsUploadingKey,
+    ]
+
+    /// 本机目录下是否还有领域文件尚未完成 iCloud 上传。
+    static func hasPendingUploads(in folder: URL, deviceID: UUID) -> Bool {
+        let dir = deviceDirectory(in: folder, deviceID: deviceID)
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: Array(uploadResourceKeys),
+            options: [.skipsHiddenFiles]
+        ) else { return false }
+        for url in urls {
+            guard let values = try? url.resourceValues(forKeys: uploadResourceKeys),
+                  values.isUbiquitousItem == true else { continue }
+            if values.ubiquitousItemIsUploaded == false || values.ubiquitousItemIsUploading == true {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 等待本机领域文件上传完成；timeout 为 0 时只检查一次。
+    static func waitForUploads(in folder: URL, deviceID: UUID, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(max(timeout, 0))
+        while true {
+            if !hasPendingUploads(in: folder, deviceID: deviceID) { return true }
+            if Date() >= deadline { return false }
+            Thread.sleep(forTimeInterval: 0.35)
+        }
     }
 
     static func readCoordinatedData(at url: URL) throws -> Data? {
@@ -393,7 +476,7 @@ enum SyncFileStore {
         return data
     }
 
-    static func readAllDomainFiles(in folder: URL) throws -> (
+    static func readAllDomainFiles(in folder: URL, excludingDeviceID: UUID? = nil) throws -> (
         files: [SyncDomain: [Data]],
         hasPendingDownloads: Bool
     ) {
@@ -421,6 +504,10 @@ enum SyncFileStore {
             return (files: [:], hasPendingDownloads: false)
         }
 
+        // 先让 iCloud 刷新目录与文件版本；等待片刻让状态从 `.current` 切换为待下载/下载中。
+        if requestCloudRefresh(in: devices, excludingDeviceID: excludingDeviceID) {
+            Thread.sleep(forTimeInterval: 0.4)
+        }
         startDownloadIfNeeded(devices)
         var requestedDownloads = Set<String>()
         func requestDownload(_ url: URL) {
@@ -501,7 +588,9 @@ enum SyncFileStore {
         var coordError: NSError?
         var writeError: Error?
         let coordinator = NSFileCoordinator()
-        let options: NSFileCoordinator.WritingOptions = FileManager.default.fileExists(atPath: url.path) ? .forReplacing : []
+        let existsInCloudOrDisk = FileManager.default.fileExists(atPath: url.path)
+            || FileManager.default.fileExists(atPath: placeholderURL(for: url).path)
+        let options: NSFileCoordinator.WritingOptions = existsInCloudOrDisk ? .forReplacing : []
         coordinator.coordinate(writingItemAt: url, options: options, error: &coordError) { newURL in
             do { try data.write(to: newURL, options: .atomic) } catch { writeError = error }
         }
