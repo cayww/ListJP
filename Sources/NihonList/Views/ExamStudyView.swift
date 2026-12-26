@@ -356,7 +356,7 @@ struct ExamStudyView: View {
         .allowsHitTesting(!isShowingExam)
         .accessibilityHidden(isShowingExam)
         .overlay {
-            ExamOverlayHost()
+            ExamOverlayHost(usesNavigationChrome: false)
                 .opacity(isShowingExam ? 1 : 0)
                 .allowsHitTesting(isShowingExam)
                 .accessibilityHidden(!isShowingExam)

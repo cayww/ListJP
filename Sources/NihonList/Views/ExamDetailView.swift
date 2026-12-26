@@ -1588,6 +1588,7 @@ private struct ExamQuestionCard: View {
     @State private var aiLoading = false
     @State private var aiExpanded = false
     @State private var showNote = false
+    @State private var showAISettings = false
 
     private var examID: String { exam.examID ?? exam.key }
     private var aiCacheID: String { "\(examID):\(question.id)" }
@@ -1709,7 +1710,8 @@ private struct ExamQuestionCard: View {
                 }
                 .padding(.top, 4)
             }
-            if showAnswers {
+            // 未作答的题不展示 AI 解析（练习模式与评卷中的未答题都适用）。
+            if showAnswers, selected != nil {
                 aiSection
             }
         }
@@ -1735,6 +1737,17 @@ private struct ExamQuestionCard: View {
                 initialInkData: store.noteInk(for: entryID),
                 selectedOverride: selected
             )
+        }
+        .sheet(isPresented: $showAISettings) {
+            NavigationStack {
+                AISettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("完成") { showAISettings = false }
+                        }
+                    }
+            }
+            .presentationDragIndicator(.visible)
         }
     }
 
@@ -1769,12 +1782,13 @@ private struct ExamQuestionCard: View {
     private var aiSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !AIService.isConfigured(store.settings) {
-                NavigationLink {
-                    AISettingsView()
+                Button {
+                    showAISettings = true
                 } label: {
                     Label("配置 AI 解析", systemImage: "key")
                         .font(.system(size: 14))
                 }
+                .buttonStyle(.plain)
             } else {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
