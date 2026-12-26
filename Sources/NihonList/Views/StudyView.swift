@@ -742,7 +742,7 @@ struct StudyView: View {
                     systemImage: store.isStarred(word.id) ? "character.book.closed.fill" : "character.book.closed"
                 )
             }
-            .tint(.orange)
+            .tint(.brandAccent)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if let t = task {
