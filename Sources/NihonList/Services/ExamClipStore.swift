@@ -22,6 +22,8 @@ final class ExamClipStore {
 
     let clips: [String: ExamClipEntry]
     private let lines: [String: [String: [(Double, Double)]]]
+    private let scriptCacheLock = NSLock()
+    private var scriptCache: [String: [(text: String, start: Double, end: Double)]] = [:]
 
     private init() {
         var c: [String: ExamClipEntry] = [:]
@@ -73,17 +75,29 @@ final class ExamClipStore {
 
     /// 从试卷字幕 HTML 中按 `<p>` 拆出逐句文本，与 `lines(examID:file:)` 的时间轴一一对应。
     func scriptSentences(subtitle: String, examID: String, file: String) -> [(text: String, start: Double, end: Double)] {
+        let cacheKey = "\(examID)::\(file)"
+        scriptCacheLock.lock()
+        if let cached = scriptCache[cacheKey] {
+            scriptCacheLock.unlock()
+            return cached
+        }
+        scriptCacheLock.unlock()
+
         let spans = lines(examID: examID, file: file)
         let texts = Self.splitParagraphs(subtitle)
         let n = max(texts.count, spans.count)
-        var result: [(String, Double, Double)] = []
+        var built: [(text: String, start: Double, end: Double)] = []
+        built.reserveCapacity(n)
         for i in 0..<n {
             let t = i < texts.count ? texts[i] : ""
             let s = i < spans.count ? spans[i].0 : 0
             let e = i < spans.count ? spans[i].1 : 0
-            result.append((t, s, e))
+            built.append((text: t, start: s, end: e))
         }
-        return result
+        scriptCacheLock.lock()
+        scriptCache[cacheKey] = built
+        scriptCacheLock.unlock()
+        return built
     }
 
     private static func splitParagraphs(_ html: String) -> [String] {

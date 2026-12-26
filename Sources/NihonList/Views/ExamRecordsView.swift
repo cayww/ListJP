@@ -39,16 +39,25 @@ struct ExamRecordsView: View {
         NavigationStack {
             List {
                 if records.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "chart.bar.doc.horizontal")
-                            .font(.system(size: 28))
-                            .foregroundColor(.secondary)
-                        Text("考试记录为空")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.primary)
+                    VStack(spacing: 16) {
+                        HStack(spacing: 12) {
+                            placeholderStatTile(title: "考试次数")
+                            placeholderStatTile(title: "平均得分")
+                            placeholderStatTile(title: "最高得分")
+                        }
+                        VStack(spacing: 8) {
+                            Image(systemName: "chart.bar.doc.horizontal")
+                                .font(.system(size: 26))
+                                .foregroundColor(.secondary)
+                            Text("暂无成绩统计")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundColor(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
+                    .padding(.vertical, 16)
                     .listRowSeparator(.hidden)
                 } else {
                     Section {
@@ -90,7 +99,7 @@ struct ExamRecordsView: View {
             }
             .listStyle(.insetGrouped)
             .background(AppBackground())
-            .navigationTitle("考试记录")
+            .navigationTitle("真题成绩")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -98,9 +107,9 @@ struct ExamRecordsView: View {
                         Button {
                             showHistory = true
                         } label: {
-                            Label("历史记录", systemImage: "clock.arrow.circlepath")
+                            Label("考试记录", systemImage: "clock.arrow.circlepath")
                         }
-                        .accessibilityLabel("历史记录")
+                        .accessibilityLabel("考试记录")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -119,6 +128,20 @@ struct ExamRecordsView: View {
                 Text("将删除全部历史成绩与板块统计，错题本与收藏本不受影响。")
             }
         }
+    }
+
+    private func placeholderStatTile(title: String) -> some View {
+        VStack(spacing: 4) {
+            Text("—")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundColor(.secondary.opacity(0.55))
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.softFill))
     }
 
     private func statTile(title: String, value: String) -> some View {
@@ -176,7 +199,7 @@ private struct ExamHistoryView: View {
             Group {
                 if records.isEmpty {
                     ContentUnavailableView(
-                        "历史记录为空",
+                        "考试记录为空",
                         systemImage: "clock.arrow.circlepath"
                     )
                 } else {
@@ -195,7 +218,7 @@ private struct ExamHistoryView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(AppBackground())
-            .navigationTitle("历史记录")
+            .navigationTitle("考试记录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

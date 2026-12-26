@@ -1591,6 +1591,8 @@ private struct ExamQuestionCard: View {
 
     private var examID: String { exam.examID ?? exam.key }
     private var aiCacheID: String { "\(examID):\(question.id)" }
+    /// 与 `WrongBookEntry.exam` 的 id 保持一致；视图刷新时不要构造完整条目（会扫描整卷材料）。
+    private var entryID: String { "exam:\(examID):\(question.id)" }
     private var showAnswers: Bool { !isExam || examFinished }
     /// 考试评卷时所有题目都展示解析（含未作答）；练习模式答过才展示。
     private var showsAnalysis: Bool {
@@ -1615,7 +1617,7 @@ private struct ExamQuestionCard: View {
                     Button {
                         showNote = true
                     } label: {
-                        let hasNote = store.hasNote(for: wrongBookEntry.id)
+                        let hasNote = store.hasNote(for: entryID)
                         Label(hasNote ? "已写笔记" : "笔记", systemImage: hasNote ? "note.text.badge.plus" : "note.text")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(hasNote ? Color.brandAccent : .secondary)
@@ -1624,7 +1626,7 @@ private struct ExamQuestionCard: View {
                     Button {
                         store.toggleFavorite(wrongBookEntry)
                     } label: {
-                        let fav = store.isFavorite(wrongBookEntry.id)
+                        let fav = store.isFavorite(entryID)
                         Label(fav ? "已收藏" : "收藏题目", systemImage: fav ? "star.fill" : "star")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(fav ? Color.brandAccent : .secondary)
@@ -1633,7 +1635,7 @@ private struct ExamQuestionCard: View {
                     Button {
                         store.toggleWrongBook(wrongBookEntry)
                     } label: {
-                        let added = store.isInWrongBook(wrongBookEntry.id)
+                        let added = store.isInWrongBook(entryID)
                         Label(added ? "已收录" : "加入错题本", systemImage: added ? "bookmark.fill" : "bookmark")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(added ? Color.brandAccent : .secondary)
@@ -1724,14 +1726,13 @@ private struct ExamQuestionCard: View {
         }
         .sheet(isPresented: $showNote) {
             NoteEditorView(
-                noteKey: wrongBookEntry.id,
+                noteKey: entryID,
                 title: "第 \(question.number) 题 · \(exam.title)",
-                subtitle: [question.category.title, wrongBookEntry.stem]
-                    .compactMap { $0 }
+                subtitle: [question.category.title, stem]
                     .filter { !$0.isEmpty }
                     .joined(separator: " · "),
-                initialText: store.note(for: wrongBookEntry.id),
-                initialInkData: store.noteInk(for: wrongBookEntry.id),
+                initialText: store.note(for: entryID),
+                initialInkData: store.noteInk(for: entryID),
                 selectedOverride: selected
             )
         }

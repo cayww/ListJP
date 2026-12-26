@@ -7,6 +7,16 @@ enum KeychainStore {
     private static let account = "ai.apiKey"
     private static let syncDeviceAccount = "sync.deviceID"
 
+    /// 视图刷新频繁调用 hasAIKey；钥匙串查询含迁移写操作，不能每次 body 都执行。
+    private static let aiKeyCacheLock = NSLock()
+    private static var cachedHasAIKey: Bool?
+
+    private static func invalidateAIKeyCache() {
+        aiKeyCacheLock.lock()
+        cachedHasAIKey = nil
+        aiKeyCacheLock.unlock()
+    }
+
     static func saveAIKey(_ value: String) {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         deleteAIKey()
@@ -20,6 +30,7 @@ enum KeychainStore {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
         SecItemAdd(query as CFDictionary, nil)
+        invalidateAIKeyCache()
     }
 
     static func readAIKey() -> String? {
@@ -50,8 +61,22 @@ enum KeychainStore {
     }
 
     static func hasAIKey() -> Bool {
-        guard let key = readAIKey() else { return false }
-        return !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        aiKeyCacheLock.lock()
+        if let cached = cachedHasAIKey {
+            aiKeyCacheLock.unlock()
+            return cached
+        }
+        aiKeyCacheLock.unlock()
+        let value: Bool
+        if let key = readAIKey() {
+            value = !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } else {
+            value = false
+        }
+        aiKeyCacheLock.lock()
+        cachedHasAIKey = value
+        aiKeyCacheLock.unlock()
+        return value
     }
 
     static func deleteAIKey() {
@@ -61,6 +86,7 @@ enum KeychainStore {
             kSecAttrAccount as String: account,
         ]
         SecItemDelete(query as CFDictionary)
+        invalidateAIKeyCache()
     }
 
     /// 同步用的本机设备 ID：保存在钥匙串，重装后仍保持一致；不同步给其它设备。
