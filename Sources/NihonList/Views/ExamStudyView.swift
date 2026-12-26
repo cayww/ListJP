@@ -229,12 +229,14 @@ struct ExamStudyView: View {
     // MARK: - iPad 分栏
 
     private var wideLayout: some View {
-        HStack(spacing: 0) {
+        // 显式顶部对齐并让两栏各自填满高度，避免右侧详情层的安全区变化把整页往上拽。
+        HStack(alignment: .top, spacing: 0) {
             wideSidebar
                 .frame(width: 300)
+                .frame(maxHeight: .infinity, alignment: .top)
             Divider()
             wideDetail
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -342,15 +344,22 @@ struct ExamStudyView: View {
 
     private var wideDetail: some View {
         let isShowingExam = examPresenter.activeID != nil
-        return ZStack {
-            VStack(spacing: 0) {
-                mainHeader
-                examList(showsHeader: false)
-            }
-            .opacity(isShowingExam ? 0 : 1)
-            .allowsHitTesting(!isShowingExam)
-
+        // 列表与试卷详情层不能作为 ZStack 兄弟一起参与定尺寸：详情层里的 NavigationStack
+        // 会忽略顶部安全区，作为兄弟会把 ZStack / HStack 撑高，导致列表和侧栏整体上移。
+        // 改用 overlay，让详情层只覆盖在上面、不改变列表所在页面的布局尺寸；关闭后仍保留各试卷状态。
+        return VStack(spacing: 0) {
+            mainHeader
+            examList(showsHeader: false)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .opacity(isShowingExam ? 0 : 1)
+        .allowsHitTesting(!isShowingExam)
+        .accessibilityHidden(isShowingExam)
+        .overlay {
             ExamOverlayHost()
+                .opacity(isShowingExam ? 1 : 0)
+                .allowsHitTesting(isShowingExam)
+                .accessibilityHidden(!isShowingExam)
         }
     }
 

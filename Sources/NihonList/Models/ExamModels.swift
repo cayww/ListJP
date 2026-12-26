@@ -631,6 +631,9 @@ private enum ExamTextRegex {
     }()
 
     static let spaces: NSRegularExpression? = try? NSRegularExpression(pattern: "[ \\t]+")
+    static let newlines: NSRegularExpression? = try? NSRegularExpression(pattern: "\n+")
+    static let underlineOpen: NSRegularExpression? = try? NSRegularExpression(pattern: "<u\\s*>", options: [.caseInsensitive])
+    static let underlineClose: NSRegularExpression? = try? NSRegularExpression(pattern: "</u\\s*>", options: [.caseInsensitive])
 
     static func replace(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
         let full = NSRange(location: 0, length: (text as NSString).length)
@@ -681,9 +684,11 @@ func examPlainText(_ raw: String) -> String {
 
 /// 单行文本（题干、选项）：段落合并为空格。
 func examSingleLine(_ raw: String) -> String {
-    examPlainText(raw)
-        .replacingOccurrences(of: "\n+", with: " ", options: .regularExpression)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
+    var s = examPlainText(raw)
+    if let newlines = ExamTextRegex.newlines {
+        s = ExamTextRegex.replace(newlines, in: s, with: " ")
+    }
+    return s.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
 /// 把试卷 HTML 转成带下划线的富文本：保留 `<u>…</u>` 的下划线样式（用来标出要选的词 / 填空位置），
@@ -693,10 +698,33 @@ private enum ExamUnderlineMarker {
     static let close = "\u{0001}/U\u{0001}"
 }
 
+private final class ExamAttributedTextBox: NSObject {
+    let value: AttributedString
+    init(_ value: AttributedString) { self.value = value }
+}
+
+private enum ExamAttributedCache {
+    /// 错题本列表、笔记页会在每次刷新时重算同一段题干 / 选项富文本，缓存解析结果避免反复跑正则。
+    static let shared: NSCache<NSString, ExamAttributedTextBox> = {
+        let cache = NSCache<NSString, ExamAttributedTextBox>()
+        cache.countLimit = 3000
+        return cache
+    }()
+}
+
 func examAttributedText(_ raw: String, singleLine: Bool = false) -> AttributedString {
     guard !raw.isEmpty else { return AttributedString("") }
-    var s = raw.replacingOccurrences(of: "<u\\s*>", with: ExamUnderlineMarker.open, options: .regularExpression)
-    s = s.replacingOccurrences(of: "</u\\s*>", with: ExamUnderlineMarker.close, options: .regularExpression)
+    let cacheKey = ((singleLine ? "1:" : "0:") + raw) as NSString
+    if let cached = ExamAttributedCache.shared.object(forKey: cacheKey) {
+        return cached.value
+    }
+    var s = raw
+    if let open = ExamTextRegex.underlineOpen {
+        s = ExamTextRegex.replace(open, in: s, with: ExamUnderlineMarker.open)
+    }
+    if let close = ExamTextRegex.underlineClose {
+        s = ExamTextRegex.replace(close, in: s, with: ExamUnderlineMarker.close)
+    }
     let plain = singleLine ? examSingleLine(s) : examPlainText(s)
 
     var result = AttributedString()
@@ -723,6 +751,7 @@ func examAttributedText(_ raw: String, singleLine: Bool = false) -> AttributedSt
             index = end
         }
     }
+    ExamAttributedCache.shared.setObject(ExamAttributedTextBox(result), forKey: cacheKey)
     return result
 }
 
