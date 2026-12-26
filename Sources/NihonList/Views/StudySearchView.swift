@@ -1015,7 +1015,7 @@ private struct StudyExamQuestionSheet: View {
                     }
                     if !hit.stem.isEmpty {
                         card {
-                            Text(examAttributedText(hit.stemMarkup ?? hit.stem, singleLine: true))
+                            Text(examAttributedText(hit.stemMarkup ?? hit.stem))
                                 .font(.system(size: 16))
                                 .lineSpacing(4)
                                 .foregroundColor(.primary)

@@ -487,7 +487,7 @@ struct WrongBookDetailView: View {
     private var stemBlock: some View {
         card {
             if entry.hasStem, let stem = entry.stem {
-                Text(examAttributedText(entry.stemMarkup ?? stem, singleLine: true))
+                Text(examAttributedText(entry.stemMarkup ?? stem))
                     .font(.system(size: 17))
                     .lineSpacing(6)
                     .foregroundColor(.primary)

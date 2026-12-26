@@ -395,7 +395,7 @@ struct NoteEditorView: View {
                 .font(.system(size: 14))
                 .foregroundColor(.secondary)
         } else {
-            Text(examAttributedText(ctx.stemMarkup ?? trimmed, singleLine: true))
+            Text(examAttributedText(ctx.stemMarkup ?? trimmed))
                 .font(.system(size: 15))
                 .lineSpacing(4)
                 .foregroundColor(.primary)

@@ -317,7 +317,7 @@ struct ExamPaper: Decodable {
                 plainTranslation: examPlainText(b.translation ?? ""),
                 plainAnalysis: examPlainText(b.analysis ?? ""),
                 optionLines: (b.options ?? []).map { examSingleLine($0) },
-                attributedLineTitle: examAttributedText(title, singleLine: true),
+                attributedLineTitle: examAttributedText(title),
                 attributedPlainTitle: examAttributedText(title),
                 attributedPlainSubtitle: examAttributedText(subtitle),
                 attributedOptionLines: (b.options ?? []).map { examAttributedText($0, singleLine: true) }
