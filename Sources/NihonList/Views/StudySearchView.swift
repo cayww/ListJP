@@ -810,7 +810,7 @@ enum StudySearchEngine {
         return fields
     }
 
-    private static func grammarFields(_ point: GrammarPoint) -> [String] {
+    nonisolated static func grammarFields(_ point: GrammarPoint) -> [String] {
         let meaning = point.displayMeaning
         var fields: [String] = [point.pattern]
         if !point.kana.isEmpty, point.kana != point.pattern { fields.append(point.kana) }
@@ -821,6 +821,7 @@ enum StudySearchEngine {
             if !sense.jpMeaning.isEmpty { fields.append(sense.jpMeaning) }
             if !sense.connection.isEmpty { fields.append(sense.connection) }
             if !sense.explainCN.isEmpty { fields.append(sense.explainCN) }
+            if !sense.attentionCN.isEmpty { fields.append(sense.attentionCN) }
             for example in sense.examples {
                 if !example.jp.isEmpty { fields.append(example.jp) }
                 if !example.zh.isEmpty { fields.append(example.zh) }

@@ -386,7 +386,9 @@ enum SyncFileStore {
                 requested = true
             }
         }
-        // 唤醒 Devices 目录本身不代表有远端变更，不计入观察窗口，避免单设备同步也固定等待。
+        let devicesWasPending = isItemPending(devices)
+        // 唤醒 Devices 目录本身通常不代表有远端变更，避免单设备同步固定等待；
+        // 但 Devices 仍处于 iCloud 占位 / 下载中时，新远端设备目录可能稍后才展开，需要保留观察窗口。
         request(devices, marksNeedsObservation: false)
         let entries = (try? fm.contentsOfDirectory(
             at: devices,
@@ -408,7 +410,17 @@ enum SyncFileStore {
                 request(entry.appendingPathComponent(domain.fileName))
             }
         }
-        return requested
+        return requested || devicesWasPending
+    }
+
+    /// 判断目录条目中是否包含当前设备以外的设备目录（含尚未展开的 iCloud 占位）。
+    static func hasRemoteDeviceEntries(_ entries: [URL], excludingDeviceID: UUID?) -> Bool {
+        entries.contains { entry in
+            guard entry.lastPathComponent != ".DS_Store" else { return false }
+            guard let excludingDeviceID else { return true }
+            let logical = logicalURL(forICloudPlaceholder: entry) ?? entry
+            return logical.lastPathComponent.caseInsensitiveCompare(excludingDeviceID.uuidString) != .orderedSame
+        }
     }
 
     static func ensureDownloaded(_ url: URL) async {
@@ -556,6 +568,12 @@ enum SyncFileStore {
                 }
             }
             let signature = Set(entries.map(\.lastPathComponent))
+            let hasRemoteEntries = Self.hasRemoteDeviceEntries(entries, excludingDeviceID: excludingDeviceID)
+            // 单设备（没有远端设备目录）、没有待下载项且无需云端刷新观察时，本地内容已就绪，直接结束等待。
+            if !pending, !hasRemoteEntries, !refreshRequested {
+                hasPendingDownloads = false
+                break
+            }
             if pending {
                 quietRounds = 0
             } else if signature != lastEntrySignature || Date() < refreshGraceDeadline {

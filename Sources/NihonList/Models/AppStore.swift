@@ -176,6 +176,8 @@ final class AppStore: ObservableObject {
 
     func saveNow(notifySync: Bool = true) {
         saveTask?.cancel()
+        // 先确保考试暂停会话文件落到磁盘，再排入存档队列，避免进入后台 / 强杀时缺失最近快照。
+        ExamSessionStore.shared.flushSynchronously()
         let snapshot = state
         enqueueSave(snapshot, notifySync: notifySync)
         syncBadgeIfNeeded()

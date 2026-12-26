@@ -943,16 +943,23 @@ final class ExamSessionStore: ObservableObject {
     /// 备份恢复 / 重置全部数据等外部整体替换时变化，供常驻试卷页丢弃已经过期的本地快照。
     @Published private(set) var generation = UUID()
     private let fileURL: URL
-    private let persistenceQueue = DispatchQueue(label: "com.cay.nihonlist.examsessions", qos: .utility)
+    private let persistenceQueue: DispatchQueue
 
-    private init() {
+    init(fileURL: URL? = nil, persistenceQueue: DispatchQueue? = nil) {
         let fm = FileManager.default
-        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
-        let dir = support.appendingPathComponent("NihonList", isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let fileURL = dir.appendingPathComponent("exam-sessions.json")
-        self.fileURL = fileURL
-        if let data = try? Data(contentsOf: fileURL) {
+        let resolvedURL: URL
+        if let fileURL {
+            resolvedURL = fileURL
+        } else {
+            let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
+            let dir = support.appendingPathComponent("NihonList", isDirectory: true)
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            resolvedURL = dir.appendingPathComponent("exam-sessions.json")
+        }
+        self.fileURL = resolvedURL
+        self.persistenceQueue = persistenceQueue ?? DispatchQueue(label: "com.cay.nihonlist.examsessions", qos: .utility)
+        try? fm.createDirectory(at: resolvedURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? Data(contentsOf: resolvedURL) {
             do {
                 sessions = try JSONDecoder().decode([String: ExamSessionSnapshot].self, from: data)
             } catch {
@@ -988,6 +995,12 @@ final class ExamSessionStore: ObservableObject {
         if changed { sessions = [:] }
         generation = UUID()
         if changed { persist() }
+    }
+
+    /// 等待所有已入队的会话快照写盘完成；用于前后台切换、导出 / 恢复、重置等需要确保落盘的时机。
+    /// 不要从 `persistenceQueue` 内部调用，避免串行队列自锁。
+    func flushSynchronously() {
+        persistenceQueue.sync {}
     }
 
     /// 在后台串行队列写入快照，避免每答一题都在主线程编码并原子写文件。
