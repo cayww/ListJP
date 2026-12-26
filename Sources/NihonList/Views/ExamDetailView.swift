@@ -44,6 +44,10 @@ struct ExamDetailView: View {
     /// 程序跳转期间暂停按滚动位置回写题号，避免底部题目无法置顶时被上方行覆盖。
     @State private var ignoreScrollTracking = false
     @State private var scrollHoldToken = UUID()
+    @State private var scrollHoldTask: Task<Void, Never>?
+    @State private var scrollJumpTask: Task<Void, Never>?
+    /// 行模型缓存：滚动时 scrolledRowID 变化只复用已构建好的行，不再每次重算 buildRows。
+    @State private var rowCache = ExamRowCache()
     private var audioCache: ExamAudioCache { ExamAudioCache.shared }
     // 片段缓存只在叶子视图（ExamClipPlayerView）里观察，父视图只传引用，
     // 避免 1% 下载进度带动整页重算。
@@ -102,6 +106,7 @@ struct ExamDetailView: View {
         .onDisappear {
             // 仅停止音频；作答与评卷状态由 isActive 变为 false 时重置，避免进入 AI 设置等子页面回来丢失。
             if isActive { examRunning = false }
+            cancelScrollTasks()
             practicePlayer.stop()
             examPlayer.stop()
             clipPlayer.stop()
@@ -109,6 +114,7 @@ struct ExamDetailView: View {
         .onChange(of: isActive) { _, active in
             if !active {
                 // 离开本页即清空考试作答，再次进入重新开始，不保留之前的进度。
+                cancelScrollTasks()
                 resetExamState()
                 practicePlayer.pause()
                 examPlayer.pause()
@@ -132,8 +138,17 @@ struct ExamDetailView: View {
     private func paperView(_ paper: ExamPaper) -> some View {
         let total = paper.totalQuestions
         let answered = isExam ? examAnswers.count : progress.answeredCount(examID: examID)
-        let allRows = buildRows(paper)
-        let visibleRows = Array(allRows.prefix(loadedRowLimit))
+        let rowKey = ExamRowCache.Key(
+            examID: examID,
+            filter: activeReviewFilter,
+            expandedCategories: expandedCategories,
+            answers: isExam ? examAnswers : (progress.answers[examID] ?? [:]),
+            isExam: isExam
+        )
+        let allRows = rowCache.rows(for: paper, key: rowKey) {
+            buildRows(paper)
+        }
+        let visibleRows = allRows.prefix(loadedRowLimit)
         let allQuestions = paper.orderedQuestions
         let navigable = navigableQuestions(for: paper, all: allQuestions)
         let navigableIDs = Set(navigable.map { $0.id })
@@ -256,9 +271,14 @@ struct ExamDetailView: View {
         ignoreScrollTracking = true
         let token = UUID()
         scrollHoldToken = token
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
-            guard scrollHoldToken == token else { return }
+        scrollHoldTask?.cancel()
+        scrollHoldTask = Task { @MainActor in
+            do {
+                try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, scrollHoldToken == token else { return }
             ignoreScrollTracking = false
         }
         return token
@@ -274,9 +294,14 @@ struct ExamDetailView: View {
         // 会让下一次视图更新把列表恢复到旧绑定行（通常是最顶部）。
         // 跳转时先同步绑定，再延时用 proxy 兜底（例如同一听力组内再跳题）。
         setScrollPosition(to: rowID)
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
-            guard scrollHoldToken == token else { return }
+        scrollJumpTask?.cancel()
+        scrollJumpTask = Task { @MainActor in
+            do {
+                try await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, scrollHoldToken == token else { return }
             setScrollPosition(to: rowID)
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -284,6 +309,14 @@ struct ExamDetailView: View {
                 proxy.scrollTo(rowID, anchor: .top)
             }
         }
+    }
+
+    private func cancelScrollTasks() {
+        scrollHoldTask?.cancel()
+        scrollHoldTask = nil
+        scrollJumpTask?.cancel()
+        scrollJumpTask = nil
+        ignoreScrollTracking = false
     }
 
     private func setScrollPosition(to rowID: String) {
@@ -510,6 +543,11 @@ struct ExamDetailView: View {
     ) -> some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 5)
         let showAnswers = !isExam || examTimeUp
+        let answeredCount = questions.filter { selectedAnswer(for: $0) != nil }.count
+        let categoryQuestions = Dictionary(grouping: questions, by: \.category)
+        let wrongEntries = store.state.wrongBook ?? []
+        let favoriteEntryIDs = Set(wrongEntries.filter { $0.isFavorite ?? false }.map(\.id))
+        let wrongBookEntryIDs = Set(wrongEntries.filter { $0.source != "收藏" }.map(\.id))
         return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -522,7 +560,7 @@ struct ExamDetailView: View {
                             questionMapLegendItem(title: "已答", color: Color.optionSelected)
                         }
                         Spacer(minLength: 0)
-                        Text("\(questions.filter { selectedAnswer(for: $0) != nil }.count)/\(questions.count)")
+                        Text("\(answeredCount)/\(questions.count)")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(.secondary)
                             .monospacedDigit()
@@ -530,8 +568,8 @@ struct ExamDetailView: View {
                     .padding(.horizontal, 2)
 
                     ForEach(ExamCategory.allCases) { category in
-                        let categoryQuestions = questions.filter { $0.category == category }
-                        if !categoryQuestions.isEmpty {
+                        let categoryItems = categoryQuestions[category] ?? []
+                        if !categoryItems.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack(spacing: 6) {
                                     Image(systemName: category.icon)
@@ -540,14 +578,20 @@ struct ExamDetailView: View {
                                     Text(category.title)
                                         .font(.system(size: 15, weight: .semibold))
                                     Spacer(minLength: 0)
-                                    Text("\(categoryQuestions.filter { selectedAnswer(for: $0) != nil }.count)/\(categoryQuestions.count)")
+                                    Text("\(categoryItems.filter { selectedAnswer(for: $0) != nil }.count)/\(categoryItems.count)")
                                         .font(.system(size: 12))
                                         .foregroundColor(.secondary)
                                         .monospacedDigit()
                                 }
                                 LazyVGrid(columns: columns, spacing: 10) {
-                                    ForEach(categoryQuestions) { question in
-                                        questionMapCell(question, in: paper, proxy: proxy)
+                                    ForEach(categoryItems) { question in
+                                        questionMapCell(
+                                            question,
+                                            in: paper,
+                                            proxy: proxy,
+                                            favoriteEntryIDs: favoriteEntryIDs,
+                                            wrongBookEntryIDs: wrongBookEntryIDs
+                                        )
                                     }
                                 }
                             }
@@ -592,12 +636,14 @@ struct ExamDetailView: View {
     private func questionMapCell(
         _ question: ExamQuestion,
         in paper: ExamPaper,
-        proxy: ScrollViewProxy
+        proxy: ScrollViewProxy,
+        favoriteEntryIDs: Set<String>,
+        wrongBookEntryIDs: Set<String>
     ) -> some View {
         let status = questionMapStatus(for: question)
         let entryID = "exam:\(examID):\(question.id)"
-        let isFavorite = store.isFavorite(entryID)
-        let isInWrongBook = store.isInWrongBook(entryID)
+        let isFavorite = favoriteEntryIDs.contains(entryID)
+        let isInWrongBook = wrongBookEntryIDs.contains(entryID)
         let isCurrent = currentQuestionID == question.id
         let foreground: Color
         let background: Color
@@ -1984,6 +2030,28 @@ private enum ExamQuestionMapStatus {
 }
 
 // MARK: - 评卷筛选
+
+/// 试卷行模型缓存：body 每次因滚动行号 / 展开状态等重新求值时，只在影响行内容的状态变化时重建。
+private final class ExamRowCache {
+    struct Key: Equatable {
+        let examID: String
+        let filter: ExamReviewFilter?
+        let expandedCategories: Set<ExamCategory>
+        let answers: [String: Int]
+        let isExam: Bool
+    }
+
+    private var key: Key?
+    private var cachedRows: [ExamRow] = []
+
+    func rows(for paper: ExamPaper, key: Key, build: () -> [ExamRow]) -> [ExamRow] {
+        if self.key == key { return cachedRows }
+        let built = build()
+        self.key = key
+        cachedRows = built
+        return built
+    }
+}
 
 private enum ExamReviewFilter: String, CaseIterable, Identifiable {
     case all

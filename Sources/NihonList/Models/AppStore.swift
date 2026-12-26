@@ -111,9 +111,7 @@ final class AppStore: ObservableObject {
         let autoBackupEnabled = snapshot.settings.autoBackupEnabled
         let examAnswers = ExamProgressStore.shared.answers
         let forceBackup = examAnswersBackupPending
-        if forceBackup && autoBackupEnabled {
-            examAnswersBackupPending = false
-        }
+        examAnswersBackupPending = false
         saveQueue.async {
             database.saveState(snapshot)
             let archive = BackupArchive(state: snapshot, examAnswers: examAnswers)
