@@ -108,12 +108,12 @@ struct ExamDetailView: View {
         }
         .onChange(of: isActive) { _, active in
             if !active {
-                // 离开本页即清空考试作答，再次进入重新开始，不保留之前的进度。
+                // 离开本页即清空考试作答并彻底停止音频，避免锁屏 / 控制中心残留播放组件。
                 cancelScrollTasks()
                 resetExamState()
-                practicePlayer.pause()
-                examPlayer.pause()
-                clipPlayer.pause()
+                practicePlayer.stop()
+                examPlayer.stop()
+                clipPlayer.stop()
             } else {
                 examRunning = isExamRunning
             }
