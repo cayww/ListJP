@@ -29,6 +29,8 @@ struct GrammarPlanStudyView: View {
     @State private var showSpelling = false
     @State private var detailPoint: GrammarPoint?
     @State private var filter: GrammarTaskFilter = .all
+    /// 单语显示时临时展开的语法：控制侧滑「显示 / 隐藏」与行内隐藏部分的显示。
+    @State private var revealed: Set<String> = []
 
     struct LibraryTarget: Identifiable {
         let id = UUID()
@@ -243,6 +245,7 @@ struct GrammarPlanStudyView: View {
             ForEach(GrammarTaskFilter.allCases) { option in
                 Button {
                     filter = option
+                    revealed.removeAll()
                 } label: {
                     HStack {
                         Text(option.title)
@@ -266,6 +269,7 @@ struct GrammarPlanStudyView: View {
         HStack(spacing: 0) {
             Button {
                 store.goPrevGrammarDay()
+                revealed.removeAll()
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 14, weight: .semibold))
@@ -286,6 +290,7 @@ struct GrammarPlanStudyView: View {
 
             Button {
                 store.goNextGrammarDay()
+                revealed.removeAll()
             } label: {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 14, weight: .semibold))
@@ -389,7 +394,10 @@ struct GrammarPlanStudyView: View {
                         Text("没有符合「\(filter.title)」的语法")
                             .font(.system(size: 15))
                             .foregroundColor(.secondary)
-                        Button("显示全部") { filter = .all }
+                        Button("显示全部") {
+                            filter = .all
+                            revealed.removeAll()
+                        }
                             .font(.system(size: 15, weight: .medium))
                     }
                     .frame(maxWidth: .infinity)
@@ -449,6 +457,7 @@ struct GrammarPlanStudyView: View {
                 HStack(spacing: 10) {
                     Button {
                         store.goPrevGrammarDay()
+                        revealed.removeAll()
                     } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 15, weight: .semibold))
@@ -484,6 +493,7 @@ struct GrammarPlanStudyView: View {
 
                     Button {
                         store.goNextGrammarDay()
+                        revealed.removeAll()
                     } label: {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 15, weight: .semibold))
@@ -503,6 +513,7 @@ struct GrammarPlanStudyView: View {
                     ForEach(tasks) { item in
                         Button {
                             store.selectGrammarTask(item)
+                            revealed.removeAll()
                         } label: {
                             let selected = task?.id == item.id
                             HStack(spacing: 10) {
@@ -615,6 +626,7 @@ struct GrammarPlanStudyView: View {
         ForEach(DisplayMode.allCases) { mode in
             Button {
                 store.updateSettings { $0.grammarDisplayModeRaw = mode.rawValue }
+                revealed.removeAll()
             } label: {
                 HStack {
                     Text(mode.title)
@@ -626,6 +638,7 @@ struct GrammarPlanStudyView: View {
         ForEach(GrammarTapBehavior.allCases) { behavior in
             Button {
                 store.updateSettings { $0.grammarTapBehaviorRaw = behavior.rawValue }
+                revealed.removeAll()
             } label: {
                 HStack {
                     Text(behavior.title)
@@ -737,7 +750,7 @@ struct GrammarPlanStudyView: View {
 
     private func row(for point: GrammarPoint, index: Int) -> some View {
         let state = store.grammarState(point.id)
-        return GrammarPlanRow(point: point, index: index) {
+        return GrammarPlanRow(point: point, index: index, revealed: revealed.contains(point.id)) {
             detailPoint = point
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -759,14 +772,33 @@ struct GrammarPlanStudyView: View {
             .tint(.brandAccent)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if store.settings.grammarDisplayMode != .bilingual {
+                Button {
+                    toggleReveal(point.id)
+                } label: {
+                    Label(revealed.contains(point.id) ? "隐藏" : "显示", systemImage: "eye")
+                }
+                .tint(.brandBlue)
+            }
             Button {
                 store.toggleGrammarMastered(point.id)
+                revealed.remove(point.id)
                 ToolHaptic.success()
                 store.toast = "已标记为掌握，已从当前列表收起"
             } label: {
                 Label("掌握", systemImage: "checkmark")
             }
             .tint(Color.doneGreen)
+        }
+    }
+
+    private func toggleReveal(_ id: String) {
+        withAnimation(.easeInOut(duration: 0.15)) {
+            if revealed.contains(id) {
+                revealed.remove(id)
+            } else {
+                revealed.insert(id)
+            }
         }
     }
 
@@ -899,6 +931,7 @@ struct GrammarPlanStudyView: View {
         ForEach(GrammarTaskFilter.allCases) { option in
             Button {
                 filter = option
+                revealed.removeAll()
             } label: {
                 HStack {
                     Text(option.title)
@@ -930,6 +963,7 @@ struct GrammarPlanStudyView: View {
         let selected = task?.id == item.id
         return Button {
             store.selectGrammarTask(item)
+            revealed.removeAll()
         } label: {
             HStack(spacing: 4) {
                 if item.done {
@@ -978,6 +1012,7 @@ struct GrammarPlanRow: View {
     @EnvironmentObject var store: AppStore
     let point: GrammarPoint
     let index: Int
+    var revealed: Bool = false
     var onDetail: () -> Void
 
     @State private var longPressFired = false
@@ -994,7 +1029,7 @@ struct GrammarPlanRow: View {
                 .foregroundColor(.secondary)
                 .monospacedDigit()
                 .frame(width: 26, alignment: .center)
-            GrammarRow(point: point)
+            GrammarRow(point: point, revealed: revealed)
         }
         .padding(.vertical, 8)
         .frame(minHeight: 56)

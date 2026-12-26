@@ -344,27 +344,33 @@ struct GrammarRow: View {
     @EnvironmentObject var store: AppStore
     let point: GrammarPoint
     var showsLevel: Bool = false
+    /// 单语显示时临时展开被隐藏的句型或释义（记语法页侧滑「显示」）。
+    var revealed: Bool = false
 
     var body: some View {
         let state = store.grammarState(point.id)
         let mode = store.settings.grammarDisplayMode
         let meaning = point.displayMeaning.isEmpty ? point.category : point.displayMeaning
+        let showPattern = mode != .chineseOnly || revealed
+        let showMeaning = mode != .japaneseOnly || revealed
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if mode != .chineseOnly {
-                        Text(point.pattern)
-                            .font(.system(size: 17, weight: .medium))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                    if showsLevel {
-                        Text(point.level)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.brandAccent)
+                if showPattern || showsLevel {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if showPattern {
+                            Text(point.pattern)
+                                .font(.system(size: 17, weight: .medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        if showsLevel {
+                            Text(point.level)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.brandAccent)
+                        }
                     }
                 }
-                if mode != .japaneseOnly {
+                if showMeaning {
                     Text(meaning)
                         .font(.system(size: 15))
                         .foregroundColor(.secondary)
