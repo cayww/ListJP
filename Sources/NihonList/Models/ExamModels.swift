@@ -285,6 +285,12 @@ struct ExamPaper: Decodable {
     let outline: [ExamOutlineSection]
     let totalQuestions: Int
     let texts: [String: ExamBlockText]
+    /// 按大纲顺序拍平的题目，供导航条与筛选复用。
+    let orderedQuestions: [ExamQuestion]
+    /// 题目 id → 所属行与材料，供滚动定位 / 切题收起材料时直接查表。
+    let locationByQuestionID: [String: ExamQuestionLocation]
+    /// 列表行 id（`q-` / `lg-` / `m-`）→ 该行包含的题目 id（按大纲顺序）。
+    let questionIDsByRowID: [String: [String]]
 
     private enum CodingKeys: String, CodingKey {
         case s670 = "670"
@@ -320,6 +326,51 @@ struct ExamPaper: Decodable {
         let built = Self.buildOutline(from: decodedBlocks)
         self.outline = built.0
         self.totalQuestions = built.1
+        let index = Self.buildQuestionIndex(from: built.0)
+        self.orderedQuestions = index.questions
+        self.locationByQuestionID = index.locations
+        self.questionIDsByRowID = index.rows
+    }
+
+    /// 一次扫描建立题目顺序、行定位与材料题号映射，避免滚动/跳题时反复遍历大纲。
+    private static func buildQuestionIndex(
+        from outline: [ExamOutlineSection]
+    ) -> (
+        questions: [ExamQuestion],
+        locations: [String: ExamQuestionLocation],
+        rows: [String: [String]]
+    ) {
+        var questions: [ExamQuestion] = []
+        var locations: [String: ExamQuestionLocation] = [:]
+        var rows: [String: [String]] = [:]
+        questions.reserveCapacity(outline.reduce(0) { $0 + $1.items.count })
+        for section in outline {
+            var lastMaterialID: String?
+            for item in section.items {
+                switch item {
+                case .material(let material):
+                    lastMaterialID = material.id
+                case .question(let question):
+                    questions.append(question)
+                    let rowID: String
+                    if section.category == .listening, let materialID = lastMaterialID {
+                        rowID = "lg-\(materialID)"
+                    } else {
+                        rowID = "q-\(question.id)"
+                    }
+                    locations[question.id] = ExamQuestionLocation(
+                        category: section.category,
+                        rowID: rowID,
+                        materialID: lastMaterialID
+                    )
+                    rows[rowID, default: []].append(question.id)
+                    if section.category != .listening, let materialID = lastMaterialID {
+                        rows["m-\(materialID)", default: []].append(question.id)
+                    }
+                }
+            }
+        }
+        return (questions, locations, rows)
     }
 
     // MARK: - 听力选项补全
@@ -551,6 +602,13 @@ struct ExamOutlineSection: Identifiable {
     let title: String
     let category: ExamCategory
     let items: [ExamOutlineItem]
+}
+
+/// 题目在试卷扁平列表中的位置：所属板块、滚动定位行与最近材料。
+struct ExamQuestionLocation {
+    let category: ExamCategory
+    let rowID: String
+    let materialID: String?
 }
 
 // MARK: - 文本工具

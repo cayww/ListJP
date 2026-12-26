@@ -947,7 +947,8 @@ struct GrammarPlanStudyView: View {
                 Capsule(style: .continuous)
                     .fill(selected ? Color.brandAccent.opacity(0.14) : Color.card)
             )
-            .contentShape(Capsule(style: .continuous))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

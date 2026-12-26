@@ -134,7 +134,9 @@ struct ExamDetailView: View {
         let answered = isExam ? examAnswers.count : progress.answeredCount(examID: examID)
         let allRows = buildRows(paper)
         let visibleRows = Array(allRows.prefix(loadedRowLimit))
-        let allQuestions = orderedQuestions(in: paper)
+        let allQuestions = paper.orderedQuestions
+        let navigable = navigableQuestions(for: paper, all: allQuestions)
+        let navigableIDs = Set(navigable.map { $0.id })
         return ScrollViewReader { proxy in
             VStack(spacing: 0) {
                 if isExam {
@@ -160,7 +162,12 @@ struct ExamDetailView: View {
                 }
 
                 if !allQuestions.isEmpty {
-                    questionNavigatorBar(paper: paper, questions: allQuestions, proxy: proxy)
+                    questionNavigatorBar(
+                        paper: paper,
+                        questions: allQuestions,
+                        navigable: navigable,
+                        proxy: proxy
+                    )
                         .padding(.horizontal, 16)
                         .padding(.bottom, 8)
                 }
@@ -200,29 +207,31 @@ struct ExamDetailView: View {
                 }
                 .scrollPosition(id: $scrolledRowID, anchor: .top)
                 .onAppear {
-                    if currentQuestionID == nil, let first = allQuestions.first {
+                    if currentQuestionID == nil, let first = navigable.first {
                         currentQuestionID = first.id
                     }
                 }
                 .onChange(of: scrolledRowID) { _, rowID in
                     guard !ignoreScrollTracking, let rowID else { return }
-                    syncCurrentQuestion(forRowID: rowID, in: paper)
+                    syncCurrentQuestion(
+                        forRowID: rowID,
+                        in: paper,
+                        navigable: navigable,
+                        navigableIDs: navigableIDs
+                    )
                 }
             }
             .sheet(isPresented: $showQuestionMap) {
                 questionMapSheet(paper: paper, questions: allQuestions, proxy: proxy)
             }
             .onChange(of: reviewFilter) { _, _ in
-                let navigable = navigableQuestions(for: paper, all: allQuestions)
-                if let currentQuestionID, navigable.contains(where: { $0.id == currentQuestionID }) { return }
-                guard let first = navigable.first else {
+                let filtered = navigableQuestions(for: paper, all: paper.orderedQuestions)
+                if let currentQuestionID, filtered.contains(where: { $0.id == currentQuestionID }) { return }
+                guard let first = filtered.first else {
                     currentQuestionID = nil
                     return
                 }
-                currentQuestionID = first.id
-                guard let anchor = questionAnchor(for: first, in: paper) else { return }
-                holdScrollTracking()
-                scrollToRow(anchor.rowID, proxy: proxy, delay: 0.06)
+                jumpToQuestion(first, in: paper, proxy: proxy)
             }
         }
     }
@@ -242,28 +251,28 @@ struct ExamDetailView: View {
         )
     }
 
-    private func orderedQuestions(in paper: ExamPaper) -> [ExamQuestion] {
-        paper.outline.flatMap { section in
-            section.items.compactMap { item in
-                if case .question(let question) = item { return question }
-                return nil
-            }
-        }
-    }
-
-    private func holdScrollTracking(for seconds: TimeInterval = 0.6) {
+    @discardableResult
+    private func holdScrollTracking(for seconds: TimeInterval = 0.6) -> UUID {
         ignoreScrollTracking = true
-        scrollHoldToken = UUID()
-        let token = scrollHoldToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
-            if scrollHoldToken == token {
-                ignoreScrollTracking = false
-            }
+        let token = UUID()
+        scrollHoldToken = token
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            guard scrollHoldToken == token else { return }
+            ignoreScrollTracking = false
         }
+        return token
     }
 
-    private func scrollToRow(_ rowID: String, proxy: ScrollViewProxy, delay: TimeInterval) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+    private func scrollToRow(
+        _ rowID: String,
+        proxy: ScrollViewProxy,
+        delay: TimeInterval,
+        token: UUID
+    ) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
+            guard scrollHoldToken == token else { return }
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
@@ -272,46 +281,35 @@ struct ExamDetailView: View {
         }
     }
 
-    /// 把滚动顶部所在行映射到题目 id（听力组 / 阅读材料映射到组内第一题）。
-    private func questionID(forRowID rowID: String, in paper: ExamPaper) -> String? {
-        let allQuestions = orderedQuestions(in: paper)
+    /// 把滚动顶部所在行映射到当前可导航题目中的首题。
+    /// `exam-top` 取筛选后的首题；听力组 / 阅读材料只在其包含的题目里找，避免评卷筛选下命中被过滤掉的题。
+    private func questionID(
+        forRowID rowID: String,
+        in paper: ExamPaper,
+        navigable: [ExamQuestion],
+        navigableIDs: Set<String>
+    ) -> String? {
         if rowID == "exam-top" {
-            return allQuestions.first?.id
+            return navigable.first?.id
         }
-        if rowID.hasPrefix("q-") {
-            let questionID = String(rowID.dropFirst(2))
-            return allQuestions.contains(where: { $0.id == questionID }) ? questionID : nil
-        }
-        let materialID: String?
-        if rowID.hasPrefix("lg-") {
-            materialID = String(rowID.dropFirst(3))
-        } else if rowID.hasPrefix("m-") {
-            materialID = String(rowID.dropFirst(2))
-        } else {
-            materialID = nil
-        }
-        guard let materialID else { return nil }
-        for section in paper.outline {
-            var matched = false
-            for item in section.items {
-                switch item {
-                case .material(let material):
-                    if matched { return nil }
-                    matched = material.id == materialID
-                case .question(let question):
-                    if matched { return question.id }
-                }
-            }
-        }
-        return nil
+        guard let candidateIDs = paper.questionIDsByRowID[rowID] else { return nil }
+        return candidateIDs.first { navigableIDs.contains($0) }
     }
 
-    private func syncCurrentQuestion(forRowID rowID: String, in paper: ExamPaper) {
-        guard let targetID = questionID(forRowID: rowID, in: paper) else { return }
+    private func syncCurrentQuestion(
+        forRowID rowID: String,
+        in paper: ExamPaper,
+        navigable: [ExamQuestion],
+        navigableIDs: Set<String>
+    ) {
+        guard let targetID = questionID(
+            forRowID: rowID,
+            in: paper,
+            navigable: navigable,
+            navigableIDs: navigableIDs
+        ) else { return }
         if let currentQuestionID,
-           let current = orderedQuestions(in: paper).first(where: { $0.id == currentQuestionID }),
-           let anchor = questionAnchor(for: current, in: paper),
-           anchor.rowID == rowID {
+           paper.locationByQuestionID[currentQuestionID]?.rowID == rowID {
             return
         }
         if currentQuestionID != targetID {
@@ -319,26 +317,8 @@ struct ExamDetailView: View {
         }
     }
 
-    private func questionAnchor(for question: ExamQuestion, in paper: ExamPaper) -> ExamQuestionAnchorInfo? {
-        for section in paper.outline {
-            var lastMaterialID: String?
-            for item in section.items {
-                switch item {
-                case .material(let material):
-                    lastMaterialID = material.id
-                case .question(let itemQuestion):
-                    guard itemQuestion.id == question.id else { continue }
-                    let rowID: String
-                    if section.category == .listening, let materialID = lastMaterialID {
-                        rowID = "lg-\(materialID)"
-                    } else {
-                        rowID = "q-\(itemQuestion.id)"
-                    }
-                    return ExamQuestionAnchorInfo(category: section.category, rowID: rowID, materialID: lastMaterialID)
-                }
-            }
-        }
-        return nil
+    private func questionAnchor(for question: ExamQuestion, in paper: ExamPaper) -> ExamQuestionLocation? {
+        paper.locationByQuestionID[question.id]
     }
 
     private func navigableQuestions(for paper: ExamPaper, all questions: [ExamQuestion]) -> [ExamQuestion] {
@@ -365,8 +345,7 @@ struct ExamDetailView: View {
         // 练习模式切题：收起上一题解析；跨材料时同时收起上一材料的原文 / 译文。
         if !isExam, let previousID, previousID != question.id {
             expandedAnalysisKeys.remove(previousID)
-            if let previousQuestion = orderedQuestions(in: paper).first(where: { $0.id == previousID }),
-               let previousAnchor = questionAnchor(for: previousQuestion, in: paper),
+            if let previousAnchor = paper.locationByQuestionID[previousID],
                previousAnchor.materialID != anchor.materialID,
                let previousMaterialID = previousAnchor.materialID {
                 expandedTextKeys = Set(expandedTextKeys.filter { !$0.hasPrefix("\(previousMaterialID):") })
@@ -383,9 +362,9 @@ struct ExamDetailView: View {
         } else {
             loadedRowLimit = max(loadedRowLimit, 300)
         }
-        holdScrollTracking(for: dismissSheet ? 0.75 : 0.5)
+        let token = holdScrollTracking(for: dismissSheet ? 0.75 : 0.5)
         // 点击答题卡后立即在底部更新位置，不等弹层完全收起，收起时已定位到目标题。
-        scrollToRow(anchor.rowID, proxy: proxy, delay: dismissSheet ? 0.12 : 0.05)
+        scrollToRow(anchor.rowID, proxy: proxy, delay: dismissSheet ? 0.12 : 0.05, token: token)
     }
 
     private func moveQuestion(
@@ -416,15 +395,15 @@ struct ExamDetailView: View {
     private func questionNavigatorBar(
         paper: ExamPaper,
         questions: [ExamQuestion],
+        navigable: [ExamQuestion],
         proxy: ScrollViewProxy
     ) -> some View {
-        let navigable = navigableQuestions(for: paper, all: questions)
         let currentIndex = currentQuestionID.flatMap { id in
             navigable.firstIndex(where: { $0.id == id })
         }
         let displayQuestion = currentQuestionID.flatMap { id in
             questions.first(where: { $0.id == id })
-        } ?? questions.first
+        } ?? navigable.first
         let canPrevious = currentIndex.map { $0 > 0 } ?? false
         let canNext: Bool = {
             guard !navigable.isEmpty else { return false }
@@ -440,6 +419,7 @@ struct ExamDetailView: View {
                     .font(.system(size: 14, weight: .semibold))
                     .frame(width: 34, height: 34)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.softFill))
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -475,6 +455,7 @@ struct ExamDetailView: View {
                 .frame(height: 34)
                 .frame(maxWidth: .infinity)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.softFill))
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -487,6 +468,7 @@ struct ExamDetailView: View {
                     .font(.system(size: 14, weight: .semibold))
                     .frame(width: 34, height: 34)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.softFill))
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -627,7 +609,7 @@ struct ExamDetailView: View {
                 .monospacedDigit()
                 .foregroundColor(foreground)
                 .frame(maxWidth: .infinity)
-                .frame(height: 40)
+                .frame(height: 44)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(background))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -656,6 +638,33 @@ struct ExamDetailView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("第 \(question.number) 题")
+        .accessibilityValue(
+            questionMapAccessibilityValue(
+                status: status,
+                isCurrent: isCurrent,
+                isFavorite: isFavorite,
+                isInWrongBook: isInWrongBook
+            )
+        )
+    }
+
+    private func questionMapAccessibilityValue(
+        status: ExamQuestionMapStatus,
+        isCurrent: Bool,
+        isFavorite: Bool,
+        isInWrongBook: Bool
+    ) -> String {
+        var parts: [String] = []
+        switch status {
+        case .unanswered: parts.append("未答")
+        case .answered: parts.append("已答")
+        case .correct: parts.append("答对")
+        case .wrong: parts.append("答错")
+        }
+        if isCurrent { parts.append("当前题") }
+        if isFavorite { parts.append("已收藏") }
+        if isInWrongBook { parts.append("已加入错题本") }
+        return parts.joined(separator: "，")
     }
 
     private var startExamBar: some View {
@@ -718,6 +727,7 @@ struct ExamDetailView: View {
         showQuestionMap = false
         scrolledRowID = nil
         ignoreScrollTracking = false
+        scrollHoldToken = UUID()
     }
 
     /// 交卷或时间到：锁定答案、记录成绩并立即进入评卷模式。
@@ -727,6 +737,7 @@ struct ExamDetailView: View {
         examPaused = false
         examWasPlaying = false
         examPlayer.stop()
+        clipPlayer.stop()
         var wrongCount = 0
         var correctCount = 0
         var answeredCount = 0
@@ -1947,12 +1958,6 @@ private enum ExamQuestionMapStatus {
     case answered
     case correct
     case wrong
-}
-
-private struct ExamQuestionAnchorInfo {
-    let category: ExamCategory
-    let rowID: String
-    let materialID: String?
 }
 
 // MARK: - 评卷筛选

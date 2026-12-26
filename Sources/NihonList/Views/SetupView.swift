@@ -5,7 +5,7 @@ struct SetupView: View {
     @EnvironmentObject var store: AppStore
 
     /// 记录用户是否在首次引导里选择了「跳过」：跳过时不创建计划，直接进入主界面。
-    static let skippedKey = "setup.skipped"
+    static let skippedKey = AppStore.setupSkippedKey
     @AppStorage(SetupView.skippedKey) private var setupSkipped = false
 
     @State private var wordEnabled = true

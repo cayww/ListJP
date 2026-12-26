@@ -51,7 +51,7 @@ struct GrammarSpellingView: View {
     private var scopeItems: [GrammarSpellingItem] {
         var seen = Set<String>()
         var list: [GrammarSpellingItem] = []
-        for item in GrammarSpellingBank.shared.items(for: scopePoints) {
+        for item in GrammarSpellingBank.shared.items(for: scopePoints) where !item.answerKana.isEmpty {
             if seen.insert(item.answerKana).inserted {
                 list.append(item)
             }
@@ -467,8 +467,6 @@ struct GrammarSpellingView: View {
         showHint = false
         let chars = target
         guard !chars.isEmpty else {
-            solved = true
-            correctCount += 1
             tiles = []
             return
         }

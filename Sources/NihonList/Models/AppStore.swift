@@ -17,6 +17,8 @@ final class AppStore: ObservableObject {
     @Published var toast: String?
 
     static let reviewOffsets = PlanConfig.defaultReviewOffsets
+    /// 首次引导「跳过」标记；与 SetupView / RootView 的 @AppStorage 共用。
+    static let setupSkippedKey = "setup.skipped"
     private static let deckPrefix = "deck:"
     private static let collectionPrefix = "collection:"
 
@@ -1112,6 +1114,7 @@ final class AppStore: ObservableObject {
         selectedTaskID = nil
         grammarViewDay = 1
         grammarSelectedTaskID = nil
+        UserDefaults.standard.removeObject(forKey: Self.setupSkippedKey)
         saveNow()
     }
 
