@@ -16,6 +16,21 @@ enum GrammarQuizScope: String, CaseIterable, Identifiable {
     }
 }
 
+extension GrammarQuizScope {
+    /// 各入口共用的范围取语法，保证拼句与强化测试抽到同一批语法。
+    @MainActor func points(in store: AppStore) -> [GrammarPoint] {
+        switch self {
+        case .weak:
+            return GrammarStore.shared.items.filter { store.grammarHardness($0.id) >= 2 }
+        case .starred:
+            return store.starredGrammarPoints()
+        case .current:
+            guard let task = store.currentGrammarTask else { return [] }
+            return store.grammarVisiblePoints(for: task).filter { !store.grammarState($0.id).mastered }
+        }
+    }
+}
+
 enum GrammarQuizMode: String, CaseIterable, Identifiable {
     case patternToMeaning
     case meaningToPattern
@@ -55,15 +70,7 @@ struct GrammarQuizView: View {
     @State private var detailPoint: GrammarPoint?
 
     private var scopePoints: [GrammarPoint] {
-        switch scope {
-        case .weak:
-            return GrammarStore.shared.items.filter { store.grammarHardness($0.id) >= 2 }
-        case .starred:
-            return store.starredGrammarPoints()
-        case .current:
-            guard let task = store.currentGrammarTask else { return [] }
-            return store.grammarVisiblePoints(for: task).filter { !store.grammarState($0.id).mastered }
-        }
+        scope.points(in: store)
     }
 
     var body: some View {

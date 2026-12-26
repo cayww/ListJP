@@ -156,7 +156,7 @@ struct GrammarPlanStudyView: View {
             GrammarQuizView()
         }
         .sheet(isPresented: $showSpelling) {
-            GrammarSpellingView(points: baseTaskPoints, title: task?.displayName ?? "")
+            GrammarSpellingView()
         }
         .sheet(isPresented: $showStats) {
             StatsView(initialScope: .grammar)

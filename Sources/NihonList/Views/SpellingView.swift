@@ -18,9 +18,7 @@ struct SpellingView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    let words: [VocabWord]
-    let title: String
-
+    @State private var scope: QuizScope = .current
     @State private var queue: [VocabWord] = []
     @State private var index = 0
     @State private var tiles: [SpellTile] = []
@@ -33,12 +31,17 @@ struct SpellingView: View {
     @State private var savedStates: [Int: SavedSpellState] = [:]
     @State private var detailWord: VocabWord?
     @State private var started = false
+    @State private var showEmptyAlert = false
 
     private static let kanaPool = Array("あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをんがぎぐげござじずぜぞだでどばびぶべぼぱぴぷぺぽっゃゅょーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン")
 
     private var wideLayout: Bool { horizontalSizeClass == .regular }
     private var contentMaxWidth: CGFloat { wideLayout ? 720 : .infinity }
     private var tileColumns: Int { wideLayout ? 8 : 5 }
+
+    private var scopeWords: [VocabWord] {
+        scope.words(in: store)
+    }
 
     private var current: VocabWord? {
         index >= 0 && index < queue.count ? queue[index] : nil
@@ -52,25 +55,72 @@ struct SpellingView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let w = current {
+                if !started {
+                    setupView
+                } else if let w = current {
                     questionView(w)
                 } else {
                     summaryView
                 }
             }
-            .navigationTitle("拼词模式 · \(title)")
+            .navigationTitle("拼词模式")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("完成") { dismiss() }
+                    Button("关闭") { dismiss() }
                 }
             }
-            .onAppear { startIfNeeded() }
+            .alert("没有可用的单词", isPresented: $showEmptyAlert) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(emptyHint)
+            }
             .sheet(item: $detailWord) { word in
                 DictionarySheet(word: word)
             }
         }
         .presentationDragIndicator(.visible)
+    }
+
+    // MARK: Setup
+
+    private var setupView: some View {
+        Form {
+            Section("范围") {
+                Picker("范围", selection: $scope) {
+                    ForEach(QuizScope.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text("可用单词：\(scopeWords.count) 个")
+                    .font(.system(size: 15))
+                    .foregroundColor(.secondary)
+            }
+
+            Section {
+                Button {
+                    startSpelling()
+                } label: {
+                    Text("开始拼词")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+            }
+        }
+    }
+
+    private var emptyHint: String {
+        switch scope {
+        case .weak: return "先在单词行多点几次，把不会程度提到 2 以上。"
+        case .starred: return "生词本还是空的。"
+        case .current: return "当前词单暂无单词。"
+        }
     }
 
     private func questionView(_ w: VocabWord) -> some View {
@@ -253,14 +303,17 @@ struct SpellingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func startIfNeeded() {
-        guard !started else { return }
+    private func startSpelling() {
+        guard !scopeWords.isEmpty else {
+            showEmptyAlert = true
+            return
+        }
         started = true
         restart()
     }
 
     private func restart() {
-        queue = words.shuffled()
+        queue = scopeWords.shuffled()
         index = 0
         correctCount = 0
         wrongCount = 0

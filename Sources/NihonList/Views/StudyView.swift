@@ -96,7 +96,7 @@ struct StudyView: View {
             DictationView(words: baseWords, title: task?.displayName ?? "")
         }
         .sheet(isPresented: $showSpelling) {
-            SpellingView(words: baseWords, title: task?.displayName ?? "")
+            SpellingView()
         }
         .sheet(item: $detailWord) { w in DictionarySheet(word: w, listIndex: task?.listIndex) }
         .sheet(item: $knownTarget) { t in KnownListView(listIndex: t.id) }

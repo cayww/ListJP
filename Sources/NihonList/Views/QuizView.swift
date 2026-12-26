@@ -16,6 +16,24 @@ enum QuizScope: String, CaseIterable, Identifiable {
     }
 }
 
+extension QuizScope {
+    /// 各入口共用的范围取词，保证拼词与强化测试抽到同一批单词。
+    @MainActor func words(in store: AppStore) -> [VocabWord] {
+        switch self {
+        case .weak:
+            return store.state.wordStates.compactMap { id, state in
+                guard state.hardness >= 2 else { return nil }
+                return store.word(id)
+            }
+        case .starred:
+            return store.starredWords()
+        case .current:
+            guard let t = store.currentTask else { return [] }
+            return store.visibleWords(forList: t.listIndex)
+        }
+    }
+}
+
 enum QuizMode: String, CaseIterable, Identifiable {
     case wordToMeaning
     case meaningToWord
@@ -57,18 +75,7 @@ struct QuizView: View {
     @State private var detailWord: VocabWord?
 
     private var scopeWords: [VocabWord] {
-        switch scope {
-        case .weak:
-            return store.state.wordStates.compactMap { id, state in
-                guard state.hardness >= 2 else { return nil }
-                return store.word(id)
-            }
-        case .starred:
-            return store.starredWords()
-        case .current:
-            guard let t = store.currentTask else { return [] }
-            return store.visibleWords(forList: t.listIndex)
-        }
+        scope.words(in: store)
     }
 
     var body: some View {

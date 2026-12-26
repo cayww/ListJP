@@ -19,9 +19,7 @@ struct GrammarSpellingView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    let points: [GrammarPoint]
-    let title: String
-
+    @State private var scope: GrammarQuizScope = .current
     @State private var queue: [GrammarSpellingItem] = []
     @State private var index = 0
     @State private var tiles: [GrammarSpellTile] = []
@@ -34,6 +32,7 @@ struct GrammarSpellingView: View {
     @State private var savedStates: [Int: SavedGrammarSpellState] = [:]
     @State private var detailPoint: GrammarPoint?
     @State private var started = false
+    @State private var showEmptyAlert = false
 
     private var wideLayout: Bool { horizontalSizeClass == .regular }
     private var contentMaxWidth: CGFloat { wideLayout ? 720 : .infinity }
@@ -43,6 +42,22 @@ struct GrammarSpellingView: View {
     private static let kanaPool: [String] = Array(Set(
         GrammarSpellingBank.shared.items.flatMap { $0.answerKana.map(String.init) }
     ))
+
+    private var scopePoints: [GrammarPoint] {
+        scope.points(in: store)
+    }
+
+    /// 当前范围在拼句题库中实际可练的题目（同读音去重，题目数与实际轮次一致）。
+    private var scopeItems: [GrammarSpellingItem] {
+        var seen = Set<String>()
+        var list: [GrammarSpellingItem] = []
+        for item in GrammarSpellingBank.shared.items(for: scopePoints) {
+            if seen.insert(item.answerKana).inserted {
+                list.append(item)
+            }
+        }
+        return list
+    }
 
     private var current: GrammarSpellingItem? {
         index >= 0 && index < queue.count ? queue[index] : nil
@@ -57,22 +72,28 @@ struct GrammarSpellingView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if queue.isEmpty {
-                    emptyView
+                if !started {
+                    setupView
                 } else if let item = current {
                     questionView(item)
+                } else if queue.isEmpty {
+                    emptyView
                 } else {
                     summaryView
                 }
             }
-            .navigationTitle("拼句模式 · \(title)")
+            .navigationTitle("拼句模式")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("完成") { dismiss() }
+                    Button("关闭") { dismiss() }
                 }
             }
-            .onAppear { startIfNeeded() }
+            .alert("没有可用的题目", isPresented: $showEmptyAlert) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(emptyHint)
+            }
             .sheet(item: $detailPoint) { point in
                 NavigationStack {
                     GrammarDetailView(point: point)
@@ -86,6 +107,50 @@ struct GrammarSpellingView: View {
             }
         }
         .presentationDragIndicator(.visible)
+    }
+
+    // MARK: Setup
+
+    private var setupView: some View {
+        Form {
+            Section("范围") {
+                Picker("范围", selection: $scope) {
+                    ForEach(GrammarQuizScope.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text("可拼句：\(scopeItems.count) 题")
+                    .font(.system(size: 15))
+                    .foregroundColor(.secondary)
+            }
+
+            Section {
+                Button {
+                    startSpelling()
+                } label: {
+                    Text("开始拼句")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+            }
+        }
+    }
+
+    private var emptyHint: String {
+        if scopePoints.isEmpty {
+            switch scope {
+            case .weak: return "先在语法行多点几次，把不熟次数提到 2 以上。"
+            case .starred: return "语法本还是空的。"
+            case .current: return "当前语法任务暂无可用语法。"
+            }
+        }
+        return "当前范围的语法暂未收录拼句题目。"
     }
 
     private var emptyView: some View {
@@ -361,22 +426,18 @@ struct GrammarSpellingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func startIfNeeded() {
-        guard !started else { return }
+    private func startSpelling() {
+        guard !scopeItems.isEmpty else {
+            showEmptyAlert = true
+            return
+        }
         started = true
         restart()
     }
 
     private func restart() {
-        // 只取当前任务范围内、题库已收录的条目；同一读音只保留一题，避免一轮里出现重复答案。
-        var seen = Set<String>()
-        var list: [GrammarSpellingItem] = []
-        for item in GrammarSpellingBank.shared.items(for: points) {
-            if seen.insert(item.answerKana).inserted {
-                list.append(item)
-            }
-        }
-        queue = list.shuffled()
+        // 只取所选范围、题库已收录的条目；同一读音只保留一题，避免一轮里出现重复答案。
+        queue = scopeItems.shuffled()
         index = 0
         correctCount = 0
         wrongCount = 0
