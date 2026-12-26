@@ -52,6 +52,7 @@ struct ExamDetailView: View {
     // 避免 1% 下载进度带动整页重算。
     private var clipCache: ExamClipCache { ExamClipCache.shared }
     @ObservedObject private var progress = ExamProgressStore.shared
+    @ObservedObject private var sessionStore = ExamSessionStore.shared
 
     init(
         exam: ExamIndexEntry,
@@ -101,12 +102,17 @@ struct ExamDetailView: View {
         .onAppear {
             restoreExamSessionIfNeeded()
             loader.load(exam: exam)
-            if isActive { examRunning = isExamRunning }
+            if isActive {
+                if isExam, examStarted, examPaused, examTimer.remaining > 0 {
+                    examInitialRemaining = clampedExamRemaining(examTimer.remaining)
+                }
+                examRunning = isExamRunning
+            }
         }
         .onDisappear {
             // 仅停止音频；作答与评卷状态由 isActive 变为 false 时重置，避免进入 AI 设置等子页面回来丢失。
             if isActive {
-                saveExamSession()
+                pauseExamForDisappearanceIfNeeded()
                 examRunning = false
             }
             cancelScrollTasks()
@@ -118,8 +124,7 @@ struct ExamDetailView: View {
             if !active {
                 // 离开本页前保存暂停中的考试进度，再清空页面状态并彻底停止音频，避免锁屏 / 控制中心残留播放组件。
                 if isExam, examStarted, !examTimeUp, reviewRecord == nil {
-                    examPaused = true
-                    saveExamSession()
+                    pauseExamForDisappearanceIfNeeded()
                 }
                 cancelScrollTasks()
                 resetExamState()
@@ -133,12 +138,22 @@ struct ExamDetailView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive, isExamRunning {
-                examPaused = true
-                saveExamSession()
+                pauseExamForDisappearanceIfNeeded()
                 // 让自动备份在进入后台前立即带上刚保存的暂停会话，不等待 250ms 防抖。
                 let appStore = store
                 DispatchQueue.main.async { appStore.saveNow() }
             }
+        }
+        .onChange(of: sessionStore.generation) { _, _ in
+            // 备份恢复 / 重置全部数据会整体替换会话存储；丢弃本页旧状态，避免离开时把旧快照写回。
+            guard isActive, isExam, reviewRecord == nil else { return }
+            cancelScrollTasks()
+            resetExamState()
+            practicePlayer.stop()
+            examPlayer.stop()
+            clipPlayer.stop()
+            restoreExamSessionIfNeeded()
+            examRunning = isExamRunning
         }
         .onChange(of: isExamRunning) { _, running in
             if isActive { examRunning = running }
@@ -761,13 +776,29 @@ struct ExamDetailView: View {
         scrollState.scrollHoldToken = UUID()
     }
 
+    private func clampedExamRemaining(_ value: Int) -> Int {
+        min(max(0, Int(examDurationSeconds)), max(0, value))
+    }
+
+    /// 离开 / 退到后台 / 暂时消失时把进行中的考试转为可恢复的暂停状态，并同步当前剩余时间。
+    private func pauseExamForDisappearanceIfNeeded() {
+        guard isExam, reviewRecord == nil, examStarted, !examTimeUp else { return }
+        let remaining = clampedExamRemaining(examTimer.remaining)
+        if remaining > 0 {
+            examInitialRemaining = remaining
+        }
+        if isExamRunning {
+            examPaused = true
+        }
+        saveExamSession()
+    }
+
     /// 保存当前考试为暂停会话；交卷 / 时间到 / 离开后重新开始会清理或覆盖它。
     private func saveExamSession() {
         guard isExam, reviewRecord == nil, examStarted, !examTimeUp else { return }
-        let duration = max(0, Int(examDurationSeconds))
-        let remaining = min(duration, max(0, examTimer.remaining))
+        let remaining = clampedExamRemaining(examTimer.remaining)
         guard remaining > 0 else {
-            ExamSessionStore.shared.remove(examID: examID)
+            sessionStore.remove(examID: examID)
             return
         }
         let snapshot = ExamSessionSnapshot(
@@ -777,17 +808,17 @@ struct ExamDetailView: View {
             scrollRowID: scrollState.scrolledRowID,
             expandedCategories: expandedCategories.map(\.rawValue).sorted()
         )
-        ExamSessionStore.shared.save(examID: examID, snapshot: snapshot)
+        sessionStore.save(examID: examID, snapshot: snapshot)
     }
 
     /// 重新进入考试时恢复上次暂停的会话：答案、剩余时间、当前题、滚动位置与展开板块。
     private func restoreExamSessionIfNeeded() {
         guard isActive, isExam, reviewRecord == nil, !examStarted else { return }
-        guard let saved = ExamSessionStore.shared.session(for: examID) else { return }
+        guard let saved = sessionStore.session(for: examID) else { return }
         let duration = max(1, Int(examDurationSeconds))
         let remaining = min(duration, saved.remainingSeconds)
         guard remaining > 0 else {
-            ExamSessionStore.shared.remove(examID: examID)
+            sessionStore.remove(examID: examID)
             return
         }
         examAnswers = saved.answers
@@ -814,7 +845,7 @@ struct ExamDetailView: View {
     /// 交卷或时间到：锁定答案、记录成绩并立即进入评卷模式。
     private func finishExam(remaining: Int) {
         guard !examTimeUp else { return }
-        ExamSessionStore.shared.remove(examID: examID)
+        sessionStore.remove(examID: examID)
         examTimer.remaining = 0
         examTimeUp = true
         examPaused = false
@@ -895,6 +926,8 @@ struct ExamDetailView: View {
             set: { newValue in
                 examPaused = newValue
                 if newValue {
+                    let remaining = clampedExamRemaining(examTimer.remaining)
+                    if remaining > 0 { examInitialRemaining = remaining }
                     if examPlayer.isPlaying {
                         examWasPlaying = true
                         examPlayer.pause()

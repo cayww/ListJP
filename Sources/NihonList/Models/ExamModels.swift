@@ -940,7 +940,10 @@ final class ExamSessionStore: ObservableObject {
     static let shared = ExamSessionStore()
 
     @Published private(set) var sessions: [String: ExamSessionSnapshot] = [:]
+    /// 备份恢复 / 重置全部数据等外部整体替换时变化，供常驻试卷页丢弃已经过期的本地快照。
+    @Published private(set) var generation = UUID()
     private let fileURL: URL
+    private let persistenceQueue = DispatchQueue(label: "com.cay.nihonlist.examsessions", qos: .utility)
 
     private init() {
         let fm = FileManager.default
@@ -974,23 +977,30 @@ final class ExamSessionStore: ObservableObject {
     }
 
     func replaceAll(_ newSessions: [String: ExamSessionSnapshot]) {
-        guard sessions != newSessions else { return }
-        sessions = newSessions
-        persist()
+        let changed = sessions != newSessions
+        if changed { sessions = newSessions }
+        generation = UUID()
+        if changed { persist() }
     }
 
     func removeAll() {
-        guard !sessions.isEmpty else { return }
-        sessions = [:]
-        persist()
+        let changed = !sessions.isEmpty
+        if changed { sessions = [:] }
+        generation = UUID()
+        if changed { persist() }
     }
 
+    /// 在后台串行队列写入快照，避免每答一题都在主线程编码并原子写文件。
     private func persist() {
-        do {
-            let data = try JSONEncoder().encode(sessions)
-            try data.write(to: fileURL, options: .atomic)
-        } catch {
-            examSessionLogger.error("保存考试会话失败：\(error.localizedDescription, privacy: .public)")
+        let snapshot = sessions
+        let fileURL = self.fileURL
+        persistenceQueue.async {
+            do {
+                let data = try JSONEncoder().encode(snapshot)
+                try data.write(to: fileURL, options: .atomic)
+            } catch {
+                examSessionLogger.error("保存考试会话失败：\(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 }

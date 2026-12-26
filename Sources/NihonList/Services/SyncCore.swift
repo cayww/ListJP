@@ -371,16 +371,23 @@ enum SyncFileStore {
     private static func requestCloudRefresh(in devices: URL, excludingDeviceID: UUID?) -> Bool {
         let fm = FileManager.default
         var requested = false
-        func request(_ url: URL) {
+        func isOwnDeviceDirectory(_ url: URL) -> Bool {
+            guard let excludingDeviceID else { return false }
+            return url.lastPathComponent.caseInsensitiveCompare(excludingDeviceID.uuidString) == .orderedSame
+        }
+        func request(_ url: URL, marksNeedsObservation: Bool = true) {
             let placeholder = placeholderURL(for: url)
             guard fm.fileExists(atPath: url.path) || fm.fileExists(atPath: placeholder.path) else { return }
             try? fm.startDownloadingUbiquitousItem(at: url)
             if fm.fileExists(atPath: placeholder.path) {
                 try? fm.startDownloadingUbiquitousItem(at: placeholder)
             }
-            requested = true
+            if marksNeedsObservation {
+                requested = true
+            }
         }
-        request(devices)
+        // 唤醒 Devices 目录本身不代表有远端变更，不计入观察窗口，避免单设备同步也固定等待。
+        request(devices, marksNeedsObservation: false)
         let entries = (try? fm.contentsOfDirectory(
             at: devices,
             includingPropertiesForKeys: [.isDirectoryKey],
@@ -389,14 +396,13 @@ enum SyncFileStore {
         for entry in entries {
             if entry.lastPathComponent == ".DS_Store" { continue }
             if let logical = logicalURL(forICloudPlaceholder: entry) {
-                request(logical)
+                if !isOwnDeviceDirectory(logical) {
+                    request(logical)
+                }
                 continue
             }
             guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
-            if let excludingDeviceID,
-               entry.lastPathComponent.caseInsensitiveCompare(excludingDeviceID.uuidString) == .orderedSame {
-                continue
-            }
+            guard !isOwnDeviceDirectory(entry) else { continue }
             request(entry)
             for domain in SyncDomain.allCases {
                 request(entry.appendingPathComponent(domain.fileName))
@@ -508,8 +514,8 @@ enum SyncFileStore {
             return (files: [:], hasPendingDownloads: false)
         }
 
-        // 主动刷新后保留一段观察窗口，持续等目录出现新条目；不能只睡一次固定时长，
-        // 否则慢网络下目录尚未展开就提前读取旧文件并标记「已同步」。
+        // 有远端设备需要刷新时保留观察窗口，持续等目录出现新条目；不能只睡一次固定时长，
+        // 否则慢网络下目录尚未展开就提前读取旧文件并标记「已同步」。单设备没有远端目录时不额外等待。
         let refreshRequested = requestCloudRefresh(in: devices, excludingDeviceID: excludingDeviceID)
         let refreshGraceDeadline = refreshRequested ? Date().addingTimeInterval(1.5) : Date()
         startDownloadIfNeeded(devices)

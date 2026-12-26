@@ -24,6 +24,10 @@ let package = Package(
                 .linkedLibrary("sqlite3"),
             ]
         ),
+        .testTarget(
+            name: "NihonListTests",
+            dependencies: ["NihonList"]
+        ),
     ],
     swiftLanguageModes: [.v5]
 )

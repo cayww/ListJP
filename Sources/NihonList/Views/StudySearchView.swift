@@ -1026,12 +1026,14 @@ private struct StudyExamQuestionSheet: View {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(hit.options.indices, id: \.self) { idx in
                                 let isCorrect = idx == hit.correctIndex
+                                let markupSource = hit.optionsMarkup ?? hit.options
+                                let markup = idx < markupSource.count ? markupSource[idx] : hit.options[idx]
                                 HStack(alignment: .top, spacing: 8) {
                                     Text("\(idx + 1)")
                                         .font(.system(size: 13, weight: .medium))
                                         .foregroundColor(.secondary)
                                         .frame(width: 16, alignment: .leading)
-                                    Text(hit.options[idx].isEmpty ? AttributedString("—") : examAttributedText(hit.optionsMarkup?[idx] ?? hit.options[idx], singleLine: true))
+                                    Text(hit.options[idx].isEmpty ? AttributedString("—") : examAttributedText(markup, singleLine: true))
                                         .font(.system(size: 15))
                                         .foregroundColor(.primary)
                                         .fixedSize(horizontal: false, vertical: true)
