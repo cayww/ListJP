@@ -48,8 +48,6 @@ struct SettingsView: View {
                         }
                 } header: {
                     Text("显示")
-                } footer: {
-                    Text("关闭后页面转场、按压反馈、进度与答题动画会直接完成；五十音笔顺等学习演示不受影响。")
                 }
 
                 ReminderSettingsSection()
