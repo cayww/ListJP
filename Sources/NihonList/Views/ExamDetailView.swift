@@ -45,6 +45,8 @@ struct ExamDetailView: View {
     @State private var showQuestionMap = false
     /// 从答题卡选中题目后先收起弹层，等弹层真正消失再执行滚动定位，避免背后的惯性滚动吞掉跳转。
     @State private var pendingQuestionMapJump: String?
+    /// 程序跳题时短暂禁用列表滚动：先终止仍在进行的惯性减速，再执行定位，避免目标行被旧滚动覆盖。
+    @State private var isScrollJumpLocked = false
     /// 滚动位置独立放在可观察对象里：父视图不订阅它，滚动时不会带动整页 body 重算。
     @State private var scrollState = ExamScrollState()
     /// 行模型缓存：只有在筛选、展开或作答变化时才重建行。
@@ -220,7 +222,7 @@ struct ExamDetailView: View {
 
                 ExamPaperScrollView(
                     scrollState: scrollState,
-                    isScrollDisabled: showQuestionMap,
+                    isScrollDisabled: showQuestionMap || isScrollJumpLocked,
                     paper: paper,
                     navigable: navigable,
                     navigableIDs: navigableIDs,
@@ -313,13 +315,20 @@ struct ExamDetailView: View {
     ) {
         // `.scrollPosition(id:)` 的绑定是滚动位置的状态源：只调用 proxy.scrollTo
         // 会让下一次视图更新把列表恢复到旧绑定行（通常是最顶部）。
-        // 跳转时先同步绑定，再延时用 proxy 兜底（例如同一听力组内再跳题）。
+        // 跳转时先短暂关闭滚动以终止惯性减速，解锁后再同步绑定并用 proxy 兜底。
         let state = scrollState
-        setScrollPosition(to: rowID)
+        isScrollJumpLocked = true
         state.scrollJumpTask?.cancel()
         state.scrollJumpTask = Task { @MainActor in
             do {
-                try await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
+                try await Task.sleep(nanoseconds: UInt64(max(0.05, delay) * 1_000_000_000))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, state.scrollHoldToken == token else { return }
+            isScrollJumpLocked = false
+            do {
+                try await Task.sleep(nanoseconds: 30_000_000)
             } catch {
                 return
             }
@@ -341,6 +350,7 @@ struct ExamDetailView: View {
         state.scrollJumpTask = nil
         state.ignoreScrollTracking = false
         pendingQuestionMapJump = nil
+        isScrollJumpLocked = false
     }
 
     private func setScrollPosition(to rowID: String) {
