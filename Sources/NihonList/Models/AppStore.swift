@@ -574,18 +574,12 @@ final class AppStore: ObservableObject {
 
     /// 从备份 JSON 恢复全部数据。成功返回 true；文件格式不对返回 false 且不改动现有数据。
     func importBackup(from data: Data) -> Bool {
-        // 兼容旧版本直接导出的 PersistedState JSON，避免升级后旧备份无法恢复。
-        let decoded: BackupArchive
-        if let archive = try? JSONDecoder().decode(BackupArchive.self, from: data) {
-            decoded = archive
-        } else if let legacyState = try? JSONDecoder().decode(PersistedState.self, from: data) {
-            decoded = BackupArchive(state: legacyState)
-        } else {
+        guard let decoded = try? JSONDecoder().decode(BackupArchive.self, from: data) else {
             return false
         }
         state = decoded.state
         ExamProgressStore.shared.replaceAll(decoded.examAnswers)
-        ExamSessionStore.shared.replaceAll(decoded.examSessions ?? [:])
+        ExamSessionStore.shared.replaceAll(decoded.examSessions)
         applyLibrarySettings()
         if let p = plan {
             viewDay = min(max(1, p.currentDay), maxDay(p))

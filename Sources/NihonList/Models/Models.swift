@@ -548,8 +548,7 @@ struct PersistedState: Codable, Equatable {
 struct BackupArchive: Codable {
     var state: PersistedState
     var examAnswers: [String: [String: Int]] = [:]
-    /// 可空以兼容旧备份；旧备份没有考试会话。
-    var examSessions: [String: ExamSessionSnapshot]? = nil
+    var examSessions: [String: ExamSessionSnapshot]
 }
 
 // MARK: - Learning tasks
