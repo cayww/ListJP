@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 /// 试卷信息页：展示真题信息与考试概览，并提供「练习 / 考试」两种做题入口。
@@ -6,11 +7,13 @@ struct ExamOverviewView: View {
     let exam: ExamIndexEntry
     @EnvironmentObject private var presenter: ExamDetailPresenter
     @ObservedObject private var progress = ExamProgressStore.shared
+    @ObservedObject private var sessionStore = ExamSessionStore.shared
     @State private var showClearRecordConfirm = false
 
     private var examDuration: TimeInterval { ExamStore.durationSeconds(tag: exam.tag) }
     private var hasAudio: Bool { ExamStore.shared.audio(for: exam) != nil }
     private var examID: String { exam.examID ?? "" }
+    private var pausedSession: ExamSessionSnapshot? { sessionStore.session(for: examID) }
 
     var body: some View {
         ScrollView {
@@ -87,7 +90,39 @@ struct ExamOverviewView: View {
                 .padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.softFill))
             }
+            if let session = pausedSession {
+                pausedExamBanner(session)
+            }
         }
+    }
+
+    /// 暂停中的考试提示：说明这套试卷存在可恢复的考试进度。
+    private func pausedExamBanner(_ session: ExamSessionSnapshot) -> some View {
+        let remaining = max(0, session.remainingSeconds)
+        let remainingText = String(format: "%d:%02d", remaining / 60, remaining % 60)
+        return HStack(spacing: 10) {
+            Image(systemName: "pause.circle.fill")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundColor(.brandAccent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("考试暂停中")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.primary)
+                Text("已答 \(session.answers.count) 题 · 剩余 \(remainingText)")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.brandAccent.opacity(0.10))
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("考试暂停中，已答 \(session.answers.count) 题，剩余 \(remainingText)")
     }
 
     private func infoTile<Content: View>(title: String, @ViewBuilder value: () -> Content) -> some View {
@@ -150,9 +185,10 @@ struct ExamOverviewView: View {
                 mode: .practice
             )
             modeCard(
-                icon: "timer",
+                icon: pausedSession == nil ? "timer" : "pause.circle",
                 title: "考试模式",
-                subtitle: "倒计时作答，交卷后查看成绩与解析",
+                subtitle: pausedSession.map { "继续上次暂停的考试（已答 \($0.answers.count) 题）" }
+                    ?? "倒计时作答，交卷后查看成绩与解析",
                 mode: .exam
             )
         }

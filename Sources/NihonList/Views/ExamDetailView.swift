@@ -43,8 +43,8 @@ struct ExamDetailView: View {
     /// 当前定位的题目，用于题号导航与答题卡跳转。
     @State private var currentQuestionID: String?
     @State private var showQuestionMap = false
-    /// 从答题卡选中题目后先收起弹层，等弹层真正消失再执行滚动定位，避免背后的惯性滚动吞掉跳转。
-    @State private var pendingQuestionMapJump: String?
+    /// 从答题卡选中题目后先收起弹层，等弹层真正消失再滚动到该行，避免背后的惯性滚动吞掉跳转。
+    @State private var pendingQuestionMapRowID: String?
     /// 程序跳题时短暂禁用列表滚动：先终止仍在进行的惯性减速，再执行定位，避免目标行被旧滚动覆盖。
     @State private var isScrollJumpLocked = false
     /// 滚动位置独立放在可观察对象里：父视图不订阅它，滚动时不会带动整页 body 重算。
@@ -184,92 +184,89 @@ struct ExamDetailView: View {
         let allQuestions = paper.orderedQuestions
         let navigable = navigableQuestions(for: paper, all: allQuestions)
         let navigableIDs = Set(navigable.map { $0.id })
-        return ScrollViewReader { proxy in
-            VStack(spacing: 0) {
-                if isExam {
-                    if examTimeUp, let result = examResult {
-                        examReviewHeader(result)
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 8)
-                    } else if examStarted {
-                        ExamCountdownView(
-                            initialRemaining: examInitialRemaining,
-                            unanswered: max(0, (loader.paper?.totalQuestions ?? 0) - examAnswers.count),
-                            onExpire: { finishExam(remaining: 0) },
-                            onSubmit: { remaining in finishExam(remaining: remaining) },
-                            onRestart: { startExam() },
-                            isPaused: audioPauseBinding,
-                            timer: examTimer
-                        )
-                        .id(examRunID)
+        return VStack(spacing: 0) {
+            if isExam {
+                if examTimeUp, let result = examResult {
+                    examReviewHeader(result)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 8)
-                    } else {
-                        startExamBar
-                    }
-                }
-
-                if !allQuestions.isEmpty {
-                    questionNavigatorBar(
-                        paper: paper,
-                        questions: allQuestions,
-                        navigable: navigable,
-                        proxy: proxy
+                } else if examStarted {
+                    ExamCountdownView(
+                        initialRemaining: examInitialRemaining,
+                        unanswered: max(0, (loader.paper?.totalQuestions ?? 0) - examAnswers.count),
+                        onExpire: { finishExam(remaining: 0) },
+                        onSubmit: { remaining in finishExam(remaining: remaining) },
+                        onRestart: { startExam() },
+                        isPaused: audioPauseBinding,
+                        timer: examTimer
                     )
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
+                    .id(examRunID)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                } else {
+                    startExamBar
                 }
+            }
 
-                ExamPaperScrollView(
-                    scrollState: scrollState,
-                    isScrollDisabled: showQuestionMap || isScrollJumpLocked,
+            if !allQuestions.isEmpty {
+                questionNavigatorBar(
                     paper: paper,
-                    navigable: navigable,
-                    navigableIDs: navigableIDs,
-                    currentQuestionID: $currentQuestionID
-                ) {
-                    examHeader(total: total, answered: answered)
-                        .id("exam-top")
-                    if visibleRows.isEmpty, isExam, examTimeUp {
-                        Text("没有符合条件的题目")
-                            .font(.system(size: 15))
-                            .foregroundColor(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 36)
-                            .id("exam-empty")
+                    questions: allQuestions,
+                    navigable: navigable
+                )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
+
+            ExamPaperScrollView(
+                scrollState: scrollState,
+                isScrollDisabled: showQuestionMap || isScrollJumpLocked,
+                paper: paper,
+                navigable: navigable,
+                navigableIDs: navigableIDs,
+                currentQuestionID: $currentQuestionID
+            ) {
+                examHeader(total: total, answered: answered)
+                    .id("exam-top")
+                if visibleRows.isEmpty, isExam, examTimeUp {
+                    Text("没有符合条件的题目")
+                        .font(.system(size: 15))
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 36)
+                        .id("exam-empty")
+                }
+                ForEach(visibleRows) { row in
+                    rowView(row, paper: paper)
+                        .id(row.id)
+                }
+                if loadedRowLimit < allRows.count {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                            .padding(.vertical, 12)
+                        Spacer()
                     }
-                    ForEach(visibleRows) { row in
-                        rowView(row, paper: paper)
-                            .id(row.id)
-                    }
-                    if loadedRowLimit < allRows.count {
-                        HStack {
-                            Spacer()
-                            ProgressView()
-                                .padding(.vertical, 12)
-                            Spacer()
-                        }
-                        .id("exam-more")
-                        .onAppear {
-                            loadedRowLimit += 60
-                        }
+                    .id("exam-more")
+                    .onAppear {
+                        loadedRowLimit += 60
                     }
                 }
             }
-            .sheet(isPresented: $showQuestionMap, onDismiss: {
-                resumePendingQuestionMapJump(in: paper, proxy: proxy)
-            }) {
-                questionMapSheet(paper: paper, questions: allQuestions, proxy: proxy)
+        }
+        .sheet(isPresented: $showQuestionMap, onDismiss: {
+            resumePendingQuestionMapJump()
+        }) {
+            questionMapSheet(paper: paper, questions: allQuestions)
+        }
+        .onChange(of: reviewFilter) { _, _ in
+            let filtered = navigableQuestions(for: paper, all: paper.orderedQuestions)
+            if let currentQuestionID, filtered.contains(where: { $0.id == currentQuestionID }) { return }
+            guard let first = filtered.first else {
+                currentQuestionID = nil
+                return
             }
-            .onChange(of: reviewFilter) { _, _ in
-                let filtered = navigableQuestions(for: paper, all: paper.orderedQuestions)
-                if let currentQuestionID, filtered.contains(where: { $0.id == currentQuestionID }) { return }
-                guard let first = filtered.first else {
-                    currentQuestionID = nil
-                    return
-                }
-                jumpToQuestion(first, in: paper, proxy: proxy)
-            }
+            jumpToQuestion(first, in: paper)
         }
     }
 
@@ -309,36 +306,31 @@ struct ExamDetailView: View {
 
     private func scrollToRow(
         _ rowID: String,
-        proxy: ScrollViewProxy,
         delay: TimeInterval,
         token: UUID
     ) {
         // `.scrollPosition(id:)` 的绑定是滚动位置的状态源：只调用 proxy.scrollTo
         // 会让下一次视图更新把列表恢复到旧绑定行（通常是最顶部）。
-        // 跳转时先短暂关闭滚动以终止惯性减速，解锁后再同步绑定并用 proxy 兜底。
+        // 跳转时先短暂关闭滚动以终止惯性减速，解锁后再把请求交给 ScrollView 内部的
+        // ScrollViewReader 重试；父视图不持有 proxy，避免弹层关闭后旧 proxy 失效。
         let state = scrollState
         isScrollJumpLocked = true
         state.scrollJumpTask?.cancel()
         state.scrollJumpTask = Task { @MainActor in
             do {
-                try await Task.sleep(nanoseconds: UInt64(max(0.05, delay) * 1_000_000_000))
+                try await Task.sleep(nanoseconds: UInt64(max(0.08, delay) * 1_000_000_000))
             } catch {
                 return
             }
             guard !Task.isCancelled, state.scrollHoldToken == token else { return }
             isScrollJumpLocked = false
             do {
-                try await Task.sleep(nanoseconds: 30_000_000)
+                try await Task.sleep(nanoseconds: 40_000_000)
             } catch {
                 return
             }
             guard !Task.isCancelled, state.scrollHoldToken == token else { return }
-            setScrollPosition(to: rowID)
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                proxy.scrollTo(rowID, anchor: .top)
-            }
+            state.jumpRequest = ExamScrollJumpRequest(rowID: rowID, token: token)
         }
     }
 
@@ -348,18 +340,12 @@ struct ExamDetailView: View {
         state.scrollHoldTask = nil
         state.scrollJumpTask?.cancel()
         state.scrollJumpTask = nil
+        state.scrollRetryTask?.cancel()
+        state.scrollRetryTask = nil
+        state.jumpRequest = nil
         state.ignoreScrollTracking = false
-        pendingQuestionMapJump = nil
+        pendingQuestionMapRowID = nil
         isScrollJumpLocked = false
-    }
-
-    private func setScrollPosition(to rowID: String) {
-        guard scrollState.scrolledRowID != rowID else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            scrollState.scrolledRowID = rowID
-        }
     }
 
     private func questionAnchor(for question: ExamQuestion, in paper: ExamPaper) -> ExamQuestionLocation? {
@@ -371,22 +357,20 @@ struct ExamDetailView: View {
         return questions.filter { matchesReviewFilter($0, filter: filter) }
     }
 
-    private func startScrollJump(to rowID: String, proxy: ScrollViewProxy, delay: TimeInterval) {
-        let token = holdScrollTracking(for: 0.6)
-        scrollToRow(rowID, proxy: proxy, delay: delay, token: token)
+    private func startScrollJump(to rowID: String, delay: TimeInterval) {
+        let token = holdScrollTracking(for: 1.0)
+        scrollToRow(rowID, delay: delay, token: token)
     }
 
-    private func resumePendingQuestionMapJump(in paper: ExamPaper, proxy: ScrollViewProxy) {
-        guard let questionID = pendingQuestionMapJump else { return }
-        pendingQuestionMapJump = nil
-        guard let anchor = paper.locationByQuestionID[questionID] else { return }
-        startScrollJump(to: anchor.rowID, proxy: proxy, delay: 0.05)
+    private func resumePendingQuestionMapJump() {
+        guard let rowID = pendingQuestionMapRowID else { return }
+        pendingQuestionMapRowID = nil
+        startScrollJump(to: rowID, delay: 0.05)
     }
 
     private func jumpToQuestion(
         _ question: ExamQuestion,
         in paper: ExamPaper,
-        proxy: ScrollViewProxy,
         dismissSheet: Bool = false
     ) {
         guard let anchor = questionAnchor(for: question, in: paper) else { return }
@@ -419,21 +403,19 @@ struct ExamDetailView: View {
             loadedRowLimit = max(loadedRowLimit, 300)
         }
         // 点击答题卡时等弹层完全收起后再滚动：弹层打开期间列表已停止惯性滚动，
-        // 若此时先用 delay 0.12 抢跑，滚动视图仍在动画/减速中会把跳转目标覆盖回去。
+        // 若此时抢跑，滚动视图仍在动画 / 减速中会把跳转目标覆盖回去。
         if dismissSheet {
-            pendingQuestionMapJump = question.id
+            pendingQuestionMapRowID = anchor.rowID
             showQuestionMap = false
             return
         }
-        let token = holdScrollTracking(for: 0.5)
-        scrollToRow(anchor.rowID, proxy: proxy, delay: 0.05, token: token)
+        startScrollJump(to: anchor.rowID, delay: 0.05)
     }
 
     private func moveQuestion(
         step: Int,
         in paper: ExamPaper,
-        navigable: [ExamQuestion],
-        proxy: ScrollViewProxy
+        navigable: [ExamQuestion]
     ) {
         guard !navigable.isEmpty else { return }
         let currentIndex = currentQuestionID.flatMap { id in
@@ -450,15 +432,14 @@ struct ExamDetailView: View {
             target = navigable.last
         }
         if let target {
-            jumpToQuestion(target, in: paper, proxy: proxy)
+            jumpToQuestion(target, in: paper)
         }
     }
 
     private func questionNavigatorBar(
         paper: ExamPaper,
         questions: [ExamQuestion],
-        navigable: [ExamQuestion],
-        proxy: ScrollViewProxy
+        navigable: [ExamQuestion]
     ) -> some View {
         let currentIndex = currentQuestionID.flatMap { id in
             navigable.firstIndex(where: { $0.id == id })
@@ -475,7 +456,7 @@ struct ExamDetailView: View {
 
         return HStack(spacing: 8) {
             Button {
-                moveQuestion(step: -1, in: paper, navigable: navigable, proxy: proxy)
+                moveQuestion(step: -1, in: paper, navigable: navigable)
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 14, weight: .semibold))
@@ -524,7 +505,7 @@ struct ExamDetailView: View {
             .accessibilityLabel("打开答题卡")
 
             Button {
-                moveQuestion(step: 1, in: paper, navigable: navigable, proxy: proxy)
+                moveQuestion(step: 1, in: paper, navigable: navigable)
             } label: {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 14, weight: .semibold))
@@ -553,8 +534,7 @@ struct ExamDetailView: View {
 
     private func questionMapSheet(
         paper: ExamPaper,
-        questions: [ExamQuestion],
-        proxy: ScrollViewProxy
+        questions: [ExamQuestion]
     ) -> some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 5)
         let showAnswers = !isExam || examTimeUp
@@ -603,7 +583,6 @@ struct ExamDetailView: View {
                                         questionMapCell(
                                             question,
                                             in: paper,
-                                            proxy: proxy,
                                             favoriteEntryIDs: favoriteEntryIDs,
                                             wrongBookEntryIDs: wrongBookEntryIDs
                                         )
@@ -651,7 +630,6 @@ struct ExamDetailView: View {
     private func questionMapCell(
         _ question: ExamQuestion,
         in paper: ExamPaper,
-        proxy: ScrollViewProxy,
         favoriteEntryIDs: Set<String>,
         wrongBookEntryIDs: Set<String>
     ) -> some View {
@@ -677,7 +655,7 @@ struct ExamDetailView: View {
             background = Color.brandAccent.opacity(0.16)
         }
         return Button {
-            jumpToQuestion(question, in: paper, proxy: proxy, dismissSheet: true)
+            jumpToQuestion(question, in: paper, dismissSheet: true)
         } label: {
             Text("\(question.number)")
                 .font(.system(size: 14, weight: .semibold))
@@ -803,7 +781,7 @@ struct ExamDetailView: View {
         expandedCategories = []
         currentQuestionID = nil
         showQuestionMap = false
-        pendingQuestionMapJump = nil
+        pendingQuestionMapRowID = nil
         examTimer.remaining = 0
         cancelScrollTasks()
         scrollState.scrolledRowID = nil
@@ -2135,15 +2113,30 @@ private final class ExamTimerReference {
     var remaining: Int = 0
 }
 
+/// 一次程序跳题请求：由父视图在解锁滚动后发出，内部 ScrollViewReader 在布局稳定窗口内重试。
+private struct ExamScrollJumpRequest: Equatable {
+    let id: UUID
+    let rowID: String
+    let token: UUID
+
+    init(rowID: String, token: UUID) {
+        self.id = UUID()
+        self.rowID = rowID
+        self.token = token
+    }
+}
+
 /// 真题滚动状态：由 ExamPaperScrollView 单独观察；父视图不订阅，滚动时不会带动整页重算。
 @MainActor
 private final class ExamScrollState: ObservableObject {
     @Published var scrolledRowID: String?
+    @Published var jumpRequest: ExamScrollJumpRequest?
     /// 程序跳转期间暂停按滚动位置回写题号，避免底部题目无法置顶时被上方行覆盖。
     var ignoreScrollTracking = false
     var scrollHoldToken = UUID()
     var scrollHoldTask: Task<Void, Never>?
     var scrollJumpTask: Task<Void, Never>?
+    var scrollRetryTask: Task<Void, Never>?
 }
 
 /// 把 ScrollView 与滚动位置状态隔离在子视图里：
@@ -2176,24 +2169,59 @@ private struct ExamPaperScrollView<Content: View>: View {
     }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                content
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    content
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, 16)
+                .padding(.bottom, 28)
             }
-            .scrollTargetLayout()
-            .padding(.horizontal, 16)
-            .padding(.bottom, 28)
-        }
-        .scrollPosition(id: $scrollState.scrolledRowID, anchor: .top)
-        .scrollDisabled(isScrollDisabled)
-        .onAppear {
-            if currentQuestionID == nil, let first = navigable.first {
-                currentQuestionID = first.id
+            .scrollPosition(id: $scrollState.scrolledRowID, anchor: .top)
+            .scrollDisabled(isScrollDisabled)
+            .onAppear {
+                if currentQuestionID == nil, let first = navigable.first {
+                    currentQuestionID = first.id
+                }
+            }
+            .onChange(of: scrollState.scrolledRowID) { _, rowID in
+                guard !scrollState.ignoreScrollTracking, let rowID else { return }
+                syncCurrentQuestion(forRowID: rowID)
+            }
+            .onChange(of: scrollState.jumpRequest) { _, request in
+                guard let request else { return }
+                performJump(request, proxy: proxy)
             }
         }
-        .onChange(of: scrollState.scrolledRowID) { _, rowID in
-            guard !scrollState.ignoreScrollTracking, let rowID else { return }
-            syncCurrentQuestion(forRowID: rowID)
+    }
+
+    /// 目标行可能刚因展开分类 / 增加 loadedRowLimit 插入，第一次 scrollTo 时 LazyVStack 还没实例化；
+    /// 在短窗口内重复定位并同步 `.scrollPosition(id:)` 绑定，同时覆盖弹层关闭后的惯性残余。
+    private func performJump(_ request: ExamScrollJumpRequest, proxy: ScrollViewProxy) {
+        let state = scrollState
+        state.scrollRetryTask?.cancel()
+        state.scrollRetryTask = Task { @MainActor in
+            let retryDelays: [UInt64] = [0, 60, 80, 110, 150, 200]
+            for delay in retryDelays {
+                if delay > 0 {
+                    do {
+                        try await Task.sleep(nanoseconds: delay * 1_000_000)
+                    } catch {
+                        return
+                    }
+                }
+                guard !Task.isCancelled, state.scrollHoldToken == request.token else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    if state.scrolledRowID != request.rowID {
+                        state.scrolledRowID = request.rowID
+                    }
+                    proxy.scrollTo(request.rowID, anchor: .top)
+                }
+                await Task.yield()
+            }
         }
     }
 

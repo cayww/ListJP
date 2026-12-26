@@ -490,6 +490,7 @@ struct ExamStudyView: View {
                 HStack(spacing: 6) {
                     Text("JLPT \(exam.tag ?? "")")
                     ExamAudioDownloadedBadge(examID: examID)
+                    ExamPausedSessionBadge(examID: examID)
                 }
                 .font(.system(size: 14))
                 .foregroundColor(.secondary)
@@ -527,6 +528,30 @@ struct ExamStudyView: View {
             WrongBookView(kind: .favorite)
         case .notes:
             NotesListView(scope: .exam)
+        }
+    }
+}
+
+// MARK: - 暂停考试状态徽标
+
+/// 只订阅考试会话集合的小徽标：有暂停中的考试时在试卷列表显示图标 + 文案。
+struct ExamPausedSessionBadge: View {
+    let examID: String
+    @ObservedObject private var sessionStore = ExamSessionStore.shared
+
+    @ViewBuilder
+    var body: some View {
+        if !examID.isEmpty, sessionStore.session(for: examID) != nil {
+            HStack(spacing: 3) {
+                Image(systemName: "pause.circle.fill")
+                Text("考试暂停")
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundColor(.brandAccent)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule(style: .continuous).fill(Color.brandAccent.opacity(0.12)))
+            .accessibilityLabel("考试暂停中")
         }
     }
 }

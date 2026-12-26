@@ -926,7 +926,7 @@ final class ExamProgressStore: ObservableObject {
 // MARK: - 考试暂停会话
 
 /// 考试模式暂停后的会话快照：仅用于恢复考试，不影响练习模式的作答记录。
-struct ExamSessionSnapshot: Codable, Equatable {
+struct ExamSessionSnapshot: Codable, Equatable, Sendable {
     var answers: [String: Int] = [:]
     var remainingSeconds: Int
     var currentQuestionID: String? = nil
@@ -988,6 +988,13 @@ final class ExamSessionStore: ObservableObject {
         if changed { sessions = newSessions }
         generation = UUID()
         if changed { persist() }
+    }
+
+    /// 应用 iCloud 合并结果：不推进 generation，避免远端更新其他试卷时打断当前正在进行的考试页面。
+    func applySynced(_ newSessions: [String: ExamSessionSnapshot]) {
+        guard sessions != newSessions else { return }
+        sessions = newSessions
+        persist()
     }
 
     func removeAll() {

@@ -43,4 +43,35 @@ final class SyncCoreTests: XCTestCase {
         // 旧实现即使只有本机设备目录也要走 3 轮 quiet-round（约 0.75s），这里守住单设备快速返回。
         XCTAssertLessThan(elapsed, 0.6, "单设备且无远端目录时不应等待多轮 quiet-round")
     }
+
+    func testExamSessionRecordRoundTripsThroughSyncMerge() throws {
+        let remoteID = UUID()
+        let snapshot = ExamSessionSnapshot(
+            answers: ["q1": 2],
+            remainingSeconds: 1500,
+            currentQuestionID: "q2",
+            scrollRowID: "q-q2",
+            expandedCategories: ["grammar", "reading"]
+        )
+        let revision = SyncRevision(counter: 5, deviceID: remoteID)
+        var map = SyncedMap<ExamSessionSnapshot>()
+        map.entries["exam-1"] = SyncedEntry(value: snapshot, revision: revision)
+        let record = SyncRecord(revision: revision, deviceName: "Remote", payload: map)
+        let data = try JSONEncoder().encode(record)
+        let decoded = try JSONDecoder().decode(SyncRecord<SyncedMap<ExamSessionSnapshot>>.self, from: data)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "SyncCoreTests-\(UUID().uuidString)"))
+        let clock = SyncRevisionClock(defaults: defaults, deviceID: UUID(), deviceName: "Local")
+
+        let result = try SyncMergeEngine.mergeCollection(
+            domain: .examSessions,
+            localItems: [:],
+            known: [:],
+            records: [decoded],
+            clock: clock
+        )
+
+        XCTAssertEqual(result.items["exam-1"], snapshot)
+        XCTAssertTrue(result.needsPublish)
+        XCTAssertEqual(result.payload.entries["exam-1"]?.value, Optional(snapshot))
+    }
 }

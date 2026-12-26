@@ -143,4 +143,20 @@ final class ExamSessionStoreTests: XCTestCase {
 
         XCTAssertEqual(try readDiskSessions()["exam-1"], value)
     }
+
+    @MainActor
+    func testApplySyncedSessionsPreservesGenerationAndPersists() throws {
+        let store = ExamSessionStore(fileURL: fileURL)
+        store.save(examID: "exam-1", snapshot: snapshot())
+        store.flushSynchronously()
+        let generation = store.generation
+
+        let replacement = ["exam-2": snapshot(answer: 2, remaining: 600)]
+        store.applySynced(replacement)
+
+        XCTAssertEqual(store.sessions, replacement)
+        XCTAssertEqual(store.generation, generation)
+        store.flushSynchronously()
+        XCTAssertEqual(try readDiskSessions(), replacement)
+    }
 }
