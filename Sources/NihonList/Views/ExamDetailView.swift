@@ -67,7 +67,7 @@ struct ExamDetailView: View {
             _examStarted = State(initialValue: true)
             _examTimeUp = State(initialValue: true)
             _examResult = State(initialValue: record)
-            _expandedCategories = State(initialValue: Set(ExamCategory.allCases))
+            _expandedCategories = State(initialValue: [])
             _loadedRowLimit = State(initialValue: 300)
         }
     }
@@ -787,7 +787,8 @@ struct ExamDetailView: View {
             store.addExamRecord(record)
         }
         reviewFilter = .all
-        expandedCategories = Set(ExamCategory.allCases)
+        expandedCategories = []
+        expandedAnalysisKeys = []
         loadedRowLimit = max(loadedRowLimit, 300)
         if wrongCount > 0 {
             store.toast = "已交卷，得分 \(correctCount)/\(totalCount)，答错 \(wrongCount) 题"
@@ -1664,46 +1665,31 @@ private struct ExamQuestionCard: View {
                 }
             }
             if showAnswers, showsAnalysis, !analysis.isEmpty {
-                if isExam, examFinished {
-                    // 评卷模式直接展开解析，方便逐题复盘。
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("解析")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.secondary)
+                // 练习与评卷模式答题后都先收起解析，点按再展开。
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            analysisExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("解析")
+                                .font(.system(size: 15, weight: .semibold))
+                            Image(systemName: analysisExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(.secondary)
+                    if analysisExpanded {
                         Text(analysis)
                             .font(.system(size: 15))
                             .lineSpacing(4)
                             .foregroundColor(.primary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.top, 4)
-                } else {
-                    // 练习模式答题后先收起解析，点按再展开。
-                    VStack(alignment: .leading, spacing: 8) {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                analysisExpanded.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("解析")
-                                    .font(.system(size: 15, weight: .semibold))
-                                Image(systemName: analysisExpanded ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 12, weight: .semibold))
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundColor(.secondary)
-                        if analysisExpanded {
-                            Text(analysis)
-                                .font(.system(size: 15))
-                                .lineSpacing(4)
-                                .foregroundColor(.primary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(.top, 4)
                 }
+                .padding(.top, 4)
             }
             if showAnswers {
                 aiSection

@@ -5,6 +5,7 @@ struct ExamRecordsView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var showClearConfirm = false
+    @State private var showHistory = false
 
     private var records: [ExamRecord] { store.examRecords() }
 
@@ -85,16 +86,6 @@ struct ExamRecordsView: View {
                         }
                     }
 
-                    Section("历史记录") {
-                        ForEach(records) { record in
-                            NavigationLink {
-                                ExamRecordDetailView(record: record)
-                            } label: {
-                                ExamRecordRow(record: record)
-                            }
-                        }
-                    }
-
                     Section {
                         Button("清空考试记录", role: .destructive) {
                             showClearConfirm = true
@@ -107,9 +98,22 @@ struct ExamRecordsView: View {
             .navigationTitle("考试记录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if !records.isEmpty {
+                        Button {
+                            showHistory = true
+                        } label: {
+                            Label("历史记录", systemImage: "clock.arrow.circlepath")
+                        }
+                        .accessibilityLabel("历史记录")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
+            }
+            .sheet(isPresented: $showHistory) {
+                ExamHistoryView()
             }
             .alert("清空考试记录", isPresented: $showClearConfirm) {
                 Button("清空", role: .destructive) {
@@ -163,6 +167,49 @@ struct ExamRecordsView: View {
                 .foregroundColor(.secondary)
         }
         .padding(.vertical, 4)
+    }
+}
+
+private struct ExamHistoryView: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    private var records: [ExamRecord] { store.examRecords() }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if records.isEmpty {
+                    ContentUnavailableView(
+                        "还没有历史记录",
+                        systemImage: "clock.arrow.circlepath",
+                        description: Text("完成一次考试并交卷后，记录会保存在这里。")
+                    )
+                } else {
+                    List {
+                        ForEach(records) { record in
+                            NavigationLink {
+                                ExamRecordDetailView(record: record)
+                            } label: {
+                                ExamRecordRow(record: record)
+                            }
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(AppBackground())
+            .navigationTitle("历史记录")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .presentationDragIndicator(.visible)
     }
 }
 
@@ -302,11 +349,15 @@ private struct ExamRecordDetailView: View {
     }
 
     private var dateText: String {
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .short
-        return f.string(from: record.finishedAt)
+        Self.dateFormatter.string(from: record.finishedAt)
     }
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyy年M月d日 HH:mm"
+        return f
+    }()
 
     private func statCell(title: String, value: String) -> some View {
         VStack(spacing: 4) {
