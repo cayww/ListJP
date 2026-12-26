@@ -203,7 +203,7 @@ struct DataSettingsView: View {
         } header: {
             Text("iCloud 同步")
         } footer: {
-            Text("多台设备（同账号或共享文件夹）都选择包含 Devices 的同一层父目录；不要选 Devices 本身，也不要各选自己的同名副本。")
+            Text("首次使用先在「文件」App 的 iCloud Drive 新建一个文件夹并选择它；其他设备（同账号或共享文件夹）都选择包含 Devices 的同一层父目录，不要选 Devices 本身或各自账号里的同名副本。")
         }
     }
 
