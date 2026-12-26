@@ -727,24 +727,22 @@ func examAttributedText(_ raw: String, singleLine: Bool = false) -> AttributedSt
 
 // MARK: - 答题记录（仅保存在本机）
 
-/// 每套试卷的作答记录：`examId → questionId → 选项下标`，写入 Application Support/NihonList/exam-answers.json。
+/// 每套试卷的作答记录：`examId → questionId → 选项下标`，保存在 SQLite 的 `exam_answers` 表。
 @MainActor
 final class ExamProgressStore: ObservableObject {
     static let shared = ExamProgressStore()
 
     @Published private(set) var answers: [String: [String: Int]] = [:]
-    private let fileURL: URL
+    private let database: SQLiteDatabase
 
     private init() {
         let fm = FileManager.default
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
         let dir = support.appendingPathComponent("NihonList", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        fileURL = dir.appendingPathComponent("exam-answers.json")
-        if let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode([String: [String: Int]].self, from: data) {
-            answers = decoded
-        }
+        let database = SQLiteDatabase(url: dir.appendingPathComponent("state.sqlite"))
+        self.database = database
+        answers = database.loadExamAnswers()
     }
 
     func answer(examID: String, questionID: String) -> Int? {
@@ -779,9 +777,7 @@ final class ExamProgressStore: ObservableObject {
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(answers) {
-            try? data.write(to: fileURL, options: .atomic)
-        }
+        _ = database.saveExamAnswers(answers)
     }
 }
 

@@ -5,8 +5,8 @@ import os
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 private let sqliteLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "NihonList", category: "SQLite")
 
-/// 基于 SQLite 的持久化层：保存学习数据（settings / 单词状态 / 计划 / 打卡 / 语法状态等）
-/// 与 AI 释义缓存。每个表的主键用业务 ID，所有写入在同一事务内完成；
+/// 基于 SQLite 的持久化层：保存学习数据（settings / 单词状态 / 计划 / 打卡 / 语法状态 /
+/// 考试记录 / 学习时长 / 测试统计 / 练习作答等）与 AI 释义缓存。每个表的主键用业务 ID，所有写入在同一事务内完成；
 /// 各方法通过内部串行队列串行化，可从任意线程调用。
 /// 所有访问都在内部串行队列上执行，可安全跨线程传递引用。
 final class SQLiteDatabase: @unchecked Sendable {
@@ -21,6 +21,7 @@ final class SQLiteDatabase: @unchecked Sendable {
         }
         exec("PRAGMA journal_mode=WAL;")
         exec("PRAGMA synchronous=NORMAL;")
+        exec("PRAGMA busy_timeout=5000;")
         createSchema()
     }
 
@@ -91,6 +92,26 @@ final class SQLiteDatabase: @unchecked Sendable {
             sentence TEXT PRIMARY KEY,
             json TEXT NOT NULL,
             updated_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS exam_records (
+            id TEXT PRIMARY KEY,
+            json TEXT NOT NULL,
+            finished_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS study_sessions (
+            id TEXT PRIMARY KEY,
+            json TEXT NOT NULL,
+            started_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS quiz_buckets (
+            bucket_key TEXT PRIMARY KEY,
+            json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS exam_answers (
+            exam_id TEXT NOT NULL,
+            question_id TEXT NOT NULL,
+            option_index INTEGER NOT NULL,
+            PRIMARY KEY (exam_id, question_id)
         );
         """
         exec(sql)
@@ -227,6 +248,43 @@ final class SQLiteDatabase: @unchecked Sendable {
                 }
                 sqlite3_finalize(stmt)
                 if !map.isEmpty { state.sentenceAnalyses = map }
+            }
+
+            // 考试记录（含评卷用逐题作答快照）。
+            if let stmt = prepare("SELECT json FROM exam_records ORDER BY finished_at DESC") {
+                var records: [ExamRecord] = []
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    if let record = decodeJSON(ExamRecord.self, from: columnText(stmt, 0)) {
+                        records.append(record)
+                    }
+                }
+                sqlite3_finalize(stmt)
+                if !records.isEmpty { state.examRecords = records }
+            }
+
+            // 学习会话时长记录。
+            if let stmt = prepare("SELECT json FROM study_sessions ORDER BY started_at ASC") {
+                var sessions: [StudySession] = []
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    if let session = decodeJSON(StudySession.self, from: columnText(stmt, 0)) {
+                        sessions.append(session)
+                    }
+                }
+                sqlite3_finalize(stmt)
+                if !sessions.isEmpty { state.studySessions = sessions }
+            }
+
+            // 测试强弱项累计。
+            if let stmt = prepare("SELECT bucket_key, json FROM quiz_buckets") {
+                var buckets: [String: QuizBucket] = [:]
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    if let key = columnText(stmt, 0),
+                       let bucket = decodeJSON(QuizBucket.self, from: columnText(stmt, 1)) {
+                        buckets[key] = bucket
+                    }
+                }
+                sqlite3_finalize(stmt)
+                if !buckets.isEmpty { state.quizBuckets = buckets }
             }
 
             return state
@@ -389,6 +447,98 @@ final class SQLiteDatabase: @unchecked Sendable {
                     bindDate(stmt, 3, record.updatedAt)
                     try step(stmt)
                 }
+            }
+        }
+
+        try execChecked("DELETE FROM exam_records;")
+        if let records = state.examRecords {
+            try run("INSERT OR REPLACE INTO exam_records (id, json, finished_at) VALUES (?, ?, ?)") { stmt in
+                for record in records {
+                    sqlite3_reset(stmt)
+                    sqlite3_clear_bindings(stmt)
+                    bindText(stmt, 1, record.id)
+                    bindText(stmt, 2, try encodeJSONStrict(record))
+                    bindDate(stmt, 3, record.finishedAt)
+                    try step(stmt)
+                }
+            }
+        }
+
+        try execChecked("DELETE FROM study_sessions;")
+        if let sessions = state.studySessions {
+            try run("INSERT OR REPLACE INTO study_sessions (id, json, started_at) VALUES (?, ?, ?)") { stmt in
+                for session in sessions {
+                    sqlite3_reset(stmt)
+                    sqlite3_clear_bindings(stmt)
+                    bindText(stmt, 1, session.id)
+                    bindText(stmt, 2, try encodeJSONStrict(session))
+                    bindDate(stmt, 3, session.startedAt)
+                    try step(stmt)
+                }
+            }
+        }
+
+        try execChecked("DELETE FROM quiz_buckets;")
+        if let buckets = state.quizBuckets {
+            try run("INSERT OR REPLACE INTO quiz_buckets (bucket_key, json) VALUES (?, ?)") { stmt in
+                for (key, bucket) in buckets {
+                    sqlite3_reset(stmt)
+                    sqlite3_clear_bindings(stmt)
+                    bindText(stmt, 1, key)
+                    bindText(stmt, 2, try encodeJSONStrict(bucket))
+                    try step(stmt)
+                }
+            }
+        }
+    }
+
+    // MARK: - 真题练习作答（独立于 PersistedState）
+
+    /// 读取练习 / 模考作答：`examID → questionID → 选项下标`。
+    func loadExamAnswers() -> [String: [String: Int]] {
+        queue.sync {
+            guard db != nil else { return [:] }
+            var answers: [String: [String: Int]] = [:]
+            if let stmt = prepare("SELECT exam_id, question_id, option_index FROM exam_answers") {
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    guard let examID = columnText(stmt, 0),
+                          let questionID = columnText(stmt, 1) else { continue }
+                    answers[examID, default: [:]][questionID] = Int(sqlite3_column_int64(stmt, 2))
+                }
+                sqlite3_finalize(stmt)
+            }
+            return answers
+        }
+    }
+
+    /// 全量替换练习 / 模考作答（单事务）。
+    @discardableResult
+    func saveExamAnswers(_ answers: [String: [String: Int]]) -> Bool {
+        queue.sync {
+            guard db != nil else { return false }
+            guard exec("BEGIN IMMEDIATE TRANSACTION;") else { return false }
+            do {
+                try execChecked("DELETE FROM exam_answers;")
+                try run("INSERT OR REPLACE INTO exam_answers (exam_id, question_id, option_index) VALUES (?, ?, ?)") { stmt in
+                    for (examID, map) in answers {
+                        for (questionID, option) in map {
+                            sqlite3_reset(stmt)
+                            sqlite3_clear_bindings(stmt)
+                            bindText(stmt, 1, examID)
+                            bindText(stmt, 2, questionID)
+                            bindInt(stmt, 3, option)
+                            try step(stmt)
+                        }
+                    }
+                }
+                guard exec("COMMIT;") else {
+                    throw SQLiteError.statementFailed("COMMIT 失败：\(lastErrorMessage())")
+                }
+                return true
+            } catch {
+                sqliteLogger.error("saveExamAnswers 失败，已回滚：\(error.localizedDescription, privacy: .public)")
+                exec("ROLLBACK;")
+                return false
             }
         }
     }

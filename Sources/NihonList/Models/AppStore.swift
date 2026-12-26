@@ -1114,6 +1114,7 @@ final class AppStore: ObservableObject {
         selectedTaskID = nil
         grammarViewDay = 1
         grammarSelectedTaskID = nil
+        ExamProgressStore.shared.resetAll()
         UserDefaults.standard.removeObject(forKey: Self.setupSkippedKey)
         saveNow()
     }
