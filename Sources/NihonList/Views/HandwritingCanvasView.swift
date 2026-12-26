@@ -44,6 +44,52 @@ final class NoteInkStore: ObservableObject {
     }
 }
 
+/// 只读手写预览：把手写墨迹渲染成图片，避免在预览模式下挂载可交互画布和工具面板。
+struct HandwritingPreviewView: View {
+    let data: Data
+    @Environment(\.displayScale) private var displayScale
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("手写笔记")
+        .onAppear { render() }
+        .onChange(of: data) { _, _ in render() }
+        .onChange(of: displayScale) { _, _ in render() }
+    }
+
+    private func render() {
+        guard let drawing = try? PKDrawing(data: data), !drawing.strokes.isEmpty else {
+            image = nil
+            return
+        }
+        let bounds = drawing.bounds
+        guard bounds.width > 0, bounds.height > 0 else {
+            image = nil
+            return
+        }
+        image = drawing.image(from: bounds, scale: displayScale)
+    }
+}
+
 /// PencilKit 手写画布：系统工具面板选择笔、橡皮与颜色，墨迹编码为 `PKDrawing.dataRepresentation()`。
 struct HandwritingCanvasView: UIViewRepresentable {
     let ink: NoteInkStore

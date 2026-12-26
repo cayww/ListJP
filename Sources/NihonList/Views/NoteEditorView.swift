@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// 个人笔记编辑器：支持 Markdown 文字与 Apple Pencil 手写两种模式，离开页面或点「返回」自动保存；
-/// 文字与手写都为空时删除笔记。
+/// 个人笔记编辑器：新增笔记默认进入编辑，已有笔记默认进入预览；编辑状态统一管理 Markdown 文字与
+/// Apple Pencil 手写两种输入，离开页面或点「完成」自动保存；文字与手写都为空时删除笔记。
 struct NoteEditorView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -16,8 +16,9 @@ struct NoteEditorView: View {
 
     @State private var text: String
     @StateObject private var ink: NoteInkStore
-    @State private var mode: NoteEditMode
-    @State private var showPreview = false
+    /// 顶层只有预览 / 编辑两种状态；编辑时再选择文字或手写输入。
+    @State private var isEditing: Bool
+    @State private var editMode: NoteEditMode
     @State private var showDeleteConfirm = false
     @State private var showClearInkConfirm = false
     @State private var isDeleted = false
@@ -47,9 +48,11 @@ struct NoteEditorView: View {
         self.embeddedInNavigation = embeddedInNavigation
         _text = State(initialValue: initialText)
         _ink = StateObject(wrappedValue: NoteInkStore(data: initialInkData))
-        // 只有手写的笔记直接进入手写模式，方便继续写。
         let hasText = !initialText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        _mode = State(initialValue: hasText || initialInkData.isEmpty ? .text : .ink)
+        let hasInk = !initialInkData.isEmpty
+        // 新增笔记默认直接编辑；已有笔记默认预览，点「编辑」后再修改。
+        _isEditing = State(initialValue: !hasText && !hasInk)
+        _editMode = State(initialValue: hasInk && !hasText ? .ink : .text)
     }
 
     private var hasAnyContent: Bool {
@@ -112,10 +115,12 @@ struct NoteEditorView: View {
         .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if mode == .text {
-                    Button(showPreview ? "编辑" : "预览") {
-                        showPreview.toggle()
+                Button(isEditing ? "预览" : "编辑") {
+                    if isEditing {
+                        // 切到预览前同步最新墨迹，避免刚写的最后一笔还没被防抖任务落盘。
+                        ink.syncFromCanvas()
                     }
+                    isEditing.toggle()
                 }
                 if hasAnyContent || store.hasNote(for: noteKey) {
                     Menu {
@@ -145,9 +150,6 @@ struct NoteEditorView: View {
         .safeAreaInset(edge: .top) {
             editorHeader
         }
-        .onChange(of: mode) { _, newMode in
-            if newMode == .ink { showPreview = false }
-        }
         .alert("清空手写", isPresented: $showClearInkConfirm) {
             Button("清空", role: .destructive) {
                 ink.clear()
@@ -173,29 +175,44 @@ struct NoteEditorView: View {
 
     @ViewBuilder
     private var editorArea: some View {
-        if mode == .ink {
+        if !isEditing {
+            notePreview
+        } else if editMode == .ink {
             inkCanvas
-        } else if !showPreview {
+        } else {
             TextEditor(text: $text)
                 .font(.system(size: 16))
                 .padding(.horizontal, 12)
                 .scrollContentBackground(.hidden)
                 .scrollDismissesKeyboard(.interactively)
-        } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text("（暂无笔记）")
-                            .font(.system(size: 15))
-                            .foregroundColor(.secondary)
-                    } else {
-                        MarkdownContentView(source: text)
-                    }
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
         }
+    }
+
+    /// 预览模式：文字渲染 Markdown，手写渲染为只读图片，两者可同时出现。
+    private var notePreview: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    MarkdownContentView(source: text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !ink.isEmpty {
+                    HandwritingPreviewView(data: ink.data)
+                }
+                if !hasAnyContent {
+                    Text("（暂无笔记）")
+                        .font(.system(size: 15))
+                        .foregroundColor(.secondary)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var editorHint: String {
+        guard isEditing else { return "预览 · 点「编辑」继续修改" }
+        return editMode == .text ? "支持 Markdown · 离开时自动保存" : "手写 · 离开时自动保存"
     }
 
     private var editorHeader: some View {
@@ -214,15 +231,17 @@ struct NoteEditorView: View {
                     }
                 }
                 Spacer(minLength: 8)
-                Picker("编辑方式", selection: $mode) {
-                    ForEach(NoteEditMode.allCases) { item in
-                        Text(item.title).tag(item)
+                if isEditing {
+                    Picker("编辑方式", selection: $editMode) {
+                        ForEach(NoteEditMode.allCases) { item in
+                            Text(item.title).tag(item)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .frame(width: 124)
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 124)
             }
-            Text(mode == .text ? "支持 Markdown · 离开时自动保存" : "手写 · 离开时自动保存")
+            Text(editorHint)
                 .font(.system(size: 11))
                 .foregroundColor(.secondary)
         }
