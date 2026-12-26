@@ -163,9 +163,6 @@ struct GrammarBookView: View {
                 .foregroundColor(.secondary)
             Text("语法本为空")
                 .font(.system(size: 17, weight: .medium))
-            Text("在语法详情或记语法左滑可加入语法本")
-                .font(.system(size: 15))
-                .foregroundColor(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -178,10 +175,6 @@ struct GrammarBookView: View {
             Text("没有匹配的语法")
                 .font(.system(size: 15))
                 .foregroundColor(.secondary)
-            Text("可以换中文或日文关键词再试；多个关键词用空格分隔。")
-                .font(.system(size: 13))
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

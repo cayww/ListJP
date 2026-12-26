@@ -172,10 +172,6 @@ struct WordbookView: View {
             Text("没有匹配的生词")
                 .font(.system(size: 15))
                 .foregroundColor(.secondary)
-            Text("可以换中文或日文关键词再试；多个关键词用空格分隔。")
-                .font(.system(size: 13))
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

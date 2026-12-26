@@ -239,9 +239,8 @@ struct SentenceHistoryView: View {
     private var content: some View {
         if records.isEmpty {
             ContentUnavailableView(
-                "还没有历史记录",
-                systemImage: "clock.arrow.circlepath",
-                description: Text("完成一次句法解析后，记录会保存在这里。")
+                "历史记录为空",
+                systemImage: "clock.arrow.circlepath"
             )
         } else if filtered.isEmpty {
             ContentUnavailableView.search(text: settledQuery)

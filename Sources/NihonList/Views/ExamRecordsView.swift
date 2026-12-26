@@ -43,14 +43,9 @@ struct ExamRecordsView: View {
                         Image(systemName: "chart.bar.doc.horizontal")
                             .font(.system(size: 28))
                             .foregroundColor(.secondary)
-                        Text("还没有考试记录")
+                        Text("考试记录为空")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundColor(.primary)
-                        Text("完成一次「考试」模式并交卷后，这里会记录得分、用时和各板块正确率。")
-                            .font(.system(size: 14))
-                            .foregroundColor(.secondary)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 32)
@@ -181,9 +176,8 @@ private struct ExamHistoryView: View {
             Group {
                 if records.isEmpty {
                     ContentUnavailableView(
-                        "还没有历史记录",
-                        systemImage: "clock.arrow.circlepath",
-                        description: Text("完成一次考试并交卷后，记录会保存在这里。")
+                        "历史记录为空",
+                        systemImage: "clock.arrow.circlepath"
                     )
                 } else {
                     List {

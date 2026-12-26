@@ -263,10 +263,6 @@ struct StudySearchView: View {
                 Text("没有找到匹配的内容")
                     .font(.system(size: 15))
                     .foregroundColor(.secondary)
-                Text("可以换中文或日文关键词再试；多个关键词用空格分隔，会同时匹配。")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 28)

@@ -95,7 +95,7 @@ struct PlanCenterView: View {
                     pendingAction = .clear
                 }
             } else {
-                Text("还没有进行中的\(subject.title)计划，可在下方新建计划。")
+                Text("暂无进行中的\(subject.title)计划")
                     .font(.system(size: 15))
                     .foregroundColor(.secondary)
             }

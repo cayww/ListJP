@@ -368,7 +368,7 @@ struct StatsView: View {
                     .foregroundColor(today.isEmpty ? .secondary : .doneGreen)
             }
             if today.isEmpty {
-                Text("今天还没有做真题，交卷后会显示在这里。")
+                Text("今天还没有做真题")
                     .font(.system(size: 13))
                     .foregroundColor(.secondary)
             } else {
@@ -427,7 +427,7 @@ struct StatsView: View {
                     .foregroundColor(.secondary)
             }
             if rows.isEmpty {
-                Text("完成真题后，这里会按板块统计正确率。")
+                Text("暂无板块统计")
                     .font(.system(size: 13))
                     .foregroundColor(.secondary)
             } else {
@@ -479,7 +479,7 @@ struct StatsView: View {
                     .foregroundColor(.secondary)
             }
             if recent.isEmpty {
-                Text("完成一次「考试」并交卷后，这里会记录成绩。")
+                Text("暂无考试记录")
                     .font(.system(size: 13))
                     .foregroundColor(.secondary)
             } else {
@@ -857,7 +857,7 @@ struct StatsView: View {
                     .foregroundColor(.secondary)
             }
             if rows.isEmpty {
-                Text("完成强化测试后，这里会按级别统计正确率。")
+                Text("暂无测试统计")
                     .font(.system(size: 13))
                     .foregroundColor(.secondary)
             } else {

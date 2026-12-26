@@ -501,19 +501,10 @@ enum NotesScope {
 
     var emptyTitle: String {
         switch self {
-        case .all: return "还没有笔记"
-        case .word: return "还没有单词笔记"
-        case .grammar: return "还没有语法笔记"
-        case .exam: return "还没有真题笔记"
-        }
-    }
-
-    var emptyHint: String {
-        switch self {
-        case .all: return "在单词、语法或题目上点「笔记」即可记录，支持文字与手写。"
-        case .word: return "在单词详情里点「笔记」即可记录，支持文字与手写。"
-        case .grammar: return "在语法详情里点「笔记」即可记录，支持文字与手写。"
-        case .exam: return "在真题题目上点「笔记」即可记录，支持文字与手写。"
+        case .all: return "笔记本为空"
+        case .word: return "单词笔记本为空"
+        case .grammar: return "语法笔记本为空"
+        case .exam: return "真题笔记本为空"
         }
     }
 }
@@ -644,13 +635,9 @@ struct NotesListView: View {
             Image(systemName: "note.text")
                 .font(.system(size: 30))
                 .foregroundColor(.secondary)
-            Text(filteredSourceEmpty ? "还没有\(sourceFilter.title)笔记" : scope.emptyTitle)
+            Text(filteredSourceEmpty ? "\(sourceFilter.title)笔记为空" : scope.emptyTitle)
                 .font(.system(size: 15))
                 .foregroundColor(.secondary)
-            Text(filteredSourceEmpty ? "切换到其他来源，或去对应内容里点「笔记」记录。" : scope.emptyHint)
-                .font(.system(size: 13))
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)
@@ -665,10 +652,6 @@ struct NotesListView: View {
             Text("没有匹配的笔记")
                 .font(.system(size: 15))
                 .foregroundColor(.secondary)
-            Text("可以换关键词，或切换笔记来源再试。")
-                .font(.system(size: 13))
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)

@@ -119,10 +119,6 @@ struct WrongBookView: View {
                 Text(kind == .favorite ? "没有匹配的收藏" : "没有匹配的错题")
                     .font(.system(size: 15))
                     .foregroundColor(.secondary)
-                Text("题干、材料、选项、答案与解析都会参与匹配。")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 32)
@@ -137,16 +133,9 @@ struct WrongBookView: View {
                 Image(systemName: kind == .favorite ? "star" : "bookmark")
                     .font(.system(size: 28))
                     .foregroundColor(.secondary)
-                Text(kind == .favorite ? "还没有收藏的题目" : "还没有错题")
+                Text(kind == .favorite ? "收藏本为空" : "错题本为空")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(.primary)
-                Text(kind == .favorite
-                     ? "在真题练习或考试里点「收藏题目」，做对但想回看的题也会单独保存。"
-                     : "在真题练习或考试里点题目上的「加入错题本」即可收录，题干、选项与所属材料一并保存。")
-                    .font(.system(size: 14))
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 32)
