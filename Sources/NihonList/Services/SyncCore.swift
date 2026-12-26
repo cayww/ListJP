@@ -300,18 +300,64 @@ enum SyncFileStore {
         }
     }
 
-    static func ensureDownloaded(_ url: URL) {
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+    private static func placeholderURL(for url: URL) -> URL {
+        url.deletingLastPathComponent()
+            .appendingPathComponent(".\(url.lastPathComponent).icloud")
+    }
+
+    /// iCloud 把未下载的目录/文件表示为隐藏的 `.<name>.icloud` 占位；反推对应的逻辑路径。
+    private static func logicalURL(forICloudPlaceholder entry: URL) -> URL? {
+        let name = entry.lastPathComponent
+        let suffix = ".icloud"
+        guard name.hasPrefix("."), name.hasSuffix(suffix) else { return nil }
+        let base = String(name.dropFirst().dropLast(suffix.count))
+        guard !base.isEmpty else { return nil }
+        return entry.deletingLastPathComponent().appendingPathComponent(base)
+    }
+
+    private static func isItemReady(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return false }
         guard let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
-              values.isUbiquitousItem == true else { return }
-        if values.ubiquitousItemDownloadingStatus == .current { return }
-        try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+              values.isUbiquitousItem == true else { return true }
+        return values.ubiquitousItemDownloadingStatus == .current
+    }
+
+    private static func isItemPending(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: placeholderURL(for: url).path) { return true }
+        guard fm.fileExists(atPath: url.path) else { return false }
+        guard let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+              values.isUbiquitousItem == true else { return false }
+        return values.ubiquitousItemDownloadingStatus != .current
+    }
+
+    @discardableResult
+    private static func startDownloadIfNeeded(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        let placeholder = placeholderURL(for: url)
+        let hasPlaceholder = fm.fileExists(atPath: placeholder.path)
+        var needsDownload = hasPlaceholder
+        if !needsDownload, fm.fileExists(atPath: url.path),
+           let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+           values.isUbiquitousItem == true,
+           values.ubiquitousItemDownloadingStatus != .current {
+            needsDownload = true
+        }
+        guard needsDownload else { return false }
+        try? fm.startDownloadingUbiquitousItem(at: url)
+        if hasPlaceholder {
+            try? fm.startDownloadingUbiquitousItem(at: placeholder)
+        }
+        return true
+    }
+
+    static func ensureDownloaded(_ url: URL) {
+        startDownloadIfNeeded(url)
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
-            if let v = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
-               v.ubiquitousItemDownloadingStatus == .current {
-                break
-            }
+            if isItemReady(url) { return }
+            guard isItemPending(url) else { return }
             Thread.sleep(forTimeInterval: 0.25)
         }
     }
@@ -324,8 +370,11 @@ enum SyncFileStore {
     }
 
     static func readCoordinatedData(at url: URL) throws -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) || fm.fileExists(atPath: placeholderURL(for: url).path) else { return nil }
         ensureDownloaded(url)
+        // 仍在从 iCloud 下载的文件留给下一轮同步，不阻塞其他领域合并。
+        guard isItemReady(url) else { return nil }
         var coordError: NSError?
         var readError: Error?
         var data: Data?
@@ -342,19 +391,75 @@ enum SyncFileStore {
 
     static func readAllDomainFiles(in folder: URL) throws -> [SyncDomain: [Data]] {
         try ensureFolder(folder)
+        let fm = FileManager.default
         let devices = devicesDirectory(in: folder)
+
+        // 共享文件夹里其他设备的目录可能仍只是 iCloud 占位（隐藏 `.UUID.icloud`），
+        // 必须由 App 主动触发下载，不能依赖用户先到「文件」App 手动下载整个目录。
+        if !fm.fileExists(atPath: devices.path) {
+            guard fm.fileExists(atPath: placeholderURL(for: devices).path) else { return [:] }
+            startDownloadIfNeeded(devices)
+            let deadline = Date().addingTimeInterval(15)
+            while !fm.fileExists(atPath: devices.path), Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+        }
         var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: devices.path, isDirectory: &isDir), isDir.boolValue else {
+        guard fm.fileExists(atPath: devices.path, isDirectory: &isDir), isDir.boolValue else {
             return [:]
         }
-        let dirs = (try FileManager.default.contentsOfDirectory(at: devices, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])).filter {
-            (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+
+        startDownloadIfNeeded(devices)
+        var requestedDownloads = Set<String>()
+        func requestDownload(_ url: URL) {
+            let key = url.standardizedFileURL.path
+            guard !requestedDownloads.contains(key) else { return }
+            if Self.startDownloadIfNeeded(url) {
+                requestedDownloads.insert(key)
+            }
         }
+        let deadline = Date().addingTimeInterval(20)
+        while true {
+            let entries = (try? fm.contentsOfDirectory(
+                at: devices,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: []
+            )) ?? []
+            var pending = false
+            for entry in entries {
+                if entry.lastPathComponent == ".DS_Store" { continue }
+                if let logical = logicalURL(forICloudPlaceholder: entry) {
+                    requestDownload(logical)
+                    pending = true
+                    continue
+                }
+                guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
+                requestDownload(entry)
+                if isItemPending(entry) { pending = true }
+                for domain in SyncDomain.allCases {
+                    let file = entry.appendingPathComponent(domain.fileName)
+                    requestDownload(file)
+                    if isItemPending(file) { pending = true }
+                }
+            }
+            if !pending || Date() >= deadline { break }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+
+        let dirs = (try? fm.contentsOfDirectory(
+            at: devices,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ))?.filter {
+            (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        } ?? []
         var result: [SyncDomain: [Data]] = [:]
         for domain in SyncDomain.allCases {
             var dataList: [Data] = []
             for dir in dirs {
                 let file = dir.appendingPathComponent(domain.fileName)
+                // 已经等待过一轮下载；仍未就绪的文件直接跳过，避免每个文件再各等 15 秒。
+                guard isItemReady(file) else { continue }
                 if let data = try readCoordinatedData(at: file) {
                     dataList.append(data)
                 }
