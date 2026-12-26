@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 设置首页：只保留设置项，按「学习 / 提醒 / 词典与 AI / 发音 / 数据 / 关于」分组。
+/// 设置首页：只保留设置项，按「学习 / 每日计划提醒 / 词典与 AI / 发音 / 数据 / 关于」分组。
 /// 生词本、语法本、错题本、收藏本、笔记本与学习工具入口在「学习工具」页；今日学习计划在主界面顶栏。
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
@@ -41,19 +41,6 @@ struct SettingsView: View {
                 }
 
                 ReminderSettingsSection()
-
-                Section("桌面") {
-                    NavigationLink {
-                        AppBadgeSettingsView()
-                    } label: {
-                        IconRow(
-                            icon: "app.badge.fill",
-                            color: .brandAccent,
-                            title: "桌面角标",
-                            detail: store.settings.appBadgeEnabledValue ? "显示剩余任务数" : "已关闭"
-                        )
-                    }
-                }
 
                 Section("词典与 AI") {
                     NavigationLink {

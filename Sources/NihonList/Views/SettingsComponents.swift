@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 图标列表行：设置页与学习工具页共用（彩色图标 + 标题 + 右侧摘要）。
 struct IconRow: View {
@@ -113,9 +114,10 @@ extension View {
     }
 }
 
-/// 全局每日提醒区块（总设置中的唯一入口，单词与语法共用）。
+/// 每日计划提醒区块：每日定时提醒与桌面剩余任务数角标统一配置。
 struct ReminderSettingsSection: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.openURL) private var openURL
     @State private var showDenied = false
 
     var body: some View {
@@ -140,13 +142,35 @@ struct ReminderSettingsSection: View {
                     }
                 ), displayedComponents: .hourAndMinute)
             }
+            Toggle("桌面角标", isOn: Binding(
+                get: { store.settings.appBadgeEnabledValue },
+                set: { newValue in
+                    if newValue {
+                        store.setAppBadgeEnabled(true) { granted in
+                            if !granted {
+                                store.setAppBadgeEnabled(false)
+                                showDenied = true
+                            }
+                        }
+                    } else {
+                        store.setAppBadgeEnabled(false)
+                    }
+                }
+            ))
         } header: {
-            Text("提醒")
+            Text("每日计划提醒")
+        } footer: {
+            Text("角标显示今日剩余学习任务组数，完成后自动清零。")
         }
         .alert("无法开启提醒", isPresented: $showDenied) {
-            Button("好", role: .cancel) {}
+            Button("取消", role: .cancel) {}
+            Button("前往设置") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(url)
+                }
+            }
         } message: {
-            Text("请在系统设置中允许 NihonList 发送通知。")
+            Text("请在系统设置中允许 NihonList 发送通知，再开启每日提醒或桌面角标。")
         }
     }
 
