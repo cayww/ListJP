@@ -28,6 +28,10 @@ struct ExamDetailView: View {
     @State private var examPaused = false
     @State private var examTimeUp = false
     @State private var examWasPlaying = false
+    /// 交卷后的成绩与评卷筛选；非 nil 时页面进入评卷模式。
+    @State private var examResult: ExamRecord?
+    @State private var reviewFilter: ExamReviewFilter = .all
+    @State private var showRestartConfirm = false
     @State private var loadedRowLimit = 60
     private var audioCache: ExamAudioCache { ExamAudioCache.shared }
     // 片段缓存只在叶子视图（ExamClipPlayerView）里观察，父视图只传引用，
@@ -63,7 +67,7 @@ struct ExamDetailView: View {
             if isActive { examRunning = isExamRunning }
         }
         .onDisappear {
-            resetExamState()
+            // 仅停止音频；作答与评卷状态由 isActive 变为 false 时重置，避免进入 AI 设置等子页面回来丢失。
             if isActive { examRunning = false }
             practicePlayer.stop()
             examPlayer.stop()
@@ -88,6 +92,12 @@ struct ExamDetailView: View {
         .onChange(of: isExamRunning) { _, running in
             if isActive { examRunning = running }
         }
+        .alert("重新考试", isPresented: $showRestartConfirm) {
+            Button("重新开始", role: .destructive) { restartExam() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清空本次评卷与作答并重新开始计时。")
+        }
     }
 
     // MARK: - 页面
@@ -99,7 +109,11 @@ struct ExamDetailView: View {
         let visibleRows = Array(allRows.prefix(loadedRowLimit))
         return VStack(spacing: 0) {
             if isExam {
-                if examStarted {
+                if examTimeUp, let result = examResult {
+                    examReviewHeader(result)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                } else if examStarted {
                     ExamCountdownView(
                         initialRemaining: Int(examDurationSeconds),
                         unanswered: max(0, (loader.paper?.totalQuestions ?? 0) - examAnswers.count),
@@ -119,6 +133,13 @@ struct ExamDetailView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     examHeader(total: total, answered: answered)
+                    if visibleRows.isEmpty, isExam, examTimeUp {
+                        Text("没有符合条件的题目")
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 36)
+                    }
                     ForEach(visibleRows) { row in
                         rowView(row, paper: paper)
                     }
@@ -175,6 +196,9 @@ struct ExamDetailView: View {
         examTimeUp = false
         examPaused = false
         examWasPlaying = false
+        examResult = nil
+        reviewFilter = .all
+        expandedTextKeys = []
         examStarted = true
         examPlayer.stop()
         loadedRowLimit = max(loadedRowLimit, 120)
@@ -191,9 +215,13 @@ struct ExamDetailView: View {
         examPaused = false
         examTimeUp = false
         examWasPlaying = false
+        examResult = nil
+        reviewFilter = .all
+        expandedTextKeys = []
+        expandedCategories = []
     }
 
-    /// 交卷或时间到：锁定答案并记录成绩；错题不自动收录，可在题目上手动加入错题本。
+    /// 交卷或时间到：锁定答案、记录成绩并立即进入评卷模式。
     private func finishExam(remaining: Int) {
         guard !examTimeUp else { return }
         examTimeUp = true
@@ -231,7 +259,7 @@ struct ExamDetailView: View {
             }
             // 用倒计时子视图交回的剩余时间反推实际用时：暂停期间不倒计时，也不计入用时
             let elapsed = Int(examDurationSeconds) - remaining
-            store.addExamRecord(ExamRecord(
+            let record = ExamRecord(
                 id: UUID().uuidString,
                 examID: examID,
                 examKey: exam.key,
@@ -243,8 +271,13 @@ struct ExamDetailView: View {
                 answered: answeredCount,
                 total: totalCount,
                 categoryStats: catStats
-            ))
+            )
+            examResult = record
+            store.addExamRecord(record)
         }
+        reviewFilter = .all
+        expandedCategories = Set(ExamCategory.allCases)
+        loadedRowLimit = max(loadedRowLimit, 300)
         if wrongCount > 0 {
             store.toast = "已交卷，得分 \(correctCount)/\(totalCount)，答错 \(wrongCount) 题"
         } else {
@@ -279,57 +312,110 @@ struct ExamDetailView: View {
         )
     }
 
+    /// 当前是否处于交卷后的评卷模式。
+    private var activeReviewFilter: ExamReviewFilter? {
+        guard isExam, examTimeUp else { return nil }
+        return reviewFilter
+    }
+
+    private func matchesReviewFilter(_ question: ExamQuestion, filter: ExamReviewFilter?) -> Bool {
+        guard let filter, filter != .all else { return true }
+        let selected = examAnswers[question.id]
+        let correct = Int(question.block.rightAnswer ?? "") ?? -1
+        switch filter {
+        case .all:
+            return true
+        case .correct:
+            return selected == correct
+        case .wrong:
+            return selected != nil && selected != correct
+        case .unanswered:
+            return selected == nil
+        }
+    }
+
     /// 把展开后的所有内容拍平为单一列表，让 LazyVStack 能真正按行懒加载。
+    /// 评卷模式下按全部 / 错题 / 未答 / 正确筛选题目，并跳过没有命中题目的板块与材料。
     private func buildRows(_ paper: ExamPaper) -> [ExamRow] {
         var rows: [ExamRow] = []
         let outline = paper.outline
+        let filter = activeReviewFilter
         for category in ExamCategory.allCases {
             let catSections = outline.filter { $0.category == category }
             guard !catSections.isEmpty else { continue }
+            var categoryBody: [ExamRow] = []
+            var matchedQuestions = 0
+            for section in catSections {
+                var sectionRows: [ExamRow] = []
+                if category == .listening {
+                    // 听力：原文/译文与所属全部题目合并为一张卡片，一份原文只展开一次、多题共享。
+                    var listeningGroup: (material: ExamMaterial, questions: [ExamQuestion])? = nil
+                    func flushListeningGroup() {
+                        guard let group = listeningGroup, !group.questions.isEmpty else {
+                            listeningGroup = nil
+                            return
+                        }
+                        sectionRows.append(.listeningGroup(group.material, group.questions))
+                        listeningGroup = nil
+                    }
+                    for item in section.items {
+                        switch item {
+                        case .material(let material):
+                            flushListeningGroup()
+                            listeningGroup = (material, [])
+                        case .question(let question):
+                            guard matchesReviewFilter(question, filter: filter) else { continue }
+                            matchedQuestions += 1
+                            if var group = listeningGroup {
+                                group.questions.append(question)
+                                listeningGroup = group
+                            } else {
+                                let selected = isExam ? examAnswers[question.id] : progress.answer(examID: examID, questionID: question.id)
+                                let correct = Int(question.block.rightAnswer ?? "") ?? -1
+                                sectionRows.append(.question(question, selected: selected, correct: correct, text: paper.texts[question.id], material: nil))
+                            }
+                        }
+                    }
+                    flushListeningGroup()
+                } else {
+                    var currentMaterial: String? = nil
+                    var pendingMaterial: ExamMaterial? = nil
+                    for item in section.items {
+                        switch item {
+                        case .material(let material):
+                            let text = paper.texts[material.id]
+                            currentMaterial = [text?.plainTitle, text?.plainSubtitle]
+                                .compactMap { $0 }.filter { !$0.isEmpty }
+                                .joined(separator: "\n")
+                            pendingMaterial = material
+                        case .question(let question):
+                            guard matchesReviewFilter(question, filter: filter) else { continue }
+                            matchedQuestions += 1
+                            if let material = pendingMaterial {
+                                sectionRows.append(.material(material))
+                                pendingMaterial = nil
+                            }
+                            let selected = isExam ? examAnswers[question.id] : progress.answer(examID: examID, questionID: question.id)
+                            let correct = Int(question.block.rightAnswer ?? "") ?? -1
+                            sectionRows.append(.question(question, selected: selected, correct: correct, text: paper.texts[question.id], material: currentMaterial))
+                        }
+                    }
+                }
+                if !sectionRows.isEmpty {
+                    if !section.title.isEmpty {
+                        categoryBody.append(.sectionTitle(id: section.id, title: section.title))
+                    }
+                    categoryBody.append(contentsOf: sectionRows)
+                }
+            }
+            if filter != nil, matchedQuestions == 0 { continue }
             let stat = categoryStats(catSections, category: category)
             rows.append(.header(category, answered: stat.answered, total: stat.total))
             guard expandedCategories.contains(category) else { continue }
             if category == .listening {
                 rows.append(.audio)
             }
-            for section in catSections {
-                if !section.title.isEmpty {
-                    rows.append(.sectionTitle(id: section.id, title: section.title))
-                }
-                var currentMaterial: String? = nil
-                // 听力：原文/译文与所属全部题目合并为一张卡片，一份原文只展开一次、多题共享。
-                var listeningGroup: (material: ExamMaterial, questions: [ExamQuestion])? = nil
-                func flushListeningGroup() {
-                    guard let group = listeningGroup else { return }
-                    rows.append(.listeningGroup(group.material, group.questions))
-                    listeningGroup = nil
-                }
-                for item in section.items {
-                    switch item {
-                    case .material(let material):
-                        let text = paper.texts[material.id]
-                        currentMaterial = [text?.plainTitle, text?.plainSubtitle]
-                            .compactMap { $0 }.filter { !$0.isEmpty }
-                            .joined(separator: "\n")
-                        if category == .listening {
-                            flushListeningGroup()
-                            listeningGroup = (material, [])
-                        } else {
-                            rows.append(.material(material))
-                        }
-                    case .question(let question):
-                        if category == .listening, var group = listeningGroup {
-                            group.questions.append(question)
-                            listeningGroup = group
-                        } else {
-                            let selected = isExam ? examAnswers[question.id] : progress.answer(examID: examID, questionID: question.id)
-                            let correct = Int(question.block.rightAnswer ?? "") ?? -1
-                            rows.append(.question(question, selected: selected, correct: correct, text: paper.texts[question.id], material: currentMaterial))
-                        }
-                    }
-                }
-                flushListeningGroup()
-            }
+            rows.append(contentsOf: categoryBody)
         }
         return rows
     }
@@ -357,6 +443,7 @@ struct ExamDetailView: View {
             ExamMaterialCard(
                 material: material,
                 text: paper.texts[material.id],
+                allowsTranslation: !isExam || examTimeUp,
                 showScript: textBinding(key: "\(material.id):script"),
                 showTranslation: textBinding(key: "\(material.id):translation")
             )
@@ -474,6 +561,85 @@ struct ExamDetailView: View {
         }
         .padding(.top, 4)
         .padding(.bottom, 4)
+    }
+
+    private func examReviewHeader(_ record: ExamRecord) -> some View {
+        let wrong = max(0, record.answered - record.correct)
+        let unanswered = max(0, record.total - record.answered)
+        return VStack(spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("评卷结果")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text("\(record.score)")
+                            .font(.system(size: 30, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundColor(.primary)
+                        Text("分")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(.secondary)
+                    }
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Button {
+                        showRestartConfirm = true
+                    } label: {
+                        Label("重新考试", systemImage: "arrow.counterclockwise")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    Text("答对 \(record.correct) / \(record.total)")
+                        .font(.system(size: 14, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundColor(.primary)
+                    Text("用时 \(examTimeText(TimeInterval(record.elapsedSeconds)))")
+                        .font(.system(size: 13))
+                        .monospacedDigit()
+                        .foregroundColor(.secondary)
+                }
+            }
+            HStack(spacing: 8) {
+                reviewStat(title: "正确", count: record.correct, color: .doneGreen)
+                reviewStat(title: "错误", count: wrong, color: .brandAccent)
+                reviewStat(title: "未答", count: unanswered, color: .secondary)
+            }
+            Picker("题目筛选", selection: $reviewFilter) {
+                ForEach(ExamReviewFilter.allCases) { filter in
+                    Text(reviewFilterTitle(filter, record: record)).tag(filter)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
+    }
+
+    private func reviewStat(title: String, count: Int, color: Color) -> some View {
+        VStack(spacing: 2) {
+            Text("\(count)")
+                .font(.system(size: 17, weight: .semibold))
+                .monospacedDigit()
+                .foregroundColor(color)
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.softFill))
+    }
+
+    private func reviewFilterTitle(_ filter: ExamReviewFilter, record: ExamRecord) -> String {
+        switch filter {
+        case .all: return "全部 \(record.total)"
+        case .wrong: return "错题 \(max(0, record.answered - record.correct))"
+        case .unanswered: return "未答 \(max(0, record.total - record.answered))"
+        case .correct: return "正确 \(record.correct)"
+        }
     }
 
     private func categoryStats(_ sections: [ExamOutlineSection], category: ExamCategory) -> (answered: Int, total: Int) {
@@ -710,6 +876,8 @@ private struct ExamAudioCardView: View {
 private struct ExamMaterialCard: View {
     let material: ExamMaterial
     let text: ExamBlockText?
+    /// 考试进行中不显示阅读译文，交卷后的评卷模式再开放。
+    let allowsTranslation: Bool
     @Binding var showScript: Bool
     @Binding var showTranslation: Bool
 
@@ -752,7 +920,7 @@ private struct ExamMaterialCard: View {
             if !pictureID.isEmpty, ExamPictureStore.shared.hasPicture(for: pictureID) {
                 ExamPictureView(imageId: pictureID)
             }
-            if !translation.isEmpty {
+            if allowsTranslation, !translation.isEmpty {
                 Button(showTranslation ? "收起译文" : "查看译文") {
                     showTranslation.toggle()
                 }
@@ -810,7 +978,7 @@ private struct ExamListeningGroupCard: View {
                 clipCache: clipCache,
                 player: clipPlayer,
                 onWillPlay: onWillPlayClip,
-                allowsScript: !isExam,
+                allowsScript: !isExam || examFinished,
                 showScript: $showScript
             )
             if let pictureID = material.block.imageId, !pictureID.isEmpty,
@@ -819,8 +987,8 @@ private struct ExamListeningGroupCard: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
             }
-            // 考试模式不提供听力原文与译文，只在练习模式显示。
-            if !isExam && !translation.isEmpty {
+            // 考试进行中不提供听力原文与译文，交卷后的评卷模式再开放。
+            if (!isExam || examFinished), !translation.isEmpty {
                 HStack(spacing: 16) {
                     Spacer(minLength: 0)
                     Button(showTranslation ? "收起译文" : "查看译文") {
@@ -900,6 +1068,10 @@ private struct ExamQuestionCard: View {
     private var examID: String { exam.examID ?? exam.key }
     private var aiCacheID: String { "\(examID):\(question.id)" }
     private var showAnswers: Bool { !isExam || examFinished }
+    /// 考试评卷时所有题目都展示解析（含未作答）；练习模式答过才展示。
+    private var showsAnalysis: Bool {
+        isExam ? examFinished : selected != nil
+    }
     private var wrongBookEntry: WrongBookEntry {
         .exam(exam: exam, question: question, paper: paper, selected: selected, source: isExam ? "考试" : "真题练习")
     }
@@ -961,6 +1133,10 @@ private struct ExamQuestionCard: View {
                         .foregroundColor(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if isExam, examFinished {
+                    Spacer(minLength: 8)
+                    reviewStatusBadge
+                }
             }
             if !pictureID.isEmpty, ExamPictureStore.shared.hasPicture(for: pictureID) {
                 ExamPictureView(imageId: pictureID)
@@ -978,7 +1154,7 @@ private struct ExamQuestionCard: View {
                     }
                 }
             }
-            if showAnswers, selected != nil, !analysis.isEmpty {
+            if showAnswers, showsAnalysis, !analysis.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("解析")
                         .font(.system(size: 15, weight: .semibold))
@@ -1015,6 +1191,33 @@ private struct ExamQuestionCard: View {
                 initialInkData: store.noteInk(for: wrongBookEntry.id),
                 selectedOverride: selected
             )
+        }
+    }
+
+    /// 评卷模式下每道题的作答结果标签：答对 / 答错 / 未答。
+    @ViewBuilder
+    private var reviewStatusBadge: some View {
+        if selected == nil {
+            Text("未答")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Capsule(style: .continuous).fill(Color.softFill))
+        } else if selected == correct {
+            Label("答对", systemImage: "checkmark.circle.fill")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.doneGreen)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Capsule(style: .continuous).fill(Color.doneGreen.opacity(0.12)))
+        } else {
+            Label("答错", systemImage: "xmark.circle.fill")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.brandAccent)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Capsule(style: .continuous).fill(Color.brandAccent.opacity(0.12)))
         }
     }
 
@@ -1118,9 +1321,9 @@ private struct ExamQuestionCard: View {
         let isCorrect = index == correct
         var background = Color.softFill
         var iconName: String?
-        if isExam {
+        if isExam, !examFinished {
             if isSelected { background = Color.brandAccent.opacity(0.16) }
-        } else if answered {
+        } else if answered || examFinished {
             if isCorrect {
                 background = Color.doneGreen.opacity(0.18)
                 iconName = "checkmark.circle.fill"
@@ -1156,9 +1359,9 @@ private struct ExamQuestionCard: View {
         let isCorrect = index == correct
         var background = Color.softFill
         var iconName: String?
-        if isExam {
+        if isExam, !examFinished {
             if isSelected { background = Color.brandAccent.opacity(0.16) }
-        } else if answered {
+        } else if answered || examFinished {
             if isCorrect {
                 background = Color.doneGreen.opacity(0.18)
                 iconName = "checkmark.circle.fill"
@@ -1196,6 +1399,17 @@ private struct ExamQuestionCard: View {
         .buttonStyle(.plain)
         .disabled(isExam ? locked : (selected != nil && selected == correct))
     }
+}
+
+// MARK: - 评卷筛选
+
+private enum ExamReviewFilter: String, CaseIterable, Identifiable {
+    case all
+    case wrong
+    case unanswered
+    case correct
+
+    var id: String { rawValue }
 }
 
 // MARK: - 扁平列表行
