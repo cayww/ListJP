@@ -1328,7 +1328,7 @@ private struct ExamQuestionCard: View {
         var background = Color.softFill
         var iconName: String?
         if isExam, !examFinished {
-            if isSelected { background = Color.brandAccent.opacity(0.16) }
+            if isSelected { background = Color.optionSelected.opacity(0.16) }
         } else if answered || examFinished {
             if isCorrect {
                 background = Color.doneGreen.opacity(0.18)
@@ -1366,7 +1366,7 @@ private struct ExamQuestionCard: View {
         var background = Color.softFill
         var iconName: String?
         if isExam, !examFinished {
-            if isSelected { background = Color.brandAccent.opacity(0.16) }
+            if isSelected { background = Color.optionSelected.opacity(0.16) }
         } else if answered || examFinished {
             if isCorrect {
                 background = Color.doneGreen.opacity(0.18)

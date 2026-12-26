@@ -30,6 +30,8 @@ extension Color {
             : UIColor(red: 0.184, green: 0.490, blue: 0.310, alpha: 1)
     })
     static let brandOrange = Color(.systemOrange)
+    /// 作答选中：系统蓝，区别于绿色正确与朱红错误。
+    static let optionSelected = Color(.systemBlue)
     static let hairline = Color(.separator)
 }
 
