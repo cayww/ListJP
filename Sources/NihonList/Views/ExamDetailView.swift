@@ -270,14 +270,28 @@ struct ExamDetailView: View {
         delay: TimeInterval,
         token: UUID
     ) {
+        // `.scrollPosition(id:)` 的绑定是滚动位置的状态源：只调用 proxy.scrollTo
+        // 会让下一次视图更新把列表恢复到旧绑定行（通常是最顶部）。
+        // 跳转时先同步绑定，再延时用 proxy 兜底（例如同一听力组内再跳题）。
+        setScrollPosition(to: rowID)
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
             guard scrollHoldToken == token else { return }
+            setScrollPosition(to: rowID)
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 proxy.scrollTo(rowID, anchor: .top)
             }
+        }
+    }
+
+    private func setScrollPosition(to rowID: String) {
+        guard scrolledRowID != rowID else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            scrolledRowID = rowID
         }
     }
 
