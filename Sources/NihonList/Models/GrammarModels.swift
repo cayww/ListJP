@@ -54,6 +54,8 @@ struct GrammarPoint: Codable, Identifiable, Hashable {
             parts.append(sense.meaning)
             parts.append(sense.jpMeaning)
             parts.append(sense.connection)
+            parts.append(sense.explainCN)
+            parts.append(sense.attentionCN)
         }
         return SearchTextNormalizer.normalize(parts.joined(separator: "\n"))
     }
