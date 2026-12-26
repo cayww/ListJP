@@ -906,6 +906,8 @@ struct ExamRecord: Codable, Hashable, Identifiable {
     var total: Int
     /// 各板块正确 / 作答 / 总题数，键为 ExamCategory.rawValue
     var categoryStats: [String: ExamCategoryStat]
+    /// 交卷时的逐题作答（题目 id → 选项索引），用于从成绩记录回看评卷；旧记录可能没有。
+    var answers: [String: Int]? = nil
 
     var score: Int {
         total > 0 ? Int((Double(correct) / Double(total) * 100).rounded()) : 0

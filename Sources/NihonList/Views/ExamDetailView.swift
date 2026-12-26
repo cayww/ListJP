@@ -9,6 +9,8 @@ struct ExamDetailView: View {
     let isActive: Bool
     /// 供外层返回按钮判断考试是否正在进行（进行中需先暂停才能退出）。
     @Binding var examRunning: Bool
+    /// 从成绩记录进入评卷时传入；普通练习 / 考试为 nil。
+    let reviewRecord: ExamRecord?
 
     @EnvironmentObject private var store: AppStore
     @Environment(\.scenePhase) private var scenePhase
@@ -31,13 +33,34 @@ struct ExamDetailView: View {
     /// 交卷后的成绩与评卷筛选；非 nil 时页面进入评卷模式。
     @State private var examResult: ExamRecord?
     @State private var reviewFilter: ExamReviewFilter = .all
-    @State private var showRestartConfirm = false
     @State private var loadedRowLimit = 60
     private var audioCache: ExamAudioCache { ExamAudioCache.shared }
     // 片段缓存只在叶子视图（ExamClipPlayerView）里观察，父视图只传引用，
     // 避免 1% 下载进度带动整页重算。
     private var clipCache: ExamClipCache { ExamClipCache.shared }
     @ObservedObject private var progress = ExamProgressStore.shared
+
+    init(
+        exam: ExamIndexEntry,
+        mode: ExamMode,
+        isActive: Bool,
+        examRunning: Binding<Bool>,
+        reviewRecord: ExamRecord? = nil
+    ) {
+        self.exam = exam
+        self.mode = mode
+        self.isActive = isActive
+        self._examRunning = examRunning
+        self.reviewRecord = reviewRecord
+        if let record = reviewRecord {
+            _examAnswers = State(initialValue: record.answers ?? [:])
+            _examStarted = State(initialValue: true)
+            _examTimeUp = State(initialValue: true)
+            _examResult = State(initialValue: record)
+            _expandedCategories = State(initialValue: Set(ExamCategory.allCases))
+            _loadedRowLimit = State(initialValue: 300)
+        }
+    }
 
     private var examID: String { exam.examID ?? "" }
     private var isExam: Bool { mode == .exam }
@@ -92,12 +115,6 @@ struct ExamDetailView: View {
         .onChange(of: isExamRunning) { _, running in
             if isActive { examRunning = running }
         }
-        .alert("重新考试", isPresented: $showRestartConfirm) {
-            Button("重新开始", role: .destructive) { restartExam() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("将清空本次评卷与作答并重新开始计时。")
-        }
     }
 
     // MARK: - 页面
@@ -119,7 +136,6 @@ struct ExamDetailView: View {
                         unanswered: max(0, (loader.paper?.totalQuestions ?? 0) - examAnswers.count),
                         onExpire: { finishExam(remaining: 0) },
                         onSubmit: { remaining in finishExam(remaining: remaining) },
-                        onRestart: { restartExam() },
                         isPaused: audioPauseBinding
                     )
                     .id(examRunID)
@@ -204,10 +220,6 @@ struct ExamDetailView: View {
         loadedRowLimit = max(loadedRowLimit, 120)
     }
 
-    private func restartExam() {
-        startExam()
-    }
-
     /// 清空考试作答状态（仅本页有效，离开即重置）。
     private func resetExamState() {
         examAnswers = [:]
@@ -270,7 +282,8 @@ struct ExamDetailView: View {
                 correct: correctCount,
                 answered: answeredCount,
                 total: totalCount,
-                categoryStats: catStats
+                categoryStats: catStats,
+                answers: examAnswers
             )
             examResult = record
             store.addExamRecord(record)
@@ -584,14 +597,6 @@ struct ExamDetailView: View {
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 4) {
-                    Button {
-                        showRestartConfirm = true
-                    } label: {
-                        Label("重新考试", systemImage: "arrow.counterclockwise")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
                     Text("答对 \(record.correct) / \(record.total)")
                         .font(.system(size: 14, weight: .semibold))
                         .monospacedDigit()
@@ -1461,17 +1466,14 @@ private struct ExamCountdownView: View {
     let unanswered: Int
     let onExpire: () -> Void
     let onSubmit: (Int) -> Void
-    let onRestart: () -> Void
     @Binding var isPaused: Bool
     @State private var remaining: Int
     @State private var showSubmitConfirm = false
-    @State private var showRestartConfirm = false
 
-    init(initialRemaining: Int, unanswered: Int, onExpire: @escaping () -> Void, onSubmit: @escaping (Int) -> Void, onRestart: @escaping () -> Void, isPaused: Binding<Bool>) {
+    init(initialRemaining: Int, unanswered: Int, onExpire: @escaping () -> Void, onSubmit: @escaping (Int) -> Void, isPaused: Binding<Bool>) {
         self.unanswered = unanswered
         self.onExpire = onExpire
         self.onSubmit = onSubmit
-        self.onRestart = onRestart
         self._isPaused = isPaused
         self._remaining = State(initialValue: initialRemaining)
     }
@@ -1517,17 +1519,6 @@ private struct ExamCountdownView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(isPaused ? "继续考试" : "暂停考试")
             }
-            Button {
-                showRestartConfirm = true
-            } label: {
-                Image(systemName: "arrow.counterclockwise")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.secondary)
-                    .frame(width: 30, height: 30)
-                    .background(Circle().fill(Color.softFill))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("重新开始考试")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -1536,13 +1527,7 @@ private struct ExamCountdownView: View {
             Button("交卷", role: .destructive) { onSubmit(remaining) }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("交卷后将锁定答案，错题可在题目上手动加入错题本。")
-        }
-        .alert("重新开始考试", isPresented: $showRestartConfirm) {
-            Button("重新开始", role: .destructive) { onRestart() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("将清空本次作答与剩余时间并重新开始，现有作答不会保留。")
+            Text("交卷后将停表并进入评卷模式，可查看全部题目的答案与解析。")
         }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             guard !expired, !isPaused, remaining > 0 else { return }

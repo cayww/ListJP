@@ -238,6 +238,31 @@ private struct ExamRecordDetailView: View {
                 Text("成绩概览")
             }
 
+            Section {
+                if record.answers != nil, let exam = matchingExam {
+                    NavigationLink {
+                        ExamDetailView(
+                            exam: exam,
+                            mode: .exam,
+                            isActive: false,
+                            examRunning: .constant(false),
+                            reviewRecord: record
+                        )
+                    } label: {
+                        Label("查看评卷", systemImage: "doc.text.magnifyingglass")
+                    }
+                } else {
+                    Text(record.answers == nil
+                         ? "这次考试没有保存逐题作答，重做一次考试后即可查看完整评卷。"
+                         : "找不到对应试卷，无法查看评卷。")
+                        .font(.system(size: 14))
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } header: {
+                Text("评卷")
+            }
+
             if !orderedStats.isEmpty {
                 Section("各板块") {
                     ForEach(orderedStats, id: \.category) { row in
@@ -266,6 +291,14 @@ private struct ExamRecordDetailView: View {
         .background(AppBackground())
         .navigationTitle("成绩详情")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var matchingExam: ExamIndexEntry? {
+        ExamStore.shared.allExams.first { $0.examID == record.examID }
+            ?? ExamStore.shared.allExams.first { exam in
+                guard let key = record.examKey else { return false }
+                return exam.key == key
+            }
     }
 
     private var dateText: String {
