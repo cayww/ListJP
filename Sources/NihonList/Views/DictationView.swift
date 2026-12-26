@@ -240,7 +240,7 @@ final class DictationController: NSObject, ObservableObject, NowPlayingControlla
     private func finishPlayback() {
         isPlaying = false
         isPaused = false
-        publishNowPlaying()
+        NowPlayingCenter.shared.deactivate(self)
     }
 
     /// Called when the word's real audio (or TTS fallback) finishes.

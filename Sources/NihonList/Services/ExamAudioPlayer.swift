@@ -137,7 +137,7 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     }
 
     private func publishNowPlaying() {
-        guard examID != nil, duration > 0 else { return }
+        guard NowPlayingCenter.shared.isActive(self), examID != nil, duration > 0 else { return }
         lastNowPlayingUpdate = Date().timeIntervalSinceReferenceDate
         let elapsed = min(max(currentTime, 0), duration)
         let info: [String: Any] = [
@@ -180,6 +180,7 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         stopTimer()
         isPlaying = false
         currentTime = player.duration
-        publishNowPlaying()
+        // 播放自然结束后移除锁屏 / 控制中心播放组件，保留播放器当前项以便界面重播。
+        NowPlayingCenter.shared.deactivate(self)
     }
 }
