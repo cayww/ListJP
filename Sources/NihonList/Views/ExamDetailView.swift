@@ -1069,6 +1069,7 @@ private struct ExamQuestionCard: View {
     @State private var aiError: String?
     @State private var aiLoading = false
     @State private var aiExpanded = false
+    @State private var analysisExpanded = false
     @State private var showNote = false
 
     private var examID: String { exam.examID ?? exam.key }
@@ -1161,17 +1162,46 @@ private struct ExamQuestionCard: View {
                 }
             }
             if showAnswers, showsAnalysis, !analysis.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("解析")
-                        .font(.system(size: 15, weight: .semibold))
+                if isExam, examFinished {
+                    // 评卷模式直接展开解析，方便逐题复盘。
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("解析")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.secondary)
+                        Text(analysis)
+                            .font(.system(size: 15))
+                            .lineSpacing(4)
+                            .foregroundColor(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 4)
+                } else {
+                    // 练习模式答题后先收起解析，点按再展开。
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                analysisExpanded.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("解析")
+                                    .font(.system(size: 15, weight: .semibold))
+                                Image(systemName: analysisExpanded ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                        }
+                        .buttonStyle(.plain)
                         .foregroundColor(.secondary)
-                    Text(analysis)
-                        .font(.system(size: 15))
-                        .lineSpacing(4)
-                        .foregroundColor(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        if analysisExpanded {
+                            Text(analysis)
+                                .font(.system(size: 15))
+                                .lineSpacing(4)
+                                .foregroundColor(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.top, 4)
                 }
-                .padding(.top, 4)
             }
             if showAnswers {
                 aiSection
@@ -1184,6 +1214,9 @@ private struct ExamQuestionCard: View {
             if aiText == nil {
                 aiText = store.cachedAIExplanation(kind: .examQuestion, id: aiCacheID)
             }
+        }
+        .onChange(of: selected) { _, _ in
+            analysisExpanded = false
         }
         .sheet(isPresented: $showNote) {
             NoteEditorView(
@@ -1341,14 +1374,18 @@ private struct ExamQuestionCard: View {
         return Button {
             onChoose(index)
         } label: {
-            HStack(spacing: 6) {
+            ZStack {
                 Text("\(index + 1)")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(.primary)
                 if let iconName {
-                    Image(systemName: iconName)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(isCorrect ? Color.doneGreen : Color.brandAccent)
+                    HStack {
+                        Spacer(minLength: 0)
+                        Image(systemName: iconName)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(isCorrect ? Color.doneGreen : Color.brandAccent)
+                    }
+                    .padding(.trailing, 10)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 44)
@@ -1390,17 +1427,22 @@ private struct ExamQuestionCard: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if let iconName {
-                    Image(systemName: iconName)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(isCorrect ? Color.doneGreen : Color.brandAccent)
-                }
             }
-            .padding(.horizontal, 12)
+            // 始终预留图标位置，正误图标出现时文本宽度不变、不会重排。
+            .padding(.leading, 12)
+            .padding(.trailing, 40)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(background))
             .contentShape(Rectangle())
+            .overlay(alignment: .trailing) {
+                if let iconName {
+                    Image(systemName: iconName)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(isCorrect ? Color.doneGreen : Color.brandAccent)
+                        .padding(.trailing, 14)
+                }
+            }
         }
         .buttonStyle(.plain)
         .disabled(isExam ? locked : (selected != nil && selected == correct))
