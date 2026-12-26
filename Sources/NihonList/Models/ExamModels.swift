@@ -638,6 +638,10 @@ private enum ExamTextRegex {
     static let underlineOpen: NSRegularExpression? = try? NSRegularExpression(pattern: "<u(?:\\s[^>]*)?>", options: [.caseInsensitive])
     static let underlineClose: NSRegularExpression? = try? NSRegularExpression(pattern: "</u\\s*>", options: [.caseInsensitive])
     static let numericEntity: NSRegularExpression? = try? NSRegularExpression(pattern: "&#(?:[xX]([0-9A-Fa-f]+)|([0-9]+));")
+    /// `<ruby>` 里给不支持 ruby 的环境看的括号回退，不能留在正文里。
+    static let rubyFallback: NSRegularExpression? = try? NSRegularExpression(pattern: "<rp(?:\\s[^>]*)?>.*?</rp>", options: [.caseInsensitive, .dotMatchesLineSeparators])
+    static let controlCharacters: NSRegularExpression? = try? NSRegularExpression(pattern: "[\\x{0001}-\\x{0008}\\x{000B}\\x{000C}\\x{000E}-\\x{001F}\\x{007F}-\\x{009F}]")
+    static let zeroWidthCharacters: NSRegularExpression? = try? NSRegularExpression(pattern: "[\\x{200B}-\\x{200D}\\x{FEFF}]")
 
     static func replace(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
         let full = NSRange(location: 0, length: (text as NSString).length)
@@ -670,6 +674,9 @@ private enum ExamTextRegex {
 func examPlainText(_ raw: String) -> String {
     guard !raw.isEmpty else { return "" }
     var s = raw
+    if let rubyFallback = ExamTextRegex.rubyFallback {
+        s = ExamTextRegex.replace(rubyFallback, in: s, with: "")
+    }
     for (regex, replacement) in ExamTextRegex.tagRules {
         s = ExamTextRegex.replace(regex, in: s, with: replacement)
     }
@@ -683,6 +690,12 @@ func examPlainText(_ raw: String) -> String {
     }
     s = ExamTextRegex.decodeNumericEntities(in: s)
     s = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    if let controls = ExamTextRegex.controlCharacters {
+        s = ExamTextRegex.replace(controls, in: s, with: " ")
+    }
+    if let zeroWidth = ExamTextRegex.zeroWidthCharacters {
+        s = ExamTextRegex.replace(zeroWidth, in: s, with: "")
+    }
     let lines = s.components(separatedBy: "\n").map { line -> String in
         let normalized = line
             .replacingOccurrences(of: "\u{00A0}", with: " ")
@@ -720,8 +733,8 @@ func examSingleLine(_ raw: String) -> String {
 /// 把试卷 HTML 转成带下划线的富文本：保留 `<u>…</u>` 的下划线样式（用来标出要选的词 / 填空位置），
 /// 其余标签剥离、实体解码与空白规整都复用 `examPlainText` 的规则。
 private enum ExamUnderlineMarker {
-    static let open = "\u{0001}U\u{0001}"
-    static let close = "\u{0001}/U\u{0001}"
+    static let open = "\u{E001}U\u{E001}"
+    static let close = "\u{E001}/U\u{E001}"
     /// 临时保护 `<u>` 内的填空空格，避免 `examPlainText` 把它压缩或裁掉。
     static let space = "\u{E000}"
 
