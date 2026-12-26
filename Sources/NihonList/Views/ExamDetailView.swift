@@ -39,6 +39,11 @@ struct ExamDetailView: View {
     /// 当前定位的题目，用于题号导航与答题卡跳转。
     @State private var currentQuestionID: String?
     @State private var showQuestionMap = false
+    /// 滚动完成后顶部所在的列表行，用于同步当前题号（不在行 onAppear 时更新，避免误判）。
+    @State private var scrolledRowID: String?
+    /// 程序跳转期间暂停按滚动位置回写题号，避免底部题目无法置顶时被上方行覆盖。
+    @State private var ignoreScrollTracking = false
+    @State private var scrollHoldToken = UUID()
     private var audioCache: ExamAudioCache { ExamAudioCache.shared }
     // 片段缓存只在叶子视图（ExamClipPlayerView）里观察，父视图只传引用，
     // 避免 1% 下载进度带动整页重算。
@@ -163,12 +168,14 @@ struct ExamDetailView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         examHeader(total: total, answered: answered)
+                            .id("exam-top")
                         if visibleRows.isEmpty, isExam, examTimeUp {
                             Text("没有符合条件的题目")
                                 .font(.system(size: 15))
                                 .foregroundColor(.secondary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 36)
+                                .id("exam-empty")
                         }
                         ForEach(visibleRows) { row in
                             rowView(row, paper: paper)
@@ -181,13 +188,25 @@ struct ExamDetailView: View {
                                     .padding(.vertical, 12)
                                 Spacer()
                             }
+                            .id("exam-more")
                             .onAppear {
                                 loadedRowLimit += 60
                             }
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(.horizontal, 16)
                     .padding(.bottom, 28)
+                }
+                .scrollPosition(id: $scrolledRowID, anchor: .top)
+                .onAppear {
+                    if currentQuestionID == nil, let first = allQuestions.first {
+                        currentQuestionID = first.id
+                    }
+                }
+                .onChange(of: scrolledRowID) { _, rowID in
+                    guard !ignoreScrollTracking, let rowID else { return }
+                    syncCurrentQuestion(forRowID: rowID, in: paper)
                 }
             }
             .sheet(isPresented: $showQuestionMap) {
@@ -202,11 +221,8 @@ struct ExamDetailView: View {
                 }
                 currentQuestionID = first.id
                 guard let anchor = questionAnchor(for: first, in: paper) else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    withAnimation(.easeInOut(duration: 0.22)) {
-                        proxy.scrollTo(anchor.rowID, anchor: .top)
-                    }
-                }
+                holdScrollTracking()
+                scrollToRow(anchor.rowID, proxy: proxy, delay: 0.06)
             }
         }
     }
@@ -232,6 +248,74 @@ struct ExamDetailView: View {
                 if case .question(let question) = item { return question }
                 return nil
             }
+        }
+    }
+
+    private func holdScrollTracking(for seconds: TimeInterval = 0.6) {
+        ignoreScrollTracking = true
+        scrollHoldToken = UUID()
+        let token = scrollHoldToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            if scrollHoldToken == token {
+                ignoreScrollTracking = false
+            }
+        }
+    }
+
+    private func scrollToRow(_ rowID: String, proxy: ScrollViewProxy, delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                proxy.scrollTo(rowID, anchor: .top)
+            }
+        }
+    }
+
+    /// 把滚动顶部所在行映射到题目 id（听力组 / 阅读材料映射到组内第一题）。
+    private func questionID(forRowID rowID: String, in paper: ExamPaper) -> String? {
+        let allQuestions = orderedQuestions(in: paper)
+        if rowID == "exam-top" {
+            return allQuestions.first?.id
+        }
+        if rowID.hasPrefix("q-") {
+            let questionID = String(rowID.dropFirst(2))
+            return allQuestions.contains(where: { $0.id == questionID }) ? questionID : nil
+        }
+        let materialID: String?
+        if rowID.hasPrefix("lg-") {
+            materialID = String(rowID.dropFirst(3))
+        } else if rowID.hasPrefix("m-") {
+            materialID = String(rowID.dropFirst(2))
+        } else {
+            materialID = nil
+        }
+        guard let materialID else { return nil }
+        for section in paper.outline {
+            var matched = false
+            for item in section.items {
+                switch item {
+                case .material(let material):
+                    if matched { return nil }
+                    matched = material.id == materialID
+                case .question(let question):
+                    if matched { return question.id }
+                }
+            }
+        }
+        return nil
+    }
+
+    private func syncCurrentQuestion(forRowID rowID: String, in paper: ExamPaper) {
+        guard let targetID = questionID(forRowID: rowID, in: paper) else { return }
+        if let currentQuestionID,
+           let current = orderedQuestions(in: paper).first(where: { $0.id == currentQuestionID }),
+           let anchor = questionAnchor(for: current, in: paper),
+           anchor.rowID == rowID {
+            return
+        }
+        if currentQuestionID != targetID {
+            currentQuestionID = targetID
         }
     }
 
@@ -290,13 +374,18 @@ struct ExamDetailView: View {
         }
 
         currentQuestionID = question.id
-        loadedRowLimit = max(loadedRowLimit, 300)
-        let delay: TimeInterval = dismissSheet ? 0.38 : 0.06
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            withAnimation(.easeInOut(duration: 0.25)) {
-                proxy.scrollTo(anchor.rowID, anchor: .top)
+        let rows = buildRows(paper)
+        if let rowIndex = rows.firstIndex(where: { $0.id == anchor.rowID }) {
+            let needed = min(rows.count, rowIndex + 24)
+            if loadedRowLimit < needed {
+                loadedRowLimit = needed
             }
+        } else {
+            loadedRowLimit = max(loadedRowLimit, 300)
         }
+        holdScrollTracking(for: dismissSheet ? 0.75 : 0.5)
+        // 点击答题卡后立即在底部更新位置，不等弹层完全收起，收起时已定位到目标题。
+        scrollToRow(anchor.rowID, proxy: proxy, delay: dismissSheet ? 0.12 : 0.05)
     }
 
     private func moveQuestion(
@@ -484,14 +573,6 @@ struct ExamDetailView: View {
             .navigationTitle("答题卡")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("收起展开项") {
-                        expandedTextKeys.removeAll()
-                        expandedAnalysisKeys.removeAll()
-                        showQuestionMap = false
-                    }
-                    .disabled(expandedTextKeys.isEmpty && expandedAnalysisKeys.isEmpty)
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { showQuestionMap = false }
                 }
@@ -635,6 +716,8 @@ struct ExamDetailView: View {
         expandedCategories = []
         currentQuestionID = nil
         showQuestionMap = false
+        scrolledRowID = nil
+        ignoreScrollTracking = false
     }
 
     /// 交卷或时间到：锁定答案、记录成绩并立即进入评卷模式。
@@ -882,15 +965,6 @@ struct ExamDetailView: View {
                 clipPlayer: clipPlayer,
                 onWillPlayClip: { player.pause() }
             )
-            .onAppear {
-                // 答题卡跳到听力组内某题时保留该题号，不被组内第一题覆盖。
-                if let currentQuestionID, questions.contains(where: { $0.id == currentQuestionID }) {
-                    return
-                }
-                if let first = questions.first, currentQuestionID != first.id {
-                    currentQuestionID = first.id
-                }
-            }
         case .question(let question, let selected, let correct, let text, let material):
             ExamQuestionCard(
                 exam: exam,
@@ -906,11 +980,6 @@ struct ExamDetailView: View {
                 analysisExpanded: analysisBinding(for: question.id),
                 onChoose: { index in choose(index, for: question) }
             )
-            .onAppear {
-                if currentQuestionID != question.id {
-                    currentQuestionID = question.id
-                }
-            }
         }
     }
 
