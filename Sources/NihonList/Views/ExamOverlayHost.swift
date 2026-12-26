@@ -22,6 +22,10 @@ struct ExamOverlayHost: View {
             enabled: appAnimationsEnabled
         )
     }
+    /// 进入 / 退出练习、考试模式不做整页转场，避免与信息页交叠闪现旧状态。
+    private var activeSwitchAnimation: Animation? {
+        examPresenter.animatesHostSwitch ? transitionAnimation : nil
+    }
 
     var body: some View {
         ZStack {
@@ -30,24 +34,22 @@ struct ExamOverlayHost: View {
                 overviewHost(exam: exam)
                     .opacity(active ? 1 : 0)
                     .offset(x: active ? 0 : (canSlide ? 14 : 0))
-                    .animation(transitionAnimation, value: active)
+                    .animation(activeSwitchAnimation, value: active)
                     .allowsHitTesting(active)
                     .accessibilityHidden(!active)
                     .transition(hostTransition)
             }
             ForEach(examPresenter.sessions) { session in
                 let active = examPresenter.activeID == "session:\(session.id)"
+                // 做题页常驻但切模式时直接显隐，不参与翻页或淡入淡出。
                 sessionHost(session: session, active: active)
                     .opacity(active ? 1 : 0)
-                    .offset(x: active ? 0 : (canSlide ? 14 : 0))
-                    .animation(transitionAnimation, value: active)
+                    .animation(nil, value: active)
                     .allowsHitTesting(active)
                     .accessibilityHidden(!active)
-                    .transition(hostTransition)
             }
         }
         .animation(transitionAnimation, value: examPresenter.openedExams.map(\.id))
-        .animation(transitionAnimation, value: examPresenter.sessions.map(\.id))
     }
 
     @ViewBuilder
