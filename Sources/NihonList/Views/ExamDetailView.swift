@@ -35,8 +35,6 @@ struct ExamDetailView: View {
     @State private var expandedTextKeys: Set<String> = []
     @State private var examAnswers: [String: Int] = [:]
     @State private var examStarted = false
-    /// 仅在用户开始 / 交卷时播放头部切换动画；恢复暂停会话与离开清理时直接切换，避免闪现「开始考试」。
-    @State private var animateHeader = false
     /// 每次开始/重新开始考试都会换新 ID，让倒计时子视图以初始时间重建，把每秒 tick 留在子视图内部。
     @State private var examRunID = UUID()
     @State private var examPaused = false
@@ -220,8 +218,6 @@ struct ExamDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)
-        .animation(animateHeader ? headerAnimation : nil, value: examStarted)
-        .animation(animateHeader ? headerAnimation : nil, value: examTimeUp)
     }
 
     private func paperView(_ paper: ExamPaper) -> some View {
@@ -818,8 +814,10 @@ struct ExamDetailView: View {
         reviewFilter = .all
         expandedTextKeys = []
         expandedAnalysisKeys = []
-        animateHeader = true
-        examStarted = true
+        // 仅用户主动开始考试时播放开始栏 → 倒计时控件动画；恢复暂停会话不走这里。
+        withAnimation(headerAnimation) {
+            examStarted = true
+        }
         examPlayer.stop()
         loadedRowLimit = max(loadedRowLimit, 120)
         saveExamSession()
@@ -828,7 +826,6 @@ struct ExamDetailView: View {
     /// 清空页面内存中的考试作答状态（离开本页时调用；磁盘上的暂停会话由 ExamSessionStore 保留）。
     private func resetExamState() {
         examAnswers = [:]
-        animateHeader = false
         examStarted = false
         examPaused = false
         examTimeUp = false
@@ -924,7 +921,6 @@ struct ExamDetailView: View {
         examInitialRemaining = remaining
         examTimer.remaining = remaining
         examRunID = UUID()
-        animateHeader = false
         examStarted = true
         examPaused = true
         examTimeUp = false
@@ -947,7 +943,6 @@ struct ExamDetailView: View {
         guard !examTimeUp else { return }
         sessionStore.remove(examID: examID)
         examTimer.remaining = 0
-        animateHeader = true
         examTimeUp = true
         examPaused = false
         examWasPlaying = false
@@ -998,7 +993,9 @@ struct ExamDetailView: View {
                 categoryStats: catStats,
                 answers: examAnswers
             )
-            examResult = record
+            withAnimation(headerAnimation) {
+                examResult = record
+            }
             store.addExamRecord(record)
         }
         reviewFilter = .all
