@@ -54,10 +54,6 @@ struct SetupView: View {
                     Toggle("记语法", isOn: $grammarEnabled)
                 } header: {
                     Text("学习内容")
-                } footer: {
-                    if !canStart {
-                        Text("请至少开启一项。")
-                    }
                 }
 
                 if wordEnabled {
