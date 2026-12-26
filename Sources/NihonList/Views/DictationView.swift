@@ -275,7 +275,7 @@ final class DictationController: NSObject, ObservableObject, NowPlayingControlla
             MPNowPlayingInfoPropertyPlaybackQueueIndex: queueIndex,
             MPNowPlayingInfoPropertyPlaybackQueueCount: max(activePositions.count, 1),
         ]
-        NowPlayingCenter.shared.update(info)
+        NowPlayingCenter.shared.update(info, from: self)
     }
 }
 

@@ -320,7 +320,9 @@ enum SyncFileStore {
         guard fm.fileExists(atPath: url.path) else { return false }
         guard let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
               values.isUbiquitousItem == true else { return true }
-        return values.ubiquitousItemDownloadingStatus == .current
+        // 系统未提供下载状态时按本地文件可用处理，避免 nil 把可读文件判成未下载。
+        guard let status = values.ubiquitousItemDownloadingStatus else { return true }
+        return status == .current
     }
 
     private static func isItemPending(_ url: URL) -> Bool {
@@ -329,7 +331,8 @@ enum SyncFileStore {
         guard fm.fileExists(atPath: url.path) else { return false }
         guard let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
               values.isUbiquitousItem == true else { return false }
-        return values.ubiquitousItemDownloadingStatus != .current
+        guard let status = values.ubiquitousItemDownloadingStatus else { return false }
+        return status != .current
     }
 
     @discardableResult
@@ -341,7 +344,8 @@ enum SyncFileStore {
         if !needsDownload, fm.fileExists(atPath: url.path),
            let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
            values.isUbiquitousItem == true,
-           values.ubiquitousItemDownloadingStatus != .current {
+           let status = values.ubiquitousItemDownloadingStatus,
+           status != .current {
             needsDownload = true
         }
         guard needsDownload else { return false }
@@ -389,7 +393,10 @@ enum SyncFileStore {
         return data
     }
 
-    static func readAllDomainFiles(in folder: URL) throws -> [SyncDomain: [Data]] {
+    static func readAllDomainFiles(in folder: URL) throws -> (
+        files: [SyncDomain: [Data]],
+        hasPendingDownloads: Bool
+    ) {
         try ensureFolder(folder)
         let fm = FileManager.default
         let devices = devicesDirectory(in: folder)
@@ -397,16 +404,21 @@ enum SyncFileStore {
         // 共享文件夹里其他设备的目录可能仍只是 iCloud 占位（隐藏 `.UUID.icloud`），
         // 必须由 App 主动触发下载，不能依赖用户先到「文件」App 手动下载整个目录。
         if !fm.fileExists(atPath: devices.path) {
-            guard fm.fileExists(atPath: placeholderURL(for: devices).path) else { return [:] }
+            guard fm.fileExists(atPath: placeholderURL(for: devices).path) else {
+                return (files: [:], hasPendingDownloads: false)
+            }
             startDownloadIfNeeded(devices)
             let deadline = Date().addingTimeInterval(15)
             while !fm.fileExists(atPath: devices.path), Date() < deadline {
                 Thread.sleep(forTimeInterval: 0.25)
             }
+            if !fm.fileExists(atPath: devices.path) {
+                return (files: [:], hasPendingDownloads: true)
+            }
         }
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: devices.path, isDirectory: &isDir), isDir.boolValue else {
-            return [:]
+            return (files: [:], hasPendingDownloads: false)
         }
 
         startDownloadIfNeeded(devices)
@@ -418,6 +430,7 @@ enum SyncFileStore {
                 requestedDownloads.insert(key)
             }
         }
+        var hasPendingDownloads = false
         let deadline = Date().addingTimeInterval(20)
         while true {
             let entries = (try? fm.contentsOfDirectory(
@@ -425,7 +438,8 @@ enum SyncFileStore {
                 includingPropertiesForKeys: [.isDirectoryKey],
                 options: []
             )) ?? []
-            var pending = false
+            // 目录本身可能已存在但内容尚未展开，也必须算作 pending，否则空列表会提前结束等待。
+            var pending = isItemPending(devices)
             for entry in entries {
                 if entry.lastPathComponent == ".DS_Store" { continue }
                 if let logical = logicalURL(forICloudPlaceholder: entry) {
@@ -442,7 +456,10 @@ enum SyncFileStore {
                     if isItemPending(file) { pending = true }
                 }
             }
-            if !pending || Date() >= deadline { break }
+            if !pending || Date() >= deadline {
+                hasPendingDownloads = pending
+                break
+            }
             Thread.sleep(forTimeInterval: 0.25)
         }
 
@@ -458,15 +475,18 @@ enum SyncFileStore {
             var dataList: [Data] = []
             for dir in dirs {
                 let file = dir.appendingPathComponent(domain.fileName)
-                // 已经等待过一轮下载；仍未就绪的文件直接跳过，避免每个文件再各等 15 秒。
-                guard isItemReady(file) else { continue }
+                // 已经等待过一轮下载；仍未就绪的文件留给下一轮同步并标记 pending。
+                guard isItemReady(file) else {
+                    if isItemPending(file) { hasPendingDownloads = true }
+                    continue
+                }
                 if let data = try readCoordinatedData(at: file) {
                     dataList.append(data)
                 }
             }
             if !dataList.isEmpty { result[domain] = dataList }
         }
-        return result
+        return (files: result, hasPendingDownloads: hasPendingDownloads)
     }
 
     static func writeDomain<T: Codable>(_ record: SyncRecord<T>, domain: SyncDomain, in folder: URL, deviceID: UUID) throws {

@@ -149,7 +149,7 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(rate),
         ]
-        NowPlayingCenter.shared.update(info)
+        NowPlayingCenter.shared.update(info, from: self)
     }
 
     private func startTimer() {
@@ -164,7 +164,7 @@ final class ExamAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             if !player.isPlaying && self.isPlaying {
                 self.isPlaying = false
                 self.stopTimer()
-                self.publishNowPlaying()
+                NowPlayingCenter.shared.deactivate(self)
             }
         }
         RunLoop.main.add(t, forMode: .common)

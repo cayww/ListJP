@@ -324,7 +324,8 @@ final class SyncService: ObservableObject {
             let localExamAnswers = ExamProgressStore.shared.answers
             let deviceID = self.deviceID
             let deviceName = self.deviceName
-            let rawFiles = raw.0
+            let rawFiles = raw.0.files
+            let hasPendingDownloads = raw.0.hasPendingDownloads
             let knownMeta = raw.1
             let computation = try await Task.detached(priority: .utility) {
                 try Self.computeSync(
@@ -384,9 +385,15 @@ final class SyncService: ObservableObject {
             errorMessage = nil
             let now = Date()
             lastSyncedAt = now
-            lastOutcome = computation.outcome
+            let outcome = hasPendingDownloads
+                ? "\(computation.outcome) · 其他设备文件仍在下载"
+                : computation.outcome
+            lastOutcome = outcome
             defaults.set(now, forKey: Keys.lastSyncedAt)
-            defaults.set(computation.outcome, forKey: Keys.lastOutcome)
+            defaults.set(outcome, forKey: Keys.lastOutcome)
+            if hasPendingDownloads {
+                schedulePendingDownloadRetry()
+            }
         } catch {
             guard gen == connectionGeneration else {
                 finishSyncAttempt()
@@ -396,6 +403,16 @@ final class SyncService: ObservableObject {
         }
 
         finishSyncAttempt()
+    }
+
+    /// 其他设备仍有文件未从 iCloud 下载完成时，稍后自动补跑一轮，避免停留在旧的「已同步」状态。
+    private func schedulePendingDownloadRetry() {
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.performSync()
+        }
     }
 
     /// 一次同步尝试结束：释放 isSyncing；期间累积的改动请求立即补跑一次，不再等下一个防抖/轮询周期。

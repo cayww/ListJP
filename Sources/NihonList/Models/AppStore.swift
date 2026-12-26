@@ -27,7 +27,11 @@ final class AppStore: ObservableObject {
     private let saveQueue = DispatchQueue(label: "com.cay.nihonlist.persistence", qos: .utility)
     private var saveTask: Task<Void, Never>?
     private var examAnswersObserver: AnyCancellable?
-    private var examAnswersBackupPending = false
+    private static let examAnswersBackupPendingKey = "autoBackup.examAnswersPending"
+    private var examAnswersBackupPending: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.examAnswersBackupPendingKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.examAnswersBackupPendingKey) }
+    }
     private var lastBadgeCount: Int?
 
     init() {

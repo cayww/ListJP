@@ -52,7 +52,8 @@ final class NowPlayingCenter {
         deactivateAudioSessionIfIdle()
     }
 
-    func update(_ info: [String: Any]) {
+    func update(_ info: [String: Any], from controller: NowPlayingControllable) {
+        guard active === controller else { return }
         var payload = info
         payload[MPMediaItemPropertyArtwork] = Self.artwork
         MPNowPlayingInfoCenter.default().nowPlayingInfo = payload
