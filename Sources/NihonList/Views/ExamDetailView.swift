@@ -34,6 +34,11 @@ struct ExamDetailView: View {
     @State private var examResult: ExamRecord?
     @State private var reviewFilter: ExamReviewFilter = .all
     @State private var loadedRowLimit = 60
+    /// 练习模式里逐题展开的解析，由父视图持有以便切题时折叠。
+    @State private var expandedAnalysisKeys: Set<String> = []
+    /// 当前定位的题目，用于题号导航与答题卡跳转。
+    @State private var currentQuestionID: String?
+    @State private var showQuestionMap = false
     private var audioCache: ExamAudioCache { ExamAudioCache.shared }
     // 片段缓存只在叶子视图（ExamClipPlayerView）里观察，父视图只传引用，
     // 避免 1% 下载进度带动整页重算。
@@ -124,58 +129,452 @@ struct ExamDetailView: View {
         let answered = isExam ? examAnswers.count : progress.answeredCount(examID: examID)
         let allRows = buildRows(paper)
         let visibleRows = Array(allRows.prefix(loadedRowLimit))
-        return VStack(spacing: 0) {
-            if isExam {
-                if examTimeUp, let result = examResult {
-                    examReviewHeader(result)
+        let allQuestions = orderedQuestions(in: paper)
+        return ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                if isExam {
+                    if examTimeUp, let result = examResult {
+                        examReviewHeader(result)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                    } else if examStarted {
+                        ExamCountdownView(
+                            initialRemaining: Int(examDurationSeconds),
+                            unanswered: max(0, (loader.paper?.totalQuestions ?? 0) - examAnswers.count),
+                            onExpire: { finishExam(remaining: 0) },
+                            onSubmit: { remaining in finishExam(remaining: remaining) },
+                            onRestart: { startExam() },
+                            isPaused: audioPauseBinding
+                        )
+                        .id(examRunID)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 8)
-                } else if examStarted {
-                    ExamCountdownView(
-                        initialRemaining: Int(examDurationSeconds),
-                        unanswered: max(0, (loader.paper?.totalQuestions ?? 0) - examAnswers.count),
-                        onExpire: { finishExam(remaining: 0) },
-                        onSubmit: { remaining in finishExam(remaining: remaining) },
-                        onRestart: { startExam() },
-                        isPaused: audioPauseBinding
-                    )
-                    .id(examRunID)
+                    } else {
+                        startExamBar
+                    }
+                }
+
+                if !allQuestions.isEmpty {
+                    questionNavigatorBar(paper: paper, questions: allQuestions, proxy: proxy)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                }
+
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        examHeader(total: total, answered: answered)
+                        if visibleRows.isEmpty, isExam, examTimeUp {
+                            Text("没有符合条件的题目")
+                                .font(.system(size: 15))
+                                .foregroundColor(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 36)
+                        }
+                        ForEach(visibleRows) { row in
+                            rowView(row, paper: paper)
+                                .id(row.id)
+                        }
+                        if loadedRowLimit < allRows.count {
+                            HStack {
+                                Spacer()
+                                ProgressView()
+                                    .padding(.vertical, 12)
+                                Spacer()
+                            }
+                            .onAppear {
+                                loadedRowLimit += 60
+                            }
+                        }
+                    }
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                } else {
-                    startExamBar
+                    .padding(.bottom, 28)
                 }
             }
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    examHeader(total: total, answered: answered)
-                    if visibleRows.isEmpty, isExam, examTimeUp {
-                        Text("没有符合条件的题目")
-                            .font(.system(size: 15))
-                            .foregroundColor(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 36)
-                    }
-                    ForEach(visibleRows) { row in
-                        rowView(row, paper: paper)
-                    }
-                    if loadedRowLimit < allRows.count {
-                        HStack {
-                            Spacer()
-                            ProgressView()
-                                .padding(.vertical, 12)
-                            Spacer()
-                        }
-                        .onAppear {
-                            loadedRowLimit += 60
-                        }
+            .sheet(isPresented: $showQuestionMap) {
+                questionMapSheet(paper: paper, questions: allQuestions, proxy: proxy)
+            }
+            .onChange(of: reviewFilter) { _, _ in
+                let navigable = navigableQuestions(for: paper, all: allQuestions)
+                if let currentQuestionID, navigable.contains(where: { $0.id == currentQuestionID }) { return }
+                guard let first = navigable.first else {
+                    currentQuestionID = nil
+                    return
+                }
+                currentQuestionID = first.id
+                guard let anchor = questionAnchor(for: first, in: paper) else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        proxy.scrollTo(anchor.rowID, anchor: .top)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 28)
             }
         }
+    }
+
+    // MARK: - 题号导航与答题卡
+
+    private func analysisBinding(for questionID: String) -> Binding<Bool> {
+        Binding(
+            get: { expandedAnalysisKeys.contains(questionID) },
+            set: { newValue in
+                if newValue {
+                    expandedAnalysisKeys.insert(questionID)
+                } else {
+                    expandedAnalysisKeys.remove(questionID)
+                }
+            }
+        )
+    }
+
+    private func orderedQuestions(in paper: ExamPaper) -> [ExamQuestion] {
+        paper.outline.flatMap { section in
+            section.items.compactMap { item in
+                if case .question(let question) = item { return question }
+                return nil
+            }
+        }
+    }
+
+    private func questionAnchor(for question: ExamQuestion, in paper: ExamPaper) -> ExamQuestionAnchorInfo? {
+        for section in paper.outline {
+            var lastMaterialID: String?
+            for item in section.items {
+                switch item {
+                case .material(let material):
+                    lastMaterialID = material.id
+                case .question(let itemQuestion):
+                    guard itemQuestion.id == question.id else { continue }
+                    let rowID: String
+                    if section.category == .listening, let materialID = lastMaterialID {
+                        rowID = "lg-\(materialID)"
+                    } else {
+                        rowID = "q-\(itemQuestion.id)"
+                    }
+                    return ExamQuestionAnchorInfo(category: section.category, rowID: rowID, materialID: lastMaterialID)
+                }
+            }
+        }
+        return nil
+    }
+
+    private func navigableQuestions(for paper: ExamPaper, all questions: [ExamQuestion]) -> [ExamQuestion] {
+        guard let filter = activeReviewFilter, filter != .all else { return questions }
+        return questions.filter { matchesReviewFilter($0, filter: filter) }
+    }
+
+    private func jumpToQuestion(
+        _ question: ExamQuestion,
+        in paper: ExamPaper,
+        proxy: ScrollViewProxy,
+        dismissSheet: Bool = false
+    ) {
+        guard let anchor = questionAnchor(for: question, in: paper) else { return }
+        let previousID = currentQuestionID
+        if dismissSheet { showQuestionMap = false }
+
+        if !expandedCategories.contains(anchor.category) {
+            expandedCategories.insert(anchor.category)
+        }
+        if let filter = activeReviewFilter, filter != .all, !matchesReviewFilter(question, filter: filter) {
+            reviewFilter = .all
+        }
+        // 练习模式切题：收起上一题解析；跨材料时同时收起上一材料的原文 / 译文。
+        if !isExam, let previousID, previousID != question.id {
+            expandedAnalysisKeys.remove(previousID)
+            if let previousQuestion = orderedQuestions(in: paper).first(where: { $0.id == previousID }),
+               let previousAnchor = questionAnchor(for: previousQuestion, in: paper),
+               previousAnchor.materialID != anchor.materialID,
+               let previousMaterialID = previousAnchor.materialID {
+                expandedTextKeys = Set(expandedTextKeys.filter { !$0.hasPrefix("\(previousMaterialID):") })
+            }
+        }
+
+        currentQuestionID = question.id
+        loadedRowLimit = max(loadedRowLimit, 300)
+        let delay: TimeInterval = dismissSheet ? 0.38 : 0.06
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                proxy.scrollTo(anchor.rowID, anchor: .top)
+            }
+        }
+    }
+
+    private func moveQuestion(
+        step: Int,
+        in paper: ExamPaper,
+        navigable: [ExamQuestion],
+        proxy: ScrollViewProxy
+    ) {
+        guard !navigable.isEmpty else { return }
+        let currentIndex = currentQuestionID.flatMap { id in
+            navigable.firstIndex(where: { $0.id == id })
+        }
+        let target: ExamQuestion?
+        if let currentIndex {
+            let newIndex = currentIndex + step
+            guard navigable.indices.contains(newIndex) else { return }
+            target = navigable[newIndex]
+        } else if step > 0 {
+            target = navigable.first
+        } else {
+            target = navigable.last
+        }
+        if let target {
+            jumpToQuestion(target, in: paper, proxy: proxy)
+        }
+    }
+
+    private func questionNavigatorBar(
+        paper: ExamPaper,
+        questions: [ExamQuestion],
+        proxy: ScrollViewProxy
+    ) -> some View {
+        let navigable = navigableQuestions(for: paper, all: questions)
+        let currentIndex = currentQuestionID.flatMap { id in
+            navigable.firstIndex(where: { $0.id == id })
+        }
+        let displayQuestion = currentQuestionID.flatMap { id in
+            questions.first(where: { $0.id == id })
+        } ?? questions.first
+        let canPrevious = currentIndex.map { $0 > 0 } ?? false
+        let canNext: Bool = {
+            guard !navigable.isEmpty else { return false }
+            if let currentIndex { return currentIndex < navigable.count - 1 }
+            return true
+        }()
+
+        return HStack(spacing: 8) {
+            Button {
+                moveQuestion(step: -1, in: paper, navigable: navigable, proxy: proxy)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 34, height: 34)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.softFill))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canPrevious)
+            .opacity(canPrevious ? 1 : 0.35)
+            .accessibilityLabel("上一题")
+
+            Button {
+                showQuestionMap = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 13, weight: .semibold))
+                    if let displayQuestion {
+                        Text("第 \(displayQuestion.number) 题")
+                            .font(.system(size: 14, weight: .semibold))
+                            .monospacedDigit()
+                        Text("/ \(questions.count) 题")
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                            .monospacedDigit()
+                    } else {
+                        Text("答题卡")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.secondary)
+                }
+                .foregroundColor(.primary)
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+                .frame(maxWidth: .infinity)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.softFill))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("打开答题卡")
+
+            Button {
+                moveQuestion(step: 1, in: paper, navigable: navigable, proxy: proxy)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 34, height: 34)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.softFill))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canNext)
+            .opacity(canNext ? 1 : 0.35)
+            .accessibilityLabel("下一题")
+        }
+    }
+
+    private func selectedAnswer(for question: ExamQuestion) -> Int? {
+        isExam ? examAnswers[question.id] : progress.answer(examID: examID, questionID: question.id)
+    }
+
+    private func questionMapStatus(for question: ExamQuestion) -> ExamQuestionMapStatus {
+        guard let selected = selectedAnswer(for: question) else { return .unanswered }
+        if isExam, !examTimeUp { return .answered }
+        let correct = Int(question.block.rightAnswer ?? "") ?? -1
+        return selected == correct ? .correct : .wrong
+    }
+
+    private func questionMapSheet(
+        paper: ExamPaper,
+        questions: [ExamQuestion],
+        proxy: ScrollViewProxy
+    ) -> some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 5)
+        let showAnswers = !isExam || examTimeUp
+        return NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 14) {
+                        questionMapLegendItem(title: "未答", color: nil)
+                        if showAnswers {
+                            questionMapLegendItem(title: "正确", color: Color.doneGreen)
+                            questionMapLegendItem(title: "错误", color: Color.brandAccent)
+                        } else {
+                            questionMapLegendItem(title: "已答", color: Color.optionSelected)
+                        }
+                        Spacer(minLength: 0)
+                        Text("\(questions.filter { selectedAnswer(for: $0) != nil }.count)/\(questions.count)")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.secondary)
+                            .monospacedDigit()
+                    }
+                    .padding(.horizontal, 2)
+
+                    ForEach(ExamCategory.allCases) { category in
+                        let categoryQuestions = questions.filter { $0.category == category }
+                        if !categoryQuestions.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: category.icon)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(.brandAccent)
+                                    Text(category.title)
+                                        .font(.system(size: 15, weight: .semibold))
+                                    Spacer(minLength: 0)
+                                    Text("\(categoryQuestions.filter { selectedAnswer(for: $0) != nil }.count)/\(categoryQuestions.count)")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(.secondary)
+                                        .monospacedDigit()
+                                }
+                                LazyVGrid(columns: columns, spacing: 10) {
+                                    ForEach(categoryQuestions) { question in
+                                        questionMapCell(question, in: paper, proxy: proxy)
+                                    }
+                                }
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card))
+                        }
+                    }
+
+                    Text("星标为已收藏，书签为已加入错题本")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 2)
+                }
+                .padding(16)
+            }
+            .background(AppBackground())
+            .navigationTitle("答题卡")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("收起展开项") {
+                        expandedTextKeys.removeAll()
+                        expandedAnalysisKeys.removeAll()
+                        showQuestionMap = false
+                    }
+                    .disabled(expandedTextKeys.isEmpty && expandedAnalysisKeys.isEmpty)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { showQuestionMap = false }
+                }
+            }
+        }
+        .presentationDragIndicator(.visible)
+    }
+
+    private func questionMapLegendItem(title: String, color: Color?) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(color?.opacity(0.22) ?? Color.softFill)
+                .frame(width: 9, height: 9)
+                .overlay(Circle().stroke(color ?? Color.primary.opacity(0.18), lineWidth: 1))
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundColor(.secondary)
+        }
+    }
+
+    private func questionMapCell(
+        _ question: ExamQuestion,
+        in paper: ExamPaper,
+        proxy: ScrollViewProxy
+    ) -> some View {
+        let status = questionMapStatus(for: question)
+        let entryID = "exam:\(examID):\(question.id)"
+        let isFavorite = store.isFavorite(entryID)
+        let isInWrongBook = store.isInWrongBook(entryID)
+        let isCurrent = currentQuestionID == question.id
+        let foreground: Color
+        let background: Color
+        switch status {
+        case .unanswered:
+            foreground = .secondary
+            background = Color.softFill
+        case .answered:
+            foreground = .optionSelected
+            background = Color.optionSelected.opacity(0.16)
+        case .correct:
+            foreground = .doneGreen
+            background = Color.doneGreen.opacity(0.16)
+        case .wrong:
+            foreground = .brandAccent
+            background = Color.brandAccent.opacity(0.16)
+        }
+        return Button {
+            jumpToQuestion(question, in: paper, proxy: proxy, dismissSheet: true)
+        } label: {
+            Text("\(question.number)")
+                .font(.system(size: 14, weight: .semibold))
+                .monospacedDigit()
+                .foregroundColor(foreground)
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(background))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(
+                            isCurrent ? Color.primary.opacity(0.55) : Color.primary.opacity(0.06),
+                            lineWidth: isCurrent ? 1.5 : 0.5
+                        )
+                )
+                .overlay(alignment: .topTrailing) {
+                    if isFavorite || isInWrongBook {
+                        HStack(spacing: 1) {
+                            if isFavorite {
+                                Image(systemName: "star.fill")
+                                    .foregroundColor(.brandAccent)
+                            }
+                            if isInWrongBook {
+                                Image(systemName: "bookmark.fill")
+                                    .foregroundColor(.optionSelected)
+                            }
+                        }
+                        .font(.system(size: 7, weight: .bold))
+                        .padding(3)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("第 \(question.number) 题")
     }
 
     private var startExamBar: some View {
@@ -216,6 +615,7 @@ struct ExamDetailView: View {
         examResult = nil
         reviewFilter = .all
         expandedTextKeys = []
+        expandedAnalysisKeys = []
         examStarted = true
         examPlayer.stop()
         loadedRowLimit = max(loadedRowLimit, 120)
@@ -231,7 +631,10 @@ struct ExamDetailView: View {
         examResult = nil
         reviewFilter = .all
         expandedTextKeys = []
+        expandedAnalysisKeys = []
         expandedCategories = []
+        currentQuestionID = nil
+        showQuestionMap = false
     }
 
     /// 交卷或时间到：锁定答案、记录成绩并立即进入评卷模式。
@@ -471,6 +874,7 @@ struct ExamDetailView: View {
                 examFinished: examTimeUp,
                 locked: isExam && (!examStarted || examTimeUp || examPaused),
                 selectedFor: { qid in isExam ? examAnswers[qid] : progress.answer(examID: examID, questionID: qid) },
+                analysisExpanded: { qid in analysisBinding(for: qid) },
                 onChoose: { index, question in choose(index, for: question) },
                 showScript: textBinding(key: "\(material.id):script"),
                 showTranslation: textBinding(key: "\(material.id):translation"),
@@ -478,6 +882,15 @@ struct ExamDetailView: View {
                 clipPlayer: clipPlayer,
                 onWillPlayClip: { player.pause() }
             )
+            .onAppear {
+                // 答题卡跳到听力组内某题时保留该题号，不被组内第一题覆盖。
+                if let currentQuestionID, questions.contains(where: { $0.id == currentQuestionID }) {
+                    return
+                }
+                if let first = questions.first, currentQuestionID != first.id {
+                    currentQuestionID = first.id
+                }
+            }
         case .question(let question, let selected, let correct, let text, let material):
             ExamQuestionCard(
                 exam: exam,
@@ -490,8 +903,14 @@ struct ExamDetailView: View {
                 isExam: isExam,
                 examFinished: examTimeUp,
                 locked: isExam && (!examStarted || examTimeUp || examPaused),
+                analysisExpanded: analysisBinding(for: question.id),
                 onChoose: { index in choose(index, for: question) }
             )
+            .onAppear {
+                if currentQuestionID != question.id {
+                    currentQuestionID = question.id
+                }
+            }
         }
     }
 
@@ -534,6 +953,7 @@ struct ExamDetailView: View {
     }
 
     private func choose(_ index: Int, for question: ExamQuestion) {
+        currentQuestionID = question.id
         if isExam {
             guard examStarted, !examTimeUp, !examPaused else { return }
             examAnswers[question.id] = index
@@ -960,6 +1380,7 @@ private struct ExamListeningGroupCard: View {
     let examFinished: Bool
     let locked: Bool
     let selectedFor: (String) -> Int?
+    let analysisExpanded: (String) -> Binding<Bool>
     let onChoose: (Int, ExamQuestion) -> Void
     @Binding var showScript: Bool
     @Binding var showTranslation: Bool
@@ -1033,6 +1454,7 @@ private struct ExamListeningGroupCard: View {
                     examFinished: examFinished,
                     locked: locked,
                     showsCard: false,
+                    analysisExpanded: analysisExpanded(question.id),
                     onChoose: { onChoose($0, question) }
                 )
                 if offset + 1 < questions.count {
@@ -1063,13 +1485,13 @@ private struct ExamQuestionCard: View {
     let locked: Bool
     /// 是否在听力分组内嵌显示（内嵌时不单独绘制卡片背景）。
     var showsCard: Bool = true
+    @Binding var analysisExpanded: Bool
     let onChoose: (Int) -> Void
 
     @State private var aiText: String?
     @State private var aiError: String?
     @State private var aiLoading = false
     @State private var aiExpanded = false
-    @State private var analysisExpanded = false
     @State private var showNote = false
 
     private var examID: String { exam.examID ?? exam.key }
@@ -1447,6 +1869,21 @@ private struct ExamQuestionCard: View {
         .buttonStyle(.plain)
         .disabled(isExam ? locked : (selected != nil && selected == correct))
     }
+}
+
+// MARK: - 答题卡辅助
+
+private enum ExamQuestionMapStatus {
+    case unanswered
+    case answered
+    case correct
+    case wrong
+}
+
+private struct ExamQuestionAnchorInfo {
+    let category: ExamCategory
+    let rowID: String
+    let materialID: String?
 }
 
 // MARK: - 评卷筛选
