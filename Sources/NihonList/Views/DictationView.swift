@@ -386,6 +386,10 @@ struct DictationView: View {
         DictationGlassGroup(spacing: 8) {
             HStack(spacing: 8) {
                 glassTextButton("完成") { dismiss() }
+                // 与右侧「设置 + 沉浸」等宽，保证中间标题真正居中。
+                Color.clear
+                    .frame(width: 40, height: 40)
+                    .accessibilityHidden(true)
                 Spacer(minLength: 0)
                 Text("\(title) · 听写")
                     .font(.system(size: 15, weight: .semibold))
@@ -438,42 +442,46 @@ struct DictationView: View {
             let wordVisible = contentMode != .chineseOnly || controller.showMeaning
             let meaningVisible = contentMode != .japaneseOnly || controller.showMeaning
             VStack(spacing: 14) {
-                VStack(spacing: 16) {
-                    if wordVisible {
-                        VStack(spacing: 8) {
-                            Text(w.w)
-                                .font(.system(size: 56, weight: .medium))
-                                .minimumScaleFactor(0.45)
-                                .lineLimit(1)
-                                .padding(.horizontal, 12)
-                            if w.k != w.w {
-                                Text(w.k)
-                                    .font(.system(size: 20))
-                                    .foregroundColor(.secondary)
+                // 玻璃卡片保持稳定，只在拖拽时跟手；切词仅让内部文字淡入 / 轻移。
+                ZStack {
+                    VStack(spacing: 16) {
+                        if wordVisible {
+                            VStack(spacing: 8) {
+                                Text(w.w)
+                                    .font(.system(size: 56, weight: .medium))
+                                    .minimumScaleFactor(0.45)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 12)
+                                if w.k != w.w {
+                                    Text(w.k)
+                                        .font(.system(size: 20))
+                                        .foregroundColor(.secondary)
+                                }
                             }
                         }
+                        if meaningVisible {
+                            Text(store.meaning(for: w))
+                                .font(.system(size: 20))
+                                .foregroundColor(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 12)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if !wordVisible {
+                            Text("轻点显示单词")
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
+                        if !meaningVisible {
+                            Text("轻点显示释义")
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
                     }
-                    if meaningVisible {
-                        Text(store.meaning(for: w))
-                            .font(.system(size: 20))
-                            .foregroundColor(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 12)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if !wordVisible {
-                        Text("轻点显示单词")
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
-                    }
-                    if !meaningVisible {
-                        Text("轻点显示释义")
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
-                    }
+                    .id(w.id)
+                    .transition(wordTransition)
                 }
-                .id(w.id)
-                .transition(wordTransition)
+                .animation(wordChangeAnimation, value: controller.currentWord?.id)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 28)
                 .frame(maxWidth: wideLayout ? 620 : .infinity)
@@ -493,7 +501,6 @@ struct DictationView: View {
             .frame(maxWidth: contentMaxWidth)
             .frame(minHeight: 300)
             .contentShape(Rectangle())
-            .animation(wordChangeAnimation, value: controller.currentWord?.id)
             .onTapGesture {
                 withAnimation(fadeAnimation) { controller.showMeaning.toggle() }
             }
@@ -549,11 +556,11 @@ struct DictationView: View {
                     bottomTextButton("随机", icon: "shuffle", accessibility: "随机切词") {
                         controller.shufflePlaylist()
                     }
-                    bottomTextButton("重播", icon: "arrow.clockwise", accessibility: "重播当前词") {
-                        controller.replay()
-                    }
                     bottomTextButton("播放列表", icon: "list.bullet", accessibility: "播放列表") {
                         showPlaylist = true
+                    }
+                    bottomTextButton("重播", icon: "arrow.clockwise", accessibility: "重播当前词") {
+                        controller.replay()
                     }
                 }
             }

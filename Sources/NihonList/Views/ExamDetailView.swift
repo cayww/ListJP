@@ -116,7 +116,6 @@ struct ExamDetailView: View {
         .animation(appAnimationsEnabled ? MotionSpec.state : nil, value: loader.paper != nil)
         .animation(appAnimationsEnabled ? MotionSpec.state : nil, value: loader.isLoading)
         .background(AppBackground())
-        .navigationTitle(exam.title)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             restoreExamSessionIfNeeded()

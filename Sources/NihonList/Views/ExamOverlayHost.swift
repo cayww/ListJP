@@ -55,7 +55,6 @@ struct ExamOverlayHost: View {
         if usesNavigationChrome {
             NavigationStack {
                 ExamOverviewView(exam: exam)
-                    .navigationTitle(exam.title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
@@ -68,7 +67,6 @@ struct ExamOverlayHost: View {
         } else {
             VStack(spacing: 0) {
                 inlineHeader(
-                    title: exam.title,
                     backLabel: "返回试卷列表",
                     canGoBack: true
                 ) {
@@ -105,7 +103,6 @@ struct ExamOverlayHost: View {
             let canGoBack = !(active && examPresenter.examRunning)
             VStack(spacing: 0) {
                 inlineHeader(
-                    title: session.exam.title,
                     backLabel: "返回试卷信息",
                     canGoBack: canGoBack
                 ) {
@@ -140,23 +137,15 @@ struct ExamOverlayHost: View {
         .accessibilityLabel(label)
     }
 
-    /// iPad 分栏内自绘的顶部栏：与系统 inline 导航栏保持一致的返回按钮与居中标题。
+    /// iPad 分栏内自绘的顶部栏：只保留返回按钮，不显示居中标题。
     private func inlineHeader(
-        title: String,
         backLabel: String,
         canGoBack: Bool,
         onBack: @escaping () -> Void
     ) -> some View {
-        ZStack {
-            Text(title)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(.primary)
-                .lineLimit(1)
-                .padding(.horizontal, 56)
-            HStack {
-                backButton(label: backLabel, canGoBack: canGoBack, onBack: onBack)
-                Spacer(minLength: 0)
-            }
+        HStack {
+            backButton(label: backLabel, canGoBack: canGoBack, onBack: onBack)
+            Spacer(minLength: 0)
         }
         .frame(height: 52)
         .padding(.horizontal, 8)

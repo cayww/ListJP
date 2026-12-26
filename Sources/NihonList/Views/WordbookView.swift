@@ -15,7 +15,6 @@ struct WordbookView: View {
     @State private var settledQuery = ""
     @State private var editing: VocabWord?
     @State private var detailWord: VocabWord?
-    @State private var pendingRemove: VocabWord?
 
     @State private var items: [WordbookItem] = []
     @State private var totalCount = 0
@@ -70,7 +69,11 @@ struct WordbookView: View {
                                     }
                                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                         Button(role: .destructive) {
-                                            pendingRemove = item.word
+                                            withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                                                store.unstar(item.word)
+                                                rebuild()
+                                            }
+                                            ToolHaptic.tap()
                                         } label: {
                                             Label("移出", systemImage: "minus.circle")
                                         }
@@ -115,27 +118,6 @@ struct WordbookView: View {
             .onDebouncedSearch(query) { value in settledQuery = value }
             .sheet(item: $editing) { word in MeaningEditor(word: word) }
             .sheet(item: $detailWord) { word in DictionarySheet(word: word) }
-            .confirmationDialog(
-                "移出生词本？",
-                isPresented: Binding(
-                    get: { pendingRemove != nil },
-                    set: { if !$0 { pendingRemove = nil } }
-                ),
-                titleVisibility: .visible,
-                presenting: pendingRemove
-            ) { word in
-                Button("移出", role: .destructive) {
-                    withAnimation(motionAllowed ? MotionSpec.state : nil) {
-                        store.unstar(word)
-                        rebuild()
-                    }
-                    ToolHaptic.tap()
-                    pendingRemove = nil
-                }
-                Button("取消", role: .cancel) { pendingRemove = nil }
-            } message: { word in
-                Text("「\(word.w)」将从生词本移出。")
-            }
         }
         .presentationDragIndicator(.visible)
     }

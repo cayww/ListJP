@@ -14,7 +14,6 @@ struct GrammarBookView: View {
     @State private var query = ""
     @State private var settledQuery = ""
     @State private var detailPoint: GrammarPoint?
-    @State private var pendingRemove: GrammarPoint?
 
     @State private var items: [GrammarBookItem] = []
     @State private var totalCount = 0
@@ -63,7 +62,11 @@ struct GrammarBookView: View {
                                     .buttonStyle(.plain)
                                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                         Button(role: .destructive) {
-                                            pendingRemove = item.point
+                                            withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                                                store.toggleGrammarStarred(item.point.id)
+                                                rebuild()
+                                            }
+                                            ToolHaptic.tap()
                                         } label: {
                                             Label("移出", systemImage: "minus.circle")
                                         }
@@ -120,27 +123,6 @@ struct GrammarBookView: View {
             }
         }
         .presentationDragIndicator(.visible)
-        .confirmationDialog(
-            "移出语法本？",
-            isPresented: Binding(
-                get: { pendingRemove != nil },
-                set: { if !$0 { pendingRemove = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingRemove
-        ) { point in
-            Button("移出", role: .destructive) {
-                withAnimation(motionAllowed ? MotionSpec.state : nil) {
-                    store.toggleGrammarStarred(point.id)
-                    rebuild()
-                }
-                ToolHaptic.tap()
-                pendingRemove = nil
-            }
-            Button("取消", role: .cancel) { pendingRemove = nil }
-        } message: { point in
-            Text("「\(point.pattern)」将从语法本移除。")
-        }
     }
 
     private var searchSummary: String {
