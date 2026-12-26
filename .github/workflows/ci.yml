@@ -53,7 +53,7 @@ jobs:
           grammar = json.load(open("Sources/NihonList/Resources/grammar.json", encoding="utf-8"))
           grammar_ext = json.load(open("Sources/NihonList/Resources/grammar_ext.json", encoding="utf-8"))
           ids = {i["id"] for i in grammar["items"]} | {i["id"] for i in grammar_ext["items"]}
-          assert data["count"] == len(items) == 6315, data["count"]
+          assert data["count"] == len(items) == 6314, data["count"]
           # 多形式语法会按形式拆成多道题（共享同一个语法 id，题干与答案不同），按 (id, 题干, 读音) 判重
           assert len({(i["id"], i["question"], i["answerKana"]) for i in items}) == len(items), "duplicate (id, question, answerKana)"
           for i in items:
