@@ -172,14 +172,10 @@ struct ExamRecordsView: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.brandAccent)
             }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.secondary.opacity(0.15)).frame(height: 6)
-                    Capsule().fill(Color.brandAccent)
-                        .frame(width: geo.size.width * (answered > 0 ? Double(correct) / Double(answered) : 0), height: 6)
-                }
-            }
-            .frame(height: 6)
+            GrowingProgressBar(
+                fraction: answered > 0 ? Double(correct) / Double(answered) : 0,
+                height: 6
+            )
             Text("答对 \(correct) / 作答 \(answered) / 共 \(total) 题")
                 .font(.system(size: 12))
                 .foregroundColor(.secondary)

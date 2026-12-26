@@ -4,6 +4,11 @@ import SwiftUI
 struct StudyView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var chipNamespace
+
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     @State private var showPlan = false
     @State private var showDictation = false
@@ -813,6 +818,7 @@ struct StudyView: View {
                         // 只完成部分任务时用绿色对勾表示该词单已完成。
                         if allDone {
                             CompletionStamp()
+                                .transition(motionAllowed ? .scale(scale: 0.8).combined(with: .opacity) : .identity)
                         } else {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 20))
@@ -825,7 +831,9 @@ struct StudyView: View {
                     .padding(.vertical, 12)
                 } else if t.id == task?.id {
                     Button {
-                        store.checkIn(t)
+                        withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                            store.checkIn(t)
+                        }
                         ToolHaptic.success()
                     } label: {
                         Text(t.actionTitle)
@@ -836,7 +844,7 @@ struct StudyView: View {
                             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentFill))
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableButtonStyle())
                 }
                 if allDone {
                     Text(footerHintText)
@@ -892,7 +900,9 @@ struct StudyView: View {
     private func taskChip(_ t: StudyTask) -> some View {
         let selected = task?.id == t.id
         return Button {
-            store.select(t)
+            withAnimation(motionAllowed ? MotionSpec.selection : nil) {
+                store.select(t)
+            }
             revealed.removeAll()
         } label: {
             HStack(spacing: 4) {
@@ -906,10 +916,16 @@ struct StudyView: View {
             .foregroundColor(t.done ? .doneGreen : (selected ? .brandAccent : .primary))
             .padding(.horizontal, 12)
             .frame(height: 34)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(selected ? Color.brandAccent.opacity(0.14) : Color.card)
-            )
+            .background {
+                if selected {
+                    Capsule(style: .continuous)
+                        .fill(Color.brandAccent.opacity(0.14))
+                        .matchedGeometryEffect(id: "selectedTaskChip", in: chipNamespace)
+                } else {
+                    Capsule(style: .continuous)
+                        .fill(Color.card)
+                }
+            }
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -946,7 +962,7 @@ struct StudyView: View {
     }
 
     private func toggleReveal(_ id: String) {
-        withAnimation(.easeInOut(duration: 0.15)) {
+        withAnimation(motionAllowed ? MotionSpec.quick : nil) {
             if revealed.contains(id) {
                 revealed.remove(id)
             } else {

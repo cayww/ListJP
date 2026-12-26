@@ -5,6 +5,9 @@ import SwiftUI
 struct NoteEditorView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     let noteKey: String
     let title: String
@@ -302,7 +305,7 @@ struct NoteEditorView: View {
     private func questionContextCard(_ ctx: ExamNoteContext, maxContentHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(motionAllowed ? MotionSpec.quick : nil) {
                     contextExpanded.toggle()
                 }
             } label: {

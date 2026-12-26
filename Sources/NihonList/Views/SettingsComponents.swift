@@ -60,9 +60,12 @@ struct SettingsDisclosureHeader: View {
     let summary: String
     @Binding var isExpanded: Bool
 
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(appAnimationsEnabled && !reduceMotion ? MotionSpec.quick : nil) {
                 isExpanded.toggle()
             }
         } label: {

@@ -9,7 +9,14 @@ struct ExamStudyView: View {
     @AppStorage("examSortNewestFirst") private var sortNewestFirst: Bool = true
     @EnvironmentObject private var examPresenter: ExamDetailPresenter
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sheetItem: ExamSheet?
+
+    private var canSlide: Bool { appAnimationsEnabled && !reduceMotion }
+    private var transitionAnimation: Animation? {
+        appAnimationsEnabled ? (reduceMotion ? MotionSpec.quick : MotionSpec.screen) : nil
+    }
 
     private enum ExamSheet: String, Identifiable {
         case search
@@ -353,14 +360,17 @@ struct ExamStudyView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .opacity(isShowingExam ? 0 : 1)
+        .offset(x: isShowingExam && canSlide ? -14 : 0)
         .allowsHitTesting(!isShowingExam)
         .accessibilityHidden(isShowingExam)
         .overlay {
             ExamOverlayHost(usesNavigationChrome: false)
                 .opacity(isShowingExam ? 1 : 0)
+                .offset(x: isShowingExam ? 0 : (canSlide ? 14 : 0))
                 .allowsHitTesting(isShowingExam)
                 .accessibilityHidden(!isShowingExam)
         }
+        .animation(transitionAnimation, value: isShowingExam)
     }
 
     private var mainHeader: some View {

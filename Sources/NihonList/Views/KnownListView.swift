@@ -4,6 +4,10 @@ import SwiftUI
 struct KnownListView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     let listIndex: Int
 
@@ -78,7 +82,9 @@ struct KnownListView: View {
     }
 
     private func cancel(_ word: VocabWord) {
-        store.restoreKnown(wordID: word.id, listIndex: listIndex)
+        withAnimation(motionAllowed ? MotionSpec.state : nil) {
+            store.restoreKnown(wordID: word.id, listIndex: listIndex)
+        }
         ToolHaptic.success()
         store.toast = "已取消掌握，已恢复到词单"
     }

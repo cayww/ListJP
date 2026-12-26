@@ -8,6 +8,7 @@ private struct SpellTile: Identifiable, Equatable {
 private struct SavedSpellState {
     let tiles: [SpellTile]
     let picked: [String]
+    let pickedTileIDs: [String]
     let solved: Bool
     let showHint: Bool
 }
@@ -17,13 +18,20 @@ struct SpellingView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var tileNamespace
+
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     @State private var scope: QuizScope = .current
     @State private var queue: [VocabWord] = []
     @State private var index = 0
     @State private var tiles: [SpellTile] = []
     @State private var picked: [String] = []
+    @State private var pickedTileIDs: [String] = []
     @State private var wrongTileID: String?
+    @State private var shakeCounts: [String: Int] = [:]
     @State private var solved = false
     @State private var correctCount = 0
     @State private var wrongCount = 0
@@ -144,19 +152,17 @@ struct SpellingView: View {
                 HStack(spacing: 6) {
                     ForEach(Array(chars.enumerated()), id: \.offset) { i, _ in
                         let isPicked = i < picked.count
-                        let hintChar = showHint && i == picked.count ? chars[i] : ""
-                        Text(isPicked ? picked[i] : (hintChar.isEmpty ? " " : hintChar))
-                            .font(.system(size: 26, weight: .medium))
-                            .foregroundColor(isPicked ? .brandBlue : (hintChar.isEmpty ? .clear : .secondary))
-                            .frame(minWidth: 36, minHeight: 48)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(showHint && i == picked.count ? Color.brandBlue.opacity(0.07) : Color.softFill)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .stroke(showHint && i == picked.count ? Color.brandBlue.opacity(0.4) : Color.clear, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                            )
+                        let hint = showHint && i == picked.count
+                        let hintChar = hint ? chars[i] : ""
+                        let matchedID: String? = (isPicked && i < pickedTileIDs.count)
+                            ? "spell-\(pickedTileIDs[i])"
+                            : nil
+                        slotCell(
+                            text: isPicked ? picked[i] : (hintChar.isEmpty ? " " : hintChar),
+                            isPicked: isPicked,
+                            isHint: hint,
+                            matchedID: matchedID
+                        )
                     }
                 }
                 .padding(.horizontal, 16)
@@ -188,13 +194,15 @@ struct SpellingView: View {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .fill(wrongTileID == tile.id ? Color.red.opacity(0.22) : Color.softFill)
                             )
+                            .matchedGeometryEffect(id: "spell-\(tile.id)", in: tileNamespace)
+                            .modifier(ShakeEffect(animatableData: CGFloat(shakeCounts[tile.id] ?? 0)))
                     }
                     .buttonStyle(.plain)
                     .disabled(solved)
                 }
             }
             .padding(.horizontal, 16)
-            .animation(.easeInOut(duration: 0.15), value: tiles.count)
+            .animation(motionAllowed ? MotionSpec.state : nil, value: tiles.count)
 
             HStack(spacing: 10) {
                 Button {
@@ -244,6 +252,32 @@ struct SpellingView: View {
         .frame(maxWidth: .infinity)
     }
 
+    @ViewBuilder
+    private func slotCell(
+        text: String,
+        isPicked: Bool,
+        isHint: Bool,
+        matchedID: String?
+    ) -> some View {
+        let base = Text(text)
+            .font(.system(size: 26, weight: .medium))
+            .foregroundColor(isPicked ? .brandBlue : (isHint ? .secondary : .clear))
+            .frame(minWidth: 36, minHeight: 48)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isHint ? Color.brandBlue.opacity(0.07) : Color.softFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(isHint ? Color.brandBlue.opacity(0.4) : Color.clear, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            )
+        if let matchedID {
+            base.matchedGeometryEffect(id: matchedID, in: tileNamespace)
+        } else {
+            base
+        }
+    }
+
     /// 拼写完成后同时展示书写形（汉字/混合）与假名形，并附音调。
     private func solvedAnswerView(_ w: VocabWord) -> some View {
         let hasKanjiForm = w.w != w.k
@@ -280,9 +314,7 @@ struct SpellingView: View {
 
     private var summaryView: some View {
         VStack(spacing: 16) {
-            Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 48))
-                .foregroundColor(.doneGreen)
+            CompletionSeal()
             Text("拼词练习完成")
                 .font(.system(size: 22, weight: .bold))
             Text("正确 \(correctCount) 题 · 错误 \(wrongCount) 次")
@@ -324,9 +356,11 @@ struct SpellingView: View {
     /// 载入当前题：优先恢复该题已保存的作答进度，否则生成新卡片。
     private func loadCurrent() {
         wrongTileID = nil
+        shakeCounts = [:]
         guard current != nil else {
             tiles = []
             picked = []
+            pickedTileIDs = []
             solved = false
             showHint = false
             return
@@ -334,11 +368,13 @@ struct SpellingView: View {
         if let saved = savedStates[index] {
             tiles = saved.tiles
             picked = saved.picked
+            pickedTileIDs = saved.pickedTileIDs
             solved = saved.solved
             showHint = saved.showHint
             return
         }
         picked = []
+        pickedTileIDs = []
         solved = false
         showHint = false
         let chars = target
@@ -357,7 +393,13 @@ struct SpellingView: View {
 
     private func saveCurrent() {
         guard current != nil else { return }
-        savedStates[index] = SavedSpellState(tiles: tiles, picked: picked, solved: solved, showHint: showHint)
+        savedStates[index] = SavedSpellState(
+            tiles: tiles,
+            picked: picked,
+            pickedTileIDs: pickedTileIDs,
+            solved: solved,
+            showHint: showHint
+        )
     }
 
     private func handleTap(_ tile: SpellTile) {
@@ -366,18 +408,30 @@ struct SpellingView: View {
         guard picked.count < chars.count else { return }
         let expected = chars[picked.count]
         if tile.ch == expected {
-            picked.append(tile.ch)
-            tiles.removeAll { $0.id == tile.id }
+            withAnimation(motionAllowed ? MotionSpec.selection : nil) {
+                picked.append(tile.ch)
+                pickedTileIDs.append(tile.id)
+                tiles.removeAll { $0.id == tile.id }
+                if picked.count == chars.count {
+                    solved = true
+                    correctCount += 1
+                }
+            }
             ToolHaptic.tap()
             if picked.count == chars.count {
-                solved = true
-                correctCount += 1
                 ToolHaptic.success()
             }
         } else {
             wrongCount += 1
             ToolHaptic.warning()
-            wrongTileID = tile.id
+            if motionAllowed {
+                withAnimation(MotionSpec.quick) { wrongTileID = tile.id }
+                withAnimation(.linear(duration: 0.28)) {
+                    shakeCounts[tile.id, default: 0] += 1
+                }
+            } else {
+                wrongTileID = tile.id
+            }
             let tid = tile.id
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                 if wrongTileID == tid { wrongTileID = nil }

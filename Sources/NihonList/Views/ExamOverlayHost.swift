@@ -5,8 +5,23 @@ import SwiftUI
 /// 改用自绘顶部返回栏，避免 NavigationStack 的顶部安全区影响外层 TabView 导致真题页整体上移。
 struct ExamOverlayHost: View {
     @EnvironmentObject private var examPresenter: ExamDetailPresenter
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// iPad 右侧分栏传 false；默认 true 供 iPhone 全屏覆盖使用。
     var usesNavigationChrome: Bool = true
+
+    private var canSlide: Bool { appAnimationsEnabled && !reduceMotion }
+    private var transitionAnimation: Animation? {
+        appAnimationsEnabled ? (reduceMotion ? MotionSpec.quick : MotionSpec.screen) : nil
+    }
+    private var hostTransition: AnyTransition {
+        .appMotionSlide(
+            edge: .trailing,
+            distance: 14,
+            reduceMotion: reduceMotion,
+            enabled: appAnimationsEnabled
+        )
+    }
 
     var body: some View {
         ZStack {
@@ -14,17 +29,25 @@ struct ExamOverlayHost: View {
                 let active = examPresenter.activeID == "overview:\(exam.id)"
                 overviewHost(exam: exam)
                     .opacity(active ? 1 : 0)
+                    .offset(x: active ? 0 : (canSlide ? 14 : 0))
+                    .animation(transitionAnimation, value: active)
                     .allowsHitTesting(active)
                     .accessibilityHidden(!active)
+                    .transition(hostTransition)
             }
             ForEach(examPresenter.sessions) { session in
                 let active = examPresenter.activeID == "session:\(session.id)"
                 sessionHost(session: session, active: active)
                     .opacity(active ? 1 : 0)
+                    .offset(x: active ? 0 : (canSlide ? 14 : 0))
+                    .animation(transitionAnimation, value: active)
                     .allowsHitTesting(active)
                     .accessibilityHidden(!active)
+                    .transition(hostTransition)
             }
         }
+        .animation(transitionAnimation, value: examPresenter.openedExams.map(\.id))
+        .animation(transitionAnimation, value: examPresenter.sessions.map(\.id))
     }
 
     @ViewBuilder

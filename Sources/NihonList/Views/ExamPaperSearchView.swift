@@ -5,6 +5,9 @@ import SwiftUI
 struct ExamPaperSearchView: View {
     @EnvironmentObject private var presenter: ExamDetailPresenter
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
     @State private var query = ""
     @State private var settledQuery = ""
     @State private var showSearch = true
@@ -149,7 +152,7 @@ struct ExamPaperSearchView: View {
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(motionAllowed ? MotionSpec.quick : nil) {
                         showSearch.toggle()
                         if !showSearch { query = "" }
                     }

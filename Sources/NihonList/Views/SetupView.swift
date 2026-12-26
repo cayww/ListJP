@@ -3,6 +3,11 @@ import SwiftUI
 /// 首次进入引导：选择要学的内容（单词 / 语法）、内容来源与分组设置，底部「开始学习」一次创建计划。
 struct SetupView: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var setupAnimation: Animation? {
+        appAnimationsEnabled ? (reduceMotion ? MotionSpec.quick : MotionSpec.screen) : nil
+    }
 
     /// 记录用户是否在首次引导里选择了「跳过」：跳过时不创建计划，直接进入主界面。
     static let skippedKey = AppStore.setupSkippedKey
@@ -170,7 +175,7 @@ struct SetupView: View {
     /// 跳过首次配置：不建立任何计划，之后可在「单词 / 语法」页或学习计划入口再创建。
     private func skip() {
         ToolHaptic.tap()
-        withAnimation {
+        withAnimation(setupAnimation) {
             setupSkipped = true
         }
     }
@@ -180,7 +185,7 @@ struct SetupView: View {
         setupSkipped = false
         let wordOn = wordEnabled
         let grammarOn = grammarEnabled
-        withAnimation {
+        withAnimation(setupAnimation) {
             if wordOn {
                 _ = store.startPlan(
                     from: effectiveWordSource,

@@ -4,6 +4,9 @@ import SwiftUI
 struct GrammarLibraryView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     let startSearch: Bool
     let masteredOnly: Bool
@@ -278,7 +281,7 @@ struct GrammarLibraryView: View {
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(motionAllowed ? MotionSpec.quick : nil) {
                         showSearch.toggle()
                         if !showSearch { query = "" }
                     }

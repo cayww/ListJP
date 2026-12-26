@@ -17,6 +17,9 @@ struct GrammarStudyView: View {
 struct GrammarPlanStudyView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     @State private var libraryTarget: LibraryTarget?
     @State private var showPlan = false
@@ -486,7 +489,7 @@ struct GrammarPlanStudyView: View {
                         }
                         ProgressView(value: progressFraction)
                             .tint(.brandAccent)
-                            .animation(.easeInOut(duration: 0.25), value: progressFraction)
+                            .animation(motionAllowed ? MotionSpec.state : nil, value: progressFraction)
                             .accessibilityLabel(progressTitle)
                             .accessibilityValue("\(progressPercent)%")
                     }
@@ -793,7 +796,7 @@ struct GrammarPlanStudyView: View {
     }
 
     private func toggleReveal(_ id: String) {
-        withAnimation(.easeInOut(duration: 0.15)) {
+        withAnimation(motionAllowed ? MotionSpec.quick : nil) {
             if revealed.contains(id) {
                 revealed.remove(id)
             } else {

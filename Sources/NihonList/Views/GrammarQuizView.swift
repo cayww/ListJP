@@ -57,6 +57,10 @@ private struct GrammarQuizQuestion: Identifiable {
 struct GrammarQuizView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     @State private var scope: GrammarQuizScope = .weak
     @State private var mode: GrammarQuizMode = .patternToMeaning
@@ -288,8 +292,7 @@ struct GrammarQuizView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if let symbol {
-                    Image(systemName: symbol)
-                        .foregroundColor(isCorrect ? .doneGreen : .red)
+                    optionSymbol(symbol, isCorrect: isCorrect)
                 }
             }
             .padding(.horizontal, 14)
@@ -304,6 +307,21 @@ struct GrammarQuizView: View {
         }
         .buttonStyle(.plain)
         .disabled(answered)
+    }
+
+    /// 对错图标插入时轻微放大淡入并跳动一次；减弱动态效果或关闭界面动画时直接出现。
+    @ViewBuilder
+    private func optionSymbol(_ name: String, isCorrect: Bool) -> some View {
+        let symbol = FeedbackSymbol(
+            name: name,
+            color: isCorrect ? .doneGreen : .red
+        )
+        if motionAllowed {
+            symbol
+                .transition(.scale(scale: 0.7).combined(with: .opacity))
+        } else {
+            symbol
+        }
     }
 
     // MARK: Result
@@ -450,7 +468,9 @@ struct GrammarQuizView: View {
 
     private func choose(_ offset: Int, question q: GrammarQuizQuestion) {
         guard selected == nil else { return }
-        selected = offset
+        withAnimation(motionAllowed ? MotionSpec.quick : nil) {
+            selected = offset
+        }
         let correct = offset == q.answerIndex
         if correct {
             correctCount += 1

@@ -5,6 +5,9 @@ import SwiftUI
 /// 每道听力题对应一个独立音频片段 `M_<materialId>.mp3`，字幕时间戳相对该片段开头，
 /// 因此点题播放、逐句高亮、点句跳转都能精确对应。
 struct ExamClipPlayerView: View {
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
     let exam: ExamIndexEntry
     let materialID: String
     let subtitleHTML: String
@@ -68,7 +71,7 @@ struct ExamClipPlayerView: View {
 
                 if allowsScript && !sentences.isEmpty {
                     Button(showScript ? "收起原文" : "查看原文") {
-                        withAnimation(.easeInOut(duration: 0.2)) { showScript.toggle() }
+                        withAnimation(motionAllowed ? MotionSpec.quick : nil) { showScript.toggle() }
                     }
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(.secondary)

@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(MotionDefaults.animationsEnabledKey) private var animationsEnabled = true
 
     private var enabledDictionaryCount: Int {
         store.settings.dictionaries.filter { $0.enabled }.count
@@ -38,6 +39,17 @@ struct SettingsView: View {
                             detail: store.settings.grammarDisplayMode.title
                         )
                     }
+                }
+
+                Section {
+                    Toggle("界面动画", isOn: $animationsEnabled)
+                        .onChange(of: animationsEnabled) { _, _ in
+                            ToolHaptic.tap()
+                        }
+                } header: {
+                    Text("显示")
+                } footer: {
+                    Text("关闭后页面转场、按压反馈、进度与答题动画会直接完成；五十音笔顺等学习演示不受影响。")
                 }
 
                 ReminderSettingsSection()

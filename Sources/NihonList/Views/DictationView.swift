@@ -283,6 +283,17 @@ struct DictationView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
+    private var fadeAnimation: Animation? { appAnimationsEnabled ? MotionSpec.quick : nil }
+    private var wordChangeAnimation: Animation? {
+        appAnimationsEnabled ? (reduceMotion ? MotionSpec.quick : MotionSpec.state) : nil
+    }
+    private var wordTransition: AnyTransition {
+        .appMotionSlide(edge: .trailing, distance: 10, reduceMotion: reduceMotion, enabled: appAnimationsEnabled)
+    }
 
     let words: [VocabWord]
     let title: String
@@ -292,6 +303,7 @@ struct DictationView: View {
     @State private var showSettings = false
     @State private var showPlaylist = false
     @State private var immersive = false
+    @State private var dragOffset: CGFloat = 0
 
     private var wideLayout: Bool { horizontalSizeClass == .regular }
     private var contentMaxWidth: CGFloat { wideLayout ? 720 : .infinity }
@@ -350,7 +362,7 @@ struct DictationView: View {
             }
             if immersive {
                 Button {
-                    withAnimation { immersive = false }
+                    withAnimation(fadeAnimation) { immersive = false }
                 } label: {
                     Image(systemName: "arrow.down.right.and.arrow.up.left")
                         .font(.system(size: 16, weight: .medium))
@@ -384,7 +396,7 @@ struct DictationView: View {
                 Spacer(minLength: 0)
                 glassTextButton("设置") { showSettings = true }
                 glassIconButton(immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
-                    withAnimation { immersive.toggle() }
+                    withAnimation(fadeAnimation) { immersive.toggle() }
                 }
             }
         }
@@ -460,11 +472,14 @@ struct DictationView: View {
                             .foregroundColor(.secondary)
                     }
                 }
+                .id(w.id)
+                .transition(wordTransition)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 28)
                 .frame(maxWidth: wideLayout ? 620 : .infinity)
                 .frame(minHeight: 220)
                 .dictationGlassRounded(28)
+                .offset(x: dragOffset)
 
                 Text("\(controller.currentPosition + 1) / \(max(controller.order.count, 1))")
                     .font(.system(size: 14, weight: .medium))
@@ -478,17 +493,29 @@ struct DictationView: View {
             .frame(maxWidth: contentMaxWidth)
             .frame(minHeight: 300)
             .contentShape(Rectangle())
+            .animation(wordChangeAnimation, value: controller.currentWord?.id)
             .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.15)) { controller.showMeaning.toggle() }
+                withAnimation(fadeAnimation) { controller.showMeaning.toggle() }
             }
             .gesture(
-                DragGesture(minimumDistance: 30).onEnded { value in
-                    if value.translation.width < -50 {
-                        controller.next()
-                    } else if value.translation.width > 50 {
-                        controller.prev()
+                DragGesture(minimumDistance: 30)
+                    .onChanged { value in
+                        guard motionAllowed else { return }
+                        let raw = value.translation.width * 0.35
+                        dragOffset = max(-40, min(40, raw))
                     }
-                }
+                    .onEnded { value in
+                        if motionAllowed {
+                            withAnimation(MotionSpec.quick) { dragOffset = 0 }
+                        } else {
+                            dragOffset = 0
+                        }
+                        if value.translation.width < -50 {
+                            controller.next()
+                        } else if value.translation.width > 50 {
+                            controller.prev()
+                        }
+                    }
             )
         } else {
             Text("当前词单没有可播放的单词")
@@ -564,6 +591,8 @@ struct DictationView: View {
                 .foregroundColor(.brandBlue)
                 .frame(width: size, height: size)
                 .contentShape(Circle())
+                .contentTransition(motionAllowed ? .symbolEffect(.replace) : .identity)
+                .animation(motionAllowed ? MotionSpec.quick : nil, value: icon)
         }
         .buttonStyle(DictationGlassButtonStyle())
         .accessibilityLabel(label)
@@ -703,15 +732,21 @@ private struct DictationGlassButtonStyle: ButtonStyle {
 
 private struct DictationGlassButtonBody: View {
     let configuration: ButtonStyleConfiguration
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var canScale: Bool {
+        appAnimationsEnabled && !reduceMotion
+    }
 
     @ViewBuilder
     var body: some View {
         if #available(iOS 26.0, *) {
             configuration.label
                 .glassEffect(.regular.interactive(), in: Capsule(style: .continuous))
-                .scaleEffect(configuration.isPressed ? 0.94 : 1)
+                .scaleEffect(canScale && configuration.isPressed ? 0.94 : 1)
                 .opacity(configuration.isPressed ? 0.85 : 1)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+                .animation(canScale ? MotionSpec.press : nil, value: configuration.isPressed)
         } else {
             configuration.label
                 .background(.ultraThinMaterial, in: Capsule(style: .continuous))

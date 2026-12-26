@@ -3,7 +3,11 @@ import SwiftUI
 /// 语法详情：含义、接续、说明、注意、例句与辨析。
 struct GrammarDetailView: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let point: GrammarPoint
+
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     @State private var expandedJP: Set<Int> = []
     @State private var aiText: String?
@@ -215,22 +219,28 @@ struct GrammarDetailView: View {
                 .accessibilityLabel("笔记")
 
                 Button {
-                    store.toggleGrammarStarred(point.id)
+                    withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                        store.toggleGrammarStarred(point.id)
+                    }
                     ToolHaptic.tap()
                 } label: {
                     Image(systemName: state.starred ? "text.book.closed.fill" : "text.book.closed")
                         .foregroundColor(state.starred ? .brandAccent : .primary)
+                        .contentTransition(motionAllowed ? .symbolEffect(.replace) : .identity)
                 }
                 .accessibilityLabel(state.starred ? "移出语法本" : "加入语法本")
 
                 Button {
                     let wasMastered = state.mastered
-                    store.toggleGrammarMastered(point.id)
+                    withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                        store.toggleGrammarMastered(point.id)
+                    }
                     ToolHaptic.success()
                     store.toast = wasMastered ? "已取消掌握" : "已标记为掌握"
                 } label: {
                     Image(systemName: state.mastered ? "checkmark.circle.fill" : "checkmark.circle")
                         .foregroundColor(state.mastered ? .doneGreen : .primary)
+                        .contentTransition(motionAllowed ? .symbolEffect(.replace) : .identity)
                 }
                 .accessibilityLabel(state.mastered ? "取消掌握" : "掌握")
             }
@@ -248,6 +258,7 @@ struct GrammarDetailView: View {
                         .foregroundColor(.secondary)
                 }
                 .padding(.vertical, 2)
+                .transition(appAnimationsEnabled ? .opacity : .identity)
             }
             if let aiError {
                 Text(aiError)
@@ -291,8 +302,10 @@ struct GrammarDetailView: View {
             do {
                 let result = try await AIService.explain(grammar: point, settings: settings)
                 store.saveAIExplanation(kind: .grammar, id: point.id, content: result)
-                aiText = result
-                aiLoading = false
+                withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                    aiText = result
+                    aiLoading = false
+                }
             } catch {
                 aiError = error.localizedDescription
                 aiLoading = false

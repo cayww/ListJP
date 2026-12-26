@@ -4,6 +4,10 @@ import SwiftUI
 struct DictionarySheet: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     let word: VocabWord
     /// 来自当前词单时传入，用于显示「掌握」图标并写入已掌握列表。
@@ -89,29 +93,35 @@ struct DictionarySheet: View {
                     .accessibilityLabel("编辑释义")
 
                     Button {
-                        if store.isStarred(word.id) {
-                            store.unstar(word)
-                        } else {
-                            store.star(word)
+                        withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                            if store.isStarred(word.id) {
+                                store.unstar(word)
+                            } else {
+                                store.star(word)
+                            }
                         }
                         ToolHaptic.tap()
                     } label: {
                         Image(systemName: store.isStarred(word.id) ? "character.book.closed.fill" : "character.book.closed")
                             .foregroundColor(store.isStarred(word.id) ? .orange : .primary)
+                            .contentTransition(motionAllowed ? .symbolEffect(.replace) : .identity)
                     }
                     .accessibilityLabel(store.isStarred(word.id) ? "移出生词本" : "加入生词本")
 
                     if let listIndex = masteryListIndex {
                         Button {
-                            if isKnown {
-                                store.restoreKnown(wordID: word.id, listIndex: listIndex)
-                            } else {
-                                store.markKnown(wordID: word.id, listIndex: listIndex)
+                            withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                                if isKnown {
+                                    store.restoreKnown(wordID: word.id, listIndex: listIndex)
+                                } else {
+                                    store.markKnown(wordID: word.id, listIndex: listIndex)
+                                }
                             }
                             ToolHaptic.success()
                         } label: {
                             Image(systemName: isKnown ? "checkmark.circle.fill" : "checkmark.circle")
                                 .foregroundColor(isKnown ? .doneGreen : .primary)
+                                .contentTransition(motionAllowed ? .symbolEffect(.replace) : .identity)
                         }
                         .accessibilityLabel(isKnown ? "取消掌握" : "掌握")
                     }
@@ -266,6 +276,7 @@ struct DictionarySheet: View {
                         .foregroundColor(.secondary)
                 }
                 .padding(.vertical, 2)
+                .transition(appAnimationsEnabled ? .opacity : .identity)
             }
             if let aiError {
                 Text(aiError)
@@ -310,8 +321,10 @@ struct DictionarySheet: View {
             do {
                 let result = try await AIService.explain(word: word, meaning: meaning, settings: settings)
                 store.saveAIExplanation(kind: .word, id: word.id, content: result)
-                aiText = result
-                aiLoading = false
+                withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                    aiText = result
+                    aiLoading = false
+                }
             } catch {
                 aiError = error.localizedDescription
                 aiLoading = false

@@ -4,6 +4,10 @@ import SwiftUI
 struct StatsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     enum Scope: String, CaseIterable, Identifiable {
         case all
@@ -24,6 +28,7 @@ struct StatsView: View {
 
     @State private var scope: Scope = .all
     @State private var monthAnchor: Date = StatsView.startOfMonth(Date())
+    @State private var monthDirection: Int = 1
     @State private var selectedKey: String = AppStore.dayKey()
     /// 从单词 / 语法 / 真题 tab 进入时锁定统计范围，只显示对应内容；首页入口传 nil 可看汇总和切换视角。
     private let lockedScope: Scope?
@@ -446,17 +451,10 @@ struct StatsView: View {
                                 .font(.system(size: 12))
                                 .foregroundColor(.secondary)
                         }
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.secondary.opacity(0.15)).frame(height: 6)
-                                Capsule().fill(Color.brandAccent)
-                                    .frame(
-                                        width: geo.size.width * (row.answered > 0 ? Double(row.correct) / Double(row.answered) : 0),
-                                        height: 6
-                                    )
-                            }
-                        }
-                        .frame(height: 6)
+                        GrowingProgressBar(
+                            fraction: row.answered > 0 ? Double(row.correct) / Double(row.answered) : 0,
+                            height: 6
+                        )
                     }
                 }
             }
@@ -551,14 +549,26 @@ struct StatsView: View {
                 }
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
-                ForEach(0..<leadingBlanks, id: \.self) { _ in
-                    Color.clear.frame(height: 38)
+            ZStack(alignment: .top) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
+                    ForEach(0..<leadingBlanks, id: \.self) { _ in
+                        Color.clear.frame(height: 38)
+                    }
+                    ForEach(monthDays, id: \.self) { day in
+                        dayCell(day)
+                    }
                 }
-                ForEach(monthDays, id: \.self) { day in
-                    dayCell(day)
-                }
+                .id(monthTitle)
+                .transition(
+                    AnyTransition.appMotionSlide(
+                        edge: monthDirection >= 0 ? .trailing : .leading,
+                        distance: 12,
+                        reduceMotion: reduceMotion,
+                        enabled: motionAllowed
+                    )
+                )
             }
+            .frame(maxWidth: .infinity, alignment: .top)
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
@@ -610,6 +620,7 @@ struct StatsView: View {
                     .stroke(isToday && !selected ? Color.brandAccent : Color.clear, lineWidth: 1.2)
             )
             .contentShape(Rectangle())
+            .animation(motionAllowed ? MotionSpec.quick : nil, value: selected)
         }
         .buttonStyle(.plain)
     }
@@ -718,7 +729,9 @@ struct StatsView: View {
     }
 
     private func shiftMonth(_ delta: Int) {
-        if let newDate = calendar.date(byAdding: .month, value: delta, to: monthAnchor) {
+        guard let newDate = calendar.date(byAdding: .month, value: delta, to: monthAnchor) else { return }
+        monthDirection = delta
+        withAnimation(motionAllowed ? MotionSpec.state : nil) {
             monthAnchor = newDate
         }
     }
@@ -756,7 +769,14 @@ struct StatsView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.primary)
                 Spacer(minLength: 0)
-                Picker("", selection: $reportRange) {
+                Picker("", selection: Binding(
+                    get: { reportRange },
+                    set: { newValue in
+                        withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                            reportRange = newValue
+                        }
+                    }
+                )) {
                     ForEach(ReportRange.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -788,6 +808,7 @@ struct StatsView: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
+                    .transition(.opacity)
                 }
             }
             .frame(height: 76)
@@ -876,14 +897,7 @@ struct StatsView: View {
                                 .font(.system(size: 12))
                                 .foregroundColor(.secondary)
                         }
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.secondary.opacity(0.15)).frame(height: 6)
-                                Capsule().fill(Color.brandAccent)
-                                    .frame(width: geo.size.width * row.bucket.accuracy, height: 6)
-                            }
-                        }
-                        .frame(height: 6)
+                        GrowingProgressBar(fraction: row.bucket.accuracy, height: 6)
                     }
                 }
             }

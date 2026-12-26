@@ -5,6 +5,10 @@ import SwiftUI
 struct WordbookView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     @State private var sort: BookSort = .newest
     @State private var query = ""
@@ -121,7 +125,10 @@ struct WordbookView: View {
                 presenting: pendingRemove
             ) { word in
                 Button("移出", role: .destructive) {
-                    store.unstar(word)
+                    withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                        store.unstar(word)
+                        rebuild()
+                    }
                     ToolHaptic.tap()
                     pendingRemove = nil
                 }

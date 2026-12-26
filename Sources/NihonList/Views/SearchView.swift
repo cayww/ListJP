@@ -5,6 +5,9 @@ import SwiftUI
 struct SearchView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     static let allTag = "全部"
 
@@ -246,7 +249,7 @@ struct SearchView: View {
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(motionAllowed ? MotionSpec.quick : nil) {
                         showSearch.toggle()
                         if !showSearch { query = "" }
                     }

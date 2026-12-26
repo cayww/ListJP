@@ -5,6 +5,10 @@ import SwiftUI
 struct GrammarBookView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     @State private var sort: BookSort = .newest
     @State private var query = ""
@@ -126,7 +130,10 @@ struct GrammarBookView: View {
             presenting: pendingRemove
         ) { point in
             Button("移出", role: .destructive) {
-                store.toggleGrammarStarred(point.id)
+                withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                    store.toggleGrammarStarred(point.id)
+                    rebuild()
+                }
                 ToolHaptic.tap()
                 pendingRemove = nil
             }

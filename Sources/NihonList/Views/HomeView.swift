@@ -291,7 +291,7 @@ struct HomeView: View {
             )
             .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle(pressedScale: 0.97))
         .accessibilityLabel("切换\(subject.title)学习计划")
     }
 
@@ -342,8 +342,11 @@ struct HomeView: View {
                 }
             }
             if plan.hasTasks {
-                ProgressView(value: fraction)
-                    .tint(plan.allDone ? .doneGreen : .brandAccent)
+                GrowingProgressBar(
+                    fraction: fraction,
+                    tint: plan.allDone ? .doneGreen : .brandAccent,
+                    height: 6
+                )
                 VStack(spacing: 0) {
                     if let word = plan.word {
                         moduleRow(title: "单词", module: word, tab: .words)
@@ -368,8 +371,11 @@ struct HomeView: View {
                 }
                 callToAction(plan)
             } else if let notice = plan.deferredNotice {
-                ProgressView(value: plan.todayCheckedIn ? 1 : 0)
-                    .tint(plan.todayCheckedIn ? .doneGreen : .brandAccent)
+                GrowingProgressBar(
+                    fraction: plan.todayCheckedIn ? 1 : 0,
+                    tint: plan.todayCheckedIn ? .doneGreen : .brandAccent,
+                    height: 6
+                )
                 VStack(spacing: 8) {
                     if plan.todayCheckedIn {
                         CompletionStamp()
@@ -465,7 +471,7 @@ struct HomeView: View {
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accentFill))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             // iPad 上主卡通栏时，主按钮保持舒适的点击宽度，并在卡片内居中。
             .frame(maxWidth: 440)
             .frame(maxWidth: .infinity, alignment: .center)
@@ -895,7 +901,7 @@ struct HomeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityLabel(count.map { "\(title)，\($0) \(unit ?? "")" } ?? title)
     }
@@ -931,7 +937,7 @@ struct HomeView: View {
             .frame(height: 58)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .accessibilityLabel(count.map { "\(title)，\($0) \(unit ?? "")" } ?? title)
     }
 

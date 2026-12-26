@@ -14,7 +14,17 @@ struct ExamDetailView: View {
 
     @EnvironmentObject private var store: AppStore
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var loader = ExamPaperLoader()
+
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
+    private var headerAnimation: Animation? {
+        appAnimationsEnabled ? (reduceMotion ? MotionSpec.quick : MotionSpec.state) : nil
+    }
+    private var headerTransition: AnyTransition {
+        .appMotionSlide(edge: .top, distance: 10, reduceMotion: reduceMotion, enabled: appAnimationsEnabled)
+    }
     // 用 @State 持有引用（而非 @StateObject），避免播放器每 0.25 秒的进度更新带动整个试卷页重算；
     // 只有听力卡片自己 @ObservedObject 订阅播放器。
     @State private var practicePlayer = ExamAudioPlayer()
@@ -94,12 +104,17 @@ struct ExamDetailView: View {
         Group {
             if let paper = loader.paper {
                 paperView(paper)
+                    .transition(appAnimationsEnabled ? .opacity : .identity)
             } else if loader.isLoading {
                 loadingView
+                    .transition(appAnimationsEnabled ? .opacity : .identity)
             } else {
                 errorView
+                    .transition(appAnimationsEnabled ? .opacity : .identity)
             }
         }
+        .animation(appAnimationsEnabled ? MotionSpec.state : nil, value: loader.paper != nil)
+        .animation(appAnimationsEnabled ? MotionSpec.state : nil, value: loader.isLoading)
         .background(AppBackground())
         .navigationTitle(exam.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -169,6 +184,39 @@ struct ExamDetailView: View {
 
     // MARK: - 页面
 
+    /// 开始栏 → 倒计时 → 评卷头部的切换只做局部过渡，避免把整张试卷的滚动与行缓存卷入动画事务。
+    /// 用 ZStack 让新旧头部交叠过渡，避免 VStack 在转场期间同时保留两者导致内容下推。
+    private var examModeHeader: some View {
+        ZStack(alignment: .top) {
+            if examTimeUp, let result = examResult {
+                examReviewHeader(result)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .transition(headerTransition)
+            } else if examStarted {
+                ExamCountdownView(
+                    initialRemaining: examInitialRemaining,
+                    unanswered: max(0, (loader.paper?.totalQuestions ?? 0) - examAnswers.count),
+                    onExpire: { finishExam(remaining: 0) },
+                    onSubmit: { remaining in finishExam(remaining: remaining) },
+                    onRestart: { startExam() },
+                    isPaused: audioPauseBinding,
+                    timer: examTimer
+                )
+                .id(examRunID)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                .transition(headerTransition)
+            } else {
+                startExamBar
+                    .transition(headerTransition)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
+        .animation(headerAnimation, value: examStarted)
+        .animation(headerAnimation, value: examTimeUp)
+    }
+
     private func paperView(_ paper: ExamPaper) -> some View {
         let total = paper.totalQuestions
         let answered = isExam ? examAnswers.count : progress.answeredCount(examID: examID)
@@ -189,26 +237,7 @@ struct ExamDetailView: View {
         let navigableIDs = Set(navigable.map { $0.id })
         return VStack(spacing: 0) {
             if isExam {
-                if examTimeUp, let result = examResult {
-                    examReviewHeader(result)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                } else if examStarted {
-                    ExamCountdownView(
-                        initialRemaining: examInitialRemaining,
-                        unanswered: max(0, (loader.paper?.totalQuestions ?? 0) - examAnswers.count),
-                        onExpire: { finishExam(remaining: 0) },
-                        onSubmit: { remaining in finishExam(remaining: remaining) },
-                        onRestart: { startExam() },
-                        isPaused: audioPauseBinding,
-                        timer: examTimer
-                    )
-                    .id(examRunID)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                } else {
-                    startExamBar
-                }
+                examModeHeader
             }
 
             if !allQuestions.isEmpty {
@@ -760,7 +789,7 @@ struct ExamDetailView: View {
             .contentShape(Rectangle())
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.card))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }
@@ -1179,7 +1208,7 @@ struct ExamDetailView: View {
     private func categoryHeader(category: ExamCategory, answered: Int, total: Int) -> some View {
         let isExpanded = expandedCategories.contains(category)
         return Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(motionAllowed ? MotionSpec.state : nil) {
                 if isExpanded {
                     expandedCategories.remove(category)
                 } else {
@@ -1218,7 +1247,9 @@ struct ExamDetailView: View {
         currentQuestionID = question.id
         if isExam {
             guard examStarted, !examTimeUp, !examPaused else { return }
-            examAnswers[question.id] = index
+            withAnimation(motionAllowed ? MotionSpec.quick : nil) {
+                examAnswers[question.id] = index
+            }
             saveExamSession()
             return
         }
@@ -1230,7 +1261,9 @@ struct ExamDetailView: View {
         } else {
             ToolHaptic.warning()
         }
-        progress.setAnswer(examID: examID, questionID: question.id, option: index)
+        withAnimation(motionAllowed ? MotionSpec.quick : nil) {
+            progress.setAnswer(examID: examID, questionID: question.id, option: index)
+        }
     }
 
     private func examHeader(total: Int, answered: Int) -> some View {
@@ -1567,6 +1600,8 @@ private struct ExamAudioCardView: View {
 // MARK: - 材料卡片（阅读文章 / 听力原文）
 
 private struct ExamMaterialCard: View {
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let material: ExamMaterial
     let text: ExamBlockText?
     /// 考试进行中不显示阅读译文，交卷后的评卷模式再开放。
@@ -1589,7 +1624,9 @@ private struct ExamMaterialCard: View {
                     Spacer(minLength: 0)
                     if !script.isEmpty {
                         Button(showScript ? "收起原文" : "查看原文") {
-                            showScript.toggle()
+                            withAnimation(appAnimationsEnabled && !reduceMotion ? MotionSpec.quick : nil) {
+                                showScript.toggle()
+                            }
                         }
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(.secondary)
@@ -1602,6 +1639,7 @@ private struct ExamMaterialCard: View {
                         .lineSpacing(4)
                         .foregroundColor(.primary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .transition(appAnimationsEnabled ? .opacity : .identity)
                 }
             } else if !passage.characters.isEmpty {
                 Text(passage)
@@ -1615,7 +1653,9 @@ private struct ExamMaterialCard: View {
             }
             if allowsTranslation, !translation.isEmpty {
                 Button(showTranslation ? "收起译文" : "查看译文") {
-                    showTranslation.toggle()
+                    withAnimation(appAnimationsEnabled && !reduceMotion ? MotionSpec.quick : nil) {
+                        showTranslation.toggle()
+                    }
                 }
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(.secondary)
@@ -1626,6 +1666,7 @@ private struct ExamMaterialCard: View {
                         .lineSpacing(4)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .transition(appAnimationsEnabled ? .opacity : .identity)
                 }
             }
         }
@@ -1639,6 +1680,8 @@ private struct ExamMaterialCard: View {
 
 /// 听力题的原文 / 译文与所属全部题目放在同一张卡片：原文只展开一次，多道题共享同一份上下文。
 private struct ExamListeningGroupCard: View {
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let exam: ExamIndexEntry
     let paper: ExamPaper
     let material: ExamMaterial
@@ -1686,7 +1729,9 @@ private struct ExamListeningGroupCard: View {
                 HStack(spacing: 16) {
                     Spacer(minLength: 0)
                     Button(showTranslation ? "收起译文" : "查看译文") {
-                        withAnimation(.easeInOut(duration: 0.2)) { showTranslation.toggle() }
+                        withAnimation(appAnimationsEnabled && !reduceMotion ? MotionSpec.quick : nil) {
+                            showTranslation.toggle()
+                        }
                     }
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(.secondary)
@@ -1703,6 +1748,7 @@ private struct ExamListeningGroupCard: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 16)
+                        .transition(appAnimationsEnabled ? .opacity : .identity)
                         .padding(.bottom, 8)
                 }
             }
@@ -1739,6 +1785,10 @@ private struct ExamListeningGroupCard: View {
 
 private struct ExamQuestionCard: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.appAnimationsEnabled) private var appAnimationsEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var motionAllowed: Bool { appAnimationsEnabled && !reduceMotion }
 
     let exam: ExamIndexEntry
     let paper: ExamPaper
@@ -1861,7 +1911,7 @@ private struct ExamQuestionCard: View {
                 // 练习与评卷模式答题后都先收起解析，点按再展开。
                 VStack(alignment: .leading, spacing: 8) {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        withAnimation(motionAllowed ? MotionSpec.quick : nil) {
                             analysisExpanded.toggle()
                         }
                     } label: {
@@ -1882,6 +1932,7 @@ private struct ExamQuestionCard: View {
                             .lineSpacing(4)
                             .foregroundColor(.primary)
                             .fixedSize(horizontal: false, vertical: true)
+                            .transition(appAnimationsEnabled ? .opacity : .identity)
                     }
                 }
                 .padding(.top, 4)
@@ -1969,7 +2020,7 @@ private struct ExamQuestionCard: View {
                 .buttonStyle(.plain)
             } else {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    withAnimation(motionAllowed ? MotionSpec.quick : nil) {
                         aiExpanded.toggle()
                     }
                 } label: {
@@ -1993,6 +2044,7 @@ private struct ExamQuestionCard: View {
                                 .foregroundColor(.secondary)
                         }
                         .padding(.top, 4)
+                        .transition(appAnimationsEnabled ? .opacity : .identity)
                     }
                     if let aiError {
                         Text(aiError)
@@ -2041,8 +2093,10 @@ private struct ExamQuestionCard: View {
                     settings: settings
                 )
                 store.saveAIExplanation(kind: .examQuestion, id: cacheID, content: result)
-                aiText = result
-                aiLoading = false
+                withAnimation(motionAllowed ? MotionSpec.state : nil) {
+                    aiText = result
+                    aiLoading = false
+                }
             } catch {
                 aiError = error.localizedDescription
                 aiLoading = false
@@ -2071,23 +2125,21 @@ private struct ExamQuestionCard: View {
         return Button {
             onChoose(index)
         } label: {
-            ZStack {
-                Text("\(index + 1)")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(.primary)
-                if let iconName {
-                    HStack {
-                        Spacer(minLength: 0)
-                        Image(systemName: iconName)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(isCorrect ? Color.doneGreen : Color.brandAccent)
+            Text("\(index + 1)")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(.primary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .overlay(alignment: .trailing) {
+                    if let iconName {
+                        optionIcon(iconName, isCorrect: isCorrect)
+                            .padding(.trailing, 10)
+                            .transition(motionAllowed ? .scale(scale: 0.7).combined(with: .opacity) : .identity)
                     }
-                    .padding(.trailing, 10)
                 }
-            }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(background))
-            .contentShape(Rectangle())
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(background))
+                .contentShape(Rectangle())
+                .animation(motionAllowed ? MotionSpec.quick : nil, value: selected)
+                .animation(motionAllowed ? MotionSpec.quick : nil, value: examFinished)
         }
         .buttonStyle(.plain)
         .disabled(isExam ? locked : (selected != nil && selected == correct))
@@ -2134,15 +2186,25 @@ private struct ExamQuestionCard: View {
             .contentShape(Rectangle())
             .overlay(alignment: .trailing) {
                 if let iconName {
-                    Image(systemName: iconName)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(isCorrect ? Color.doneGreen : Color.brandAccent)
+                    optionIcon(iconName, isCorrect: isCorrect, size: 16)
                         .padding(.trailing, 14)
+                        .transition(motionAllowed ? .scale(scale: 0.7).combined(with: .opacity) : .identity)
                 }
             }
+            .animation(motionAllowed ? MotionSpec.quick : nil, value: selected)
+            .animation(motionAllowed ? MotionSpec.quick : nil, value: examFinished)
         }
         .buttonStyle(.plain)
         .disabled(isExam ? locked : (selected != nil && selected == correct))
+    }
+
+    /// 正误图标：插入时轻微放大淡入并跳动一次；减弱动态效果或关闭界面动画时静态出现。
+    private func optionIcon(_ name: String, isCorrect: Bool, size: CGFloat = 14) -> some View {
+        FeedbackSymbol(
+            name: name,
+            color: isCorrect ? Color.doneGreen : Color.brandAccent,
+            font: .system(size: size, weight: .semibold)
+        )
     }
 }
 

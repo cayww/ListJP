@@ -3,20 +3,26 @@ import SwiftUI
 struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var store = AppStore()
     @StateObject private var examPresenter = ExamDetailPresenter()
     /// 首次引导点了「跳过」后不再强制回到引导页（仍可在主界面里创建计划）。
     @AppStorage(SetupView.skippedKey) private var setupSkipped = false
+    /// 设置里的「界面动画」开关；默认开启，关闭后所有界面动效直接完成。
+    @AppStorage(MotionDefaults.animationsEnabledKey) private var animationsEnabled = true
 
     var body: some View {
         ZStack {
             Group {
                 if !store.isReady {
                     LaunchPlaceholderView()
+                        .transition(animationsEnabled ? .opacity : .identity)
                 } else if store.plan == nil && store.grammarPlan == nil && !setupSkipped {
                     SetupView()
+                        .transition(animationsEnabled ? .opacity : .identity)
                 } else {
                     MainStudyView()
+                        .transition(animationsEnabled ? .opacity : .identity)
                 }
             }
             // 试卷信息页 / 做题页常驻层：iPhone 全屏覆盖；iPad 由真题页右侧分栏承载。
@@ -44,9 +50,11 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { ToastOverlay() }
-        .animation(.easeInOut(duration: 0.2), value: store.toast)
+        .animation(animationsEnabled && !reduceMotion ? MotionSpec.state : nil, value: store.toast)
+        .animation(animationsEnabled ? .easeInOut(duration: 0.2) : nil, value: store.isReady)
         .environmentObject(store)
         .environmentObject(examPresenter)
+        .appAnimationsEnabled(animationsEnabled)
     }
 
     /// 启动加载完成后再触发提醒 / 同步 / 打卡，避免用空的初始状态执行副作用。
